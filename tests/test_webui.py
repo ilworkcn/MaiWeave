@@ -174,6 +174,24 @@ async def test_page_actions_persist_then_queries_show_results(plugin):
     assert any(p["name"] == "咖啡馆" for p in (await plugin.ui_space())["places"])
 
 
+async def test_delete_place_from_editor(plugin):
+    place = await plugin.ui_save_place("小巷茶馆")
+    await plugin.ui_save_route("street", place["id"], 5)
+    with plugin.store.db:
+        plugin.store.put("place_search", {"id": "茶馆", "place_ids": [place["id"]]})
+        plugin.store.put("plan", {"id": "当班", "title": "茶馆值班", "status": "scheduled", "location": place["name"]})
+    args = json.dumps({"place_id": place["id"]})
+    blocked = await plugin.ui_editor_write("space", "delete_place", args)
+    assert not blocked["deleted"] and "茶馆值班" in blocked["reason"]
+    with plugin.store.db:
+        plugin.store.put("plan", {**plugin.store.get("plan", "当班"), "status": "completed"})
+    assert (await plugin.ui_editor_write("space", "delete_place", args))["deleted"]
+    assert plugin.store.find("place", place["id"]) is None
+    assert all(place["id"] not in (r["origin"], r["destination"]) for r in plugin.store.all("route"))
+    assert plugin.store.get("place_search", "茶馆")["place_ids"] == []
+    assert plugin.store.get("plan", "当班")["location"] == "小巷茶馆"
+
+
 def test_merged_pages_keep_action_selections_and_data_sources():
     """分组后，查询引用、详情窗口和按钮选择仍指向页面内组件。"""
     import re

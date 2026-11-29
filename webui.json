@@ -2199,6 +2199,16 @@
             }
           }
         },
+        "delete_place": {
+          "api": "ui_delete_place",
+          "version": "1",
+          "parameters": {
+            "place_id": {
+              "type": "string",
+              "required": true
+            }
+          }
+        },
         "view_add_place": {
           "api": "ui_save_place",
           "version": "1",

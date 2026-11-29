@@ -944,6 +944,13 @@ class WebUI:
     async def ui_save_place(self, name: str, outdoor: bool = False, description: str = "", place_id: str = "") -> dict:
         return self.spatial.save_place(name, outdoor, description, place_id)
 
+    @API("ui_delete_place", description="删除地点和与它相连的路线")
+    async def ui_delete_place(self, place_id: str) -> dict:
+        try:
+            return {"deleted": True, **self.spatial.delete_place(place_id)}
+        except ValueError as error:
+            return {"deleted": False, "reason": str(error)}
+
     @API("ui_save_route", description="添加或更新双向路线")
     async def ui_save_route(self, origin: str, destination: str, minutes: int, mode: str = "步行", fare: int | None = None) -> dict:
         return self.spatial.save_route(origin, destination, minutes, mode, fare)

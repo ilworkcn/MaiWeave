@@ -104,6 +104,33 @@ class Spatial:
                         self.engine.store.put(category, item)
         return record
 
+    def delete_place(self, place_id: str) -> dict:
+        store = self.engine.store
+        place = store.get("place", place_id)
+        name = place["name"]
+        if place_id in {"home", "street"}:
+            raise ValueError(f"「{name}」用于回家或连接新地点，可以在这里改名。")
+        if self.engine.state()["location"] == name:
+            raise ValueError(f"麦麦现在在「{name}」，等她离开后再删除。")
+        for rule in store.all("routine"):
+            if rule["status"] == "active" and rule["location"] == name:
+                raise ValueError(f"请先修改或取消使用这个地点的重复日程「{rule['title']}」。")
+        for plan in store.all("plan"):
+            if plan["status"] in ACTIVE | {"paused", "blocked"}:
+                legs = (plan.get("route") or {}).get("legs", [])
+                if plan["location"] == name or any(name in (leg["origin"], leg["destination"]) for leg in legs):
+                    raise ValueError(f"请先修改或取消经过这个地点的日程「{plan['title']}」。")
+        with store.db:
+            for route in store.all("route"):
+                if place_id in (route["origin"], route["destination"]):
+                    store.delete("route", route["id"])
+            for search in store.all("place_search"):
+                if place_id in search["place_ids"]:
+                    search["place_ids"].remove(place_id)
+                    store.put("place_search", search)
+            store.delete("place", place_id)
+        return {"id": place_id, "name": name}
+
     def save_route(self, origin: str, destination: str, minutes: int, mode: str, fare: int | None = None) -> dict:
         if fare is not None and fare < 0:
             raise ValueError("车费须为非负整数")
