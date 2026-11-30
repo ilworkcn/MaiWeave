@@ -42,7 +42,7 @@ class Living:
         self.memory = memory
         self.continuity = continuity
         self.share_decisions = deque(maxlen=10)
-        self.receipts = ShareReceipts(engine.store, context)
+        self.receipts = ShareReceipts(engine.store, context, engine)
         self.greetings = Greetings(self)
         self.presence = Presence(self)
 
@@ -978,6 +978,11 @@ class Living:
         stream = next((item for item in streams if item["stream_id"] == session), {})
         group = bool(stream.get("group_id") or stream.get("is_group_session"))
         result = {"场景": "群聊" if group else "私聊"}
+        if stream and not group:
+            personality = await self.ctx.config.get("personality")
+            style = select_fields(personality, ("personality", "behavior_style")) if isinstance(personality, dict) else personality
+            result["麦麦的性格"] = str(style or "")[:180]
+            result["生活背景"] = self.config.life.background[:160]
         user = stream.get("user_id", "")
         if not group and user:
             person = await self.ctx.person.get_id(platform=stream["platform"], user_id=user)
@@ -1040,6 +1045,8 @@ class Living:
                 if stream and not stream.get("group_id"):
                     record("稍后再聊", "对方近期状态：" + "、".join(p["status"] for p in presence) + "；状态更新或到期后再选择时机", session)
                     continue
+            if ordinary_hours and not pause and config.daily_limit:
+                self.receipts.waiting_mood(session, now)
             replies = [engine.time(r["responded_at"]) for r in engine.store.all("share_receipt")
                        if r["session"] == session and r.get("responded_at") and r.get("followup") == "answered"]
             sent = engine.store.find("sharing", session) or {"id": session, "experience_ids": []}
@@ -1231,6 +1238,10 @@ class Living:
             if promised or shared_notice:
                 row["plan_promise"] = True
             if not notices:
+                if decision.send and "麦麦的性格" in recipient:
+                    row["expectation"] = decision.expectation
+                    if decision.expectation != "随手分享":
+                        intent += f"这次{decision.expectation}，按你平时和对方相处的口气说。"
                 row["image_requested"] = decision.image and self.config.diary.chat_images_enabled and self.config.diary.image_service_enabled
                 row["share_reason"] = decision.reason
                 if not decision.send:

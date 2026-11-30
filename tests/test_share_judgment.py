@@ -5,6 +5,17 @@ from unittest.mock import AsyncMock
 import pytest
 from test_plugin import plugin
 from test_proactive_modes import prepare
+from maiweave.integrations.share_receipts import planner_task
+
+
+def test_own_split_message_after_share_task_preserves_receipt():
+    task = "proactive:ilworkcn.maiweave:1234"
+    def item(text):
+        return {"item_type": "UserMessageItem", "parts": [{"type": "text", "text": text}]}
+    items = [item(f'<plugin_proactive_task id="{task}" plugin_id="ilworkcn.maiweave">'),
+             item('<message user="麦麦" is_self_message="true">上一句的第二段</message>')]
+    assert planner_task(items) == task
+    assert planner_task(items + [item('<message user="读者">我回来了</message>')]) == ""
 
 
 @pytest.mark.parametrize("mode", ["主动表达", "自然交流"])
@@ -81,3 +92,48 @@ async def test_latest_share_is_ordered_by_instant_across_offsets(plugin):
     plugin.living.receipts.receive("a", "user", "收到", now)
     assert "observed_at" in plugin.store.get("share_receipt", "last")
     assert plugin.living.receipts.history([], now.tzinfo)[0]["id"] == "last"
+
+
+async def test_private_share_mood_survives_midnight_and_counts_each_reaction_once(plugin):
+    start = plugin.now().replace(hour=23, minute=25)
+    receipts = plugin.living.receipts
+    with plugin.store.db:
+        plugin.store.put("share_receipt", {"id": "scarf", "session": "private", "sent_at": start.isoformat(),
+                         "topic": "围巾拆线了", "expectation": "想被安慰"})
+    for minute in range(10, 91, 10):
+        now = start + timedelta(minutes=minute)
+        receipts.waiting_mood("private", now)
+        receipts.waiting_mood("private", now)
+    assert [r["mood"] for r in plugin.store.all("emotion")] == [-2]
+    for text, reaction in [("我开完会再聊围巾", "在忙"), ("后来怎么办了", "接上话"), ("抱抱，辛苦啦", "安慰")]:
+        now += timedelta(minutes=1)
+        receipts.receive("private", "user", text, now)
+        plugin.ctx.llm.generate.return_value = {"success": True, "response": json.dumps({"receipt_id": "scarf", "reaction": reaction})}
+        await receipts.notice_reaction("private", "user", text, now, plugin.config)
+        receipts.respond("scarf", "private", "user", text, "answered", now, reaction)
+        receipts.waiting_mood("private", now)
+    assert [r["mood"] for r in plugin.store.all("emotion")] == [-2, 2, 2, 3]
+    assert len(plugin.store.all("share_receipt")) == 1
+    plugin.ctx.send.text.assert_not_called()
+
+
+async def test_casual_and_other_private_stream_leave_mood_alone(plugin):
+    now = plugin.now()
+    with plugin.store.db:
+        for session, expectation in [("a", "随手分享"), ("b", "想被安慰")]:
+            plugin.store.put("share_receipt", {"id": session, "session": session, "topic": "猫",
+                             "sent_at": now.isoformat(), "expectation": expectation})
+    receipts = plugin.living.receipts
+    receipts.receive("a", "a", "我刚回来", now)
+    await receipts.notice_reaction("a", "a", "我刚回来", now, plugin.config)
+    receipts.waiting_mood("b", now + timedelta(hours=8))
+    assert not plugin.store.all("emotion")
+    plugin.ctx.llm.generate.assert_not_called()
+
+    receipts.receive("b", "b", "这样呀", now)
+    await receipts.notice_reaction("b", "b", "这样呀", now, plugin.config)
+    plugin.ctx.llm.generate.assert_not_called()
+    receipts.receive("b", "b", "我今天心里难受，你能陪我一下吗？", now)
+    plugin.ctx.llm.generate.return_value = {"success": True, "response": '{"reaction":"无关"}'}
+    await receipts.notice_reaction("b", "b", "我今天心里难受，你能陪我一下吗？", now, plugin.config)
+    assert not plugin.store.all("emotion")

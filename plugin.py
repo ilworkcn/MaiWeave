@@ -684,12 +684,13 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
         record = self.presence.declare(session, user, status, self.now(), until)
         return {"status": record["status"], "expires_at": record["expires_at"]}
 
-    @Tool("maiweave_share_followup", visibility="visible", description="对方追问或评论 shared_topics 中的具体事情时，选对应的分享 ID 登记一次，再接着聊天。普通应声直接回复或等待。", parameters=schema({
+    @Tool("maiweave_share_followup", visibility="visible", description="对方接着聊 shared_topics 里的分享、说明晚点再听或安慰你时，选对应分享 ID 登记一次，私聊填写 reaction，然后按自己的人设接话。普通应声直接回复或等待。", parameters=schema({
         "receipt_id": text_field("shared_topics 中的分享 ID"), "summary": text_field("当前回应的要点"),
-        "status": {"type": "string", "enum": ["answered", "closed"]}}, ["receipt_id", "summary", "status"]))
+        "status": {"type": "string", "enum": ["answered", "closed"]},
+        "reaction": {"type": "string", "enum": ["在忙", "接上话", "安慰"], "description": "私聊里对方说明稍后聊、认真接着聊这件事或安慰了你时填写。其他回应省略。"}}, ["receipt_id", "summary", "status"]))
     @operation
-    async def share_followup(self, receipt_id: str, summary: str, status: str, **kwargs):
-        return self.living.receipts.respond(receipt_id, kwargs["stream_id"], kwargs["user_id"], summary, status, self.now())
+    async def share_followup(self, receipt_id: str, summary: str, status: str, reaction: str = "", **kwargs):
+        return self.living.receipts.respond(receipt_id, kwargs["stream_id"], kwargs["user_id"], summary, status, self.now(), reaction)
 
     @Tool("maiweave_wake", description="麦麦睡眠中，用户需要陪伴或明确请求叫醒她时使用。reason 填写触发这次唤醒的具体表达。", parameters=schema({"reason": text_field("当前需要陪伴的表达")}, ["reason"]))
     @operation
@@ -906,6 +907,8 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
                         return {"action": "abort"}
                 elif not handled_wake and text and self.config.life.private_wake_probability and self.living.quiet_sleep(now):
                     self.chat_context.wake_candidates[session] = self.chat_context.speakers[session]
+                if self.config.life.enabled and self.config.proactive.enabled and not self.living.quiet_sleep(now, session):
+                    await self.living.receipts.notice_reaction(session, self.chat_context.speakers[session], text, now, self.config)
             self.chat_context.messages[session] = message.get("processed_plain_text") or ""
             return {"action": "continue"}
         # 接收 Hook 早于会话创建；先打开原生会话，首次使用指令也能收到回复。

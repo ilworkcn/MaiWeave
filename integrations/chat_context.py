@@ -5,6 +5,7 @@ import re
 from collections import deque
 from copy import deepcopy
 from ..core.engine import work_now
+from ..core.models import SHARE_ACKNOWLEDGEMENT
 
 
 def without_sleep_tail(text):
@@ -145,6 +146,14 @@ class ChatContext:
                                      "awake_until": awake.isoformat() if awake else ""}}
         from .life_images import asks_progress
         incoming = self.messages.get(session, text)
+        response = p.living.receipts.incoming.get((session, self.speakers.get(session, "")), {})
+        handled = response.get("handled_receipt") if response.get("text") == incoming[:600] else None
+        if not group and handled and session not in self.proactive_turns:
+            snapshot["本轮分享回应"] = {
+                "在忙": "对方现在要去忙了。让对方先忙，可以简单应一声或安静等对方回来。",
+                "接上话": "对方回来了，接着讲他问的那件事。",
+                "安慰": "对方刚刚安慰了你。照你的性格回应这份心意。"
+            }[response["reaction"]]
         note = p.life_images.turn_notes.get(session)
         if note and note[1] == incoming:
             snapshot["本次配图"] = note[2]
@@ -266,9 +275,13 @@ class ChatContext:
             add("person_states", people(p.presence.context(session, now)), True)
         add("encounters", p.presence.encounter_context(session, self.speakers.get(session, ""), now, group, offer=stage == "Planner"), True)
         if cfg.sharing and p.config.proactive.enabled:
-            acknowledgement = re.fullmatch(r"(嗯+|哦+|噢+|啊+|这样|原来如此|好[的吧]?|知道了|明白了|收到)[呀啊哦呢啦哇哈]*[\s。！!，,.~～]*", text.strip())
+            acknowledgement = SHARE_ACKNOWLEDGEMENT.fullmatch(text.strip())
             if not acknowledgement:
-                add("shared_topics", p.living.receipts.context(session, now), True)
+                topics = p.living.receipts.context(session, now)
+                for topic in topics:
+                    if topic["id"] == handled:
+                        topic["本句接话已记录"] = True
+                add("shared_topics", topics, True)
         if p.config.diary.chat_images_enabled:
             add("已展示图片", [{"描述": r["description"], "发送时间": r["at"]} for r in p.life_images.context(session)], True)
         if cfg.reading and (reading_topic or mode != "精简"):
@@ -351,7 +364,7 @@ class ChatContext:
                     for _, key, _ in candidates if key in snapshot]
         if stage == "Planner":
             if followup_ids is not None:
-                followup_ids.extend(row["id"] for row in snapshot.get("shared_topics", []))
+                followup_ids.extend(row["id"] for row in snapshot.get("shared_topics", []) if not row.get("本句接话已记录"))
             p.presence.offered_context(session, self.speakers.get(session, ""), now, bool(snapshot.get("encounters") and snapshot["encounters"][0].get("stage") == "群里遇见"))
         result = GUIDE + dump(snapshot) + closing
         self.recent.appendleft({"at": now.strftime("%m-%d %H:%M:%S"), "session": session,
