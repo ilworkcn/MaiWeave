@@ -42,10 +42,11 @@ def output_summary(items):
 
 
 class ShareReceipts:
-    def __init__(self, store, ctx, engine=None):
+    def __init__(self, store, ctx, engine=None, config=None):
         self.store = store
         self.ctx = ctx
         self.engine = engine
+        self.config = config
         self.turn = {}
         self.incoming = {}
         with store.db:
@@ -198,9 +199,9 @@ class ShareReceipts:
         with self.store.db:
             self.store.put("share_receipt", row)
 
-    async def refresh(self, now):
+    async def refresh(self, now, session=None):
         for row in self.store.all("share_receipt"):
-            if row.get("execution_plan"):
+            if row.get("execution_plan") or (session is not None and (row["session"] != session or row["outcome"] != "MaiBot 已受理")):
                 continue
             if row["outcome"] == "待核对":
                 messages = await self.ctx.db.get("Messages", filters={"session_id": row["session"],
@@ -239,15 +240,17 @@ class ShareReceipts:
                     # 引用回复的消息记录包含对方原话，投递回执中的分段才是角色正文。
                     text_by_id = {part["message_id"]: part["segment"] for part in segments
                                   if part.get("success") and part.get("message_id") and part.get("segment")}
-                    sent_at = result["timestamp"]
+                    sent_at = None
                     delivered = []
                     for message_id in ids:
                         message = await self.ctx.db.get("Messages", filters={"session_id": row["session"], "message_id": message_id}, single_result=True)
                         text = text_by_id.get(message_id) or (message or {}).get("processed_plain_text")
                         if text:
                             delivered.append(text)
-                        if message and message.get("timestamp"):
+                        if message and message.get("timestamp") and (sent_at is None or
+                                self.time(message["timestamp"], now.tzinfo) < self.time(sent_at, now.tzinfo)):
                             sent_at = message["timestamp"]
+                    sent_at = sent_at or result["timestamp"]
                     if delivered:
                         row["sent_text"] = "\n".join(delivered)[:600]
                     row.update(outcome="实际已发送", delivery=f"{self.time(sent_at, now.tzinfo):%H:%M:%S} 已确认投递", sent_at=sent_at)
@@ -265,8 +268,36 @@ class ShareReceipts:
                 row["finished_at"] = now.isoformat()
             latest = self.store.get("share_receipt", row["id"])
             if latest["outcome"] == "MaiBot 已受理" and latest["calls"] == row["calls"] and latest != row:
+                if row["outcome"] == "MaiBot 已受理":
+                    continue
+                pending = latest.get("early_replies", [])
+                row.pop("early_replies", None)
+                replies = [(u, m) for u, m in pending if row.get("sent_at") and
+                           self.time(m["at"], now.tzinfo) >= self.time(row["sent_at"], now.tzinfo)]
+                if replies:
+                    row.update(observation="分享后收到用户发言", observed_at=replies[-1][1]["at"])
                 with self.store.db:
                     self.store.put("share_receipt", row)
+                for user, message in replies:
+                    if message.get("recognize") and self.config:
+                        current = self.incoming.get((row["session"], user), {})
+                        if current.get("at") == message["at"]:
+                            message = current
+                        await self.notice_reaction(row["session"], user, message["text"], now, self.config, message, row["id"])
+
+    async def receive_private(self, session, user, text, now, recognize):
+        pending = [r["id"] for r in self.store.all("share_receipt") if r["session"] == session
+                   and r.get("expectation") in {"想听回应", "想被安慰"} and r["outcome"] == "MaiBot 已受理"]
+        if pending:
+            await self.refresh(now, session)
+        message = self.receive(session, user, text, now)
+        for key in pending:
+            row = self.store.get("share_receipt", key)
+            if message and row["outcome"] == "MaiBot 已受理":
+                with self.store.db:
+                    row.setdefault("early_replies", []).append((user, {**message, "recognize": recognize}))
+                    self.store.put("share_receipt", row)
+        return message
 
     @staticmethod
     def time(value, zone):
@@ -274,10 +305,13 @@ class ShareReceipts:
         at = datetime.fromisoformat(value)
         return at.replace(tzinfo=zone) if at.tzinfo is None else at.astimezone(zone)
 
-    def context(self, session, now):
-        rows = sorted((r for r in self.store.all("share_receipt") if r["session"] == session and r.get("mode") != "群聊接话" and r.get("sent_at")
+    def recent(self, session, now):
+        return sorted((r for r in self.store.all("share_receipt") if r["session"] == session and r.get("mode") != "群聊接话" and r.get("sent_at")
                        and timedelta() <= now - self.time(r["sent_at"], now.tzinfo) < SHARE_CONTEXT_WINDOW),
-                      key=lambda r: self.time(r["sent_at"], now.tzinfo), reverse=True)[:3]
+                      key=lambda r: self.time(r["sent_at"], now.tzinfo), reverse=True)
+
+    def context(self, session, now):
+        rows = self.recent(session, now)[:3]
         return [{"id": r["id"], "topic": r.get("topic", r.get("share_activity", "生活分享")), "sent_at": r["sent_at"],
                  "sent_text": r.get("sent_text", ""), "status": r.get("followup", "waiting"), "response": r.get("response", ""),
                  "observation": r.get("observation", ""), "experience_id": r.get("experience_id", ""),
@@ -286,10 +320,9 @@ class ShareReceipts:
 
     def waiting_mood(self, session, now):
         """累计适合聊天的检查间隔，一次分享至多记一次落空。"""
-        recent = self.context(session, now)
-        if not recent:
+        row = next((r for r in self.recent(session, now) if r.get("expectation")), None)
+        if not row:
             return
-        row = self.store.get("share_receipt", recent[0]["id"])
         if row.get("expectation") not in {"想听回应", "想被安慰"} or row.get("feeling") or row.get("observed_at"):
             return
         gap = (now - self.time(row.get("wait_checked", row["sent_at"]), now.tzinfo)).total_seconds()
@@ -304,18 +337,28 @@ class ShareReceipts:
             if waited >= 3600:
                 self.engine.affect(-2, 0, f"分享了「{row['topic'][:64]}」，当时挺想听听对方的回应", now, 0, session)
 
-    async def notice_reaction(self, session, user, text, now, config):
-        if not text or text.startswith("/") or SHARE_ACKNOWLEDGEMENT.fullmatch(text):
+    @staticmethod
+    def open_reaction(row):
+        past = row.get("reactions", [])
+        expectation = row.get("expectation")
+        return (expectation in {"想听回应", "想被安慰"} and row.get("followup") != "closed"
+                and "安慰" not in past and not (expectation == "想听回应" and "接上话" in past))
+
+    async def notice_reaction(self, session, user, text, now, config, message=None, receipt_id=None):
+        text = text.strip()
+        message = message or self.incoming.get((session, user))
+        if not message or not text or text.startswith("/") or SHARE_ACKNOWLEDGEMENT.fullmatch(text):
             return
         topics = []
-        for item in self.context(session, now):
-            row = self.store.get("share_receipt", item["id"])
-            if row.get("expectation") in {"想听回应", "想被安慰"} and "安慰" not in row.get("reactions", []) and row.get("followup") != "closed":
-                topics.append({"id": row["id"], "分享原话": item["sent_text"][:240], "之前聊到": row.get("response", "")[:100]})
+        for row in self.recent(session, self.time(message["at"], now.tzinfo)):
+            if (not receipt_id or row["id"] == receipt_id) and self.open_reaction(row):
+                topics.append({"id": row["id"], "分享原话": (row.get("sent_text") or row["topic"])[:240], "之前聊到": row.get("response", "")[:100]})
+                if len(topics) == 3:
+                    break
         if not topics:
             return
         prompt = ("判断对方这句私聊是否在回应麦麦之前的分享。输出 JSON，receipt_id 填对应 id，reaction 选在忙、接上话、安慰或无关。"
-                  "对方要去忙、明确说回来再聊，选在忙，即使提到了话题名字。回来后实际追问事情的进展才选接上话。对方在宽慰麦麦选安慰。普通应声、换话题、对方自己想被安慰均填无关。\n"
+                  "对方要去忙、明确说回来再聊，选在忙，即使提到了话题名字。具体评论、接着聊或追问分享的内容选接上话。对方在宽慰麦麦选安慰。普通应声、换话题、对方自己想被安慰均填无关。\n"
                   + json.dumps(topics, ensure_ascii=False) + "\n对方说：" + text[:500])
         try:
             async with asyncio.timeout(10):
@@ -323,52 +366,59 @@ class ShareReceipts:
         except (RuntimeError, ValueError, OSError) as error:
             self.ctx.logger.warning("这次私聊的分享心情未识别：%s", error)
             return
-        message = self.incoming.get((session, user), {})
         if (message.get("text") == text[:600] and result.reaction != "无关"
                 and result.receipt_id in {item["id"] for item in topics}):
-            self.respond(result.receipt_id, session, user, text, "answered", now, result.reaction)
+            answer = self.respond(result.receipt_id, session, user, text, "answered", now, result.reaction, message)
+            message["topic"] = answer["topic"]
             message["handled_receipt"] = result.receipt_id
             message["reaction"] = result.reaction
 
     def receive(self, session, user, text, now):
+        text = text.strip()
         if not text.strip() or text.lstrip().startswith("/"):
             return
         self.incoming = {key: value for key, value in self.incoming.items()
                          if now - datetime.fromisoformat(value["at"]) < timedelta(hours=2)}
         self.incoming[(session, user)] = {"text": text[:600], "at": now.isoformat()}
-        rows = self.context(session, now)
-        if rows:
-            row = self.store.get("share_receipt", rows[0]["id"])
+        rows = self.recent(session, now)
+        ordinary = next((r for r in rows if r.get("expectation")), None)
+        for row in {r["id"]: r for r in rows[:1] + ([ordinary] if ordinary else [])}.values():
             row.update(observation="分享后收到用户发言", observed_at=now.isoformat())
             with self.store.db:
                 self.store.put("share_receipt", row)
+        return self.incoming[(session, user)]
 
-    def respond(self, receipt_id, session, user, summary, status, now, reaction=""):
+    def respond(self, receipt_id, session, user, summary, status, now, reaction="", message=None):
         row = self.store.get("share_receipt", receipt_id)
         if row["session"] != session or not row.get("sent_at"):
             raise ValueError("请选择本聊天流实际发出的分享")
-        message = self.incoming.get((session, user))
+        message = message or self.incoming.get((session, user))
         if not message or datetime.fromisoformat(message["at"]) < self.time(row["sent_at"], now.tzinfo):
             raise ValueError("当前用户尚未在这次分享后发言")
         if status not in {"answered", "closed"}:
             raise ValueError("请选择已接话或已聊完")
         delta = 0
         with self.store.db:
-            if row.get("expectation") and message["at"] != row.get("responded_at"):
+            if self.open_reaction(row) and message["at"] != row.get("mood_response_at"):
                 reactions = {"在忙": (0, "知道对方在忙，晚点再聊"),
                              "接上话": (2, "对方记得这件事，挺开心"),
                              "安慰": (3, "被安慰到了，心里松快了一些")}
-                if reaction in reactions and reaction not in row.get("reactions", []):
+                past = row.get("reactions", [])
+                if reaction in reactions and reaction not in past and not (reaction == "在忙" and "接上话" in past):
                     delta, feeling = reactions[reaction]
+                    if reaction == "安慰" and "接上话" in past:
+                        delta = 1
+                    row["mood_response_at"] = message["at"]
                     row.setdefault("reactions", []).append(reaction)
                     if reaction == "在忙" and row.get("feeling") == "有点落空，先做自己的事":
                         delta = 2
                     row["feeling"] = feeling
-            row.update(followup=status, response=summary[:400], response_user=user,
-                       response_text=message["text"], responded_at=message["at"])
+            if not row.get("responded_at") or message["at"] >= row["responded_at"]:
+                row.update(followup=status, response=summary[:400], response_user=user,
+                           response_text=message["text"], responded_at=message["at"])
             self.store.put("share_receipt", row)
             if delta:
-                self.engine.affect(delta, 0, f"{feeling}：{summary[:100]}", now, 0, session)
+                self.engine.affect(delta, -1 if reaction == "安慰" else 0, f"{feeling}：{summary[:100]}", now, 0, session)
         return {"topic": row.get("topic", "生活分享"), "status": status, "response": row["response"],
                 **({"心情": row["feeling"]} if row.get("feeling") else {})}
 

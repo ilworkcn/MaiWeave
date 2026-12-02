@@ -451,6 +451,8 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
             return {"action": "continue", "modified_kwargs": kwargs}
         await self.chat_context.identify(session)
         group = self.chat_context.kinds.get(session) == "group"
+        if not group and any(r["session"] == session and r.get("early_replies") for r in self.store.all("share_receipt")):
+            await self.living.receipts.refresh(self.now(), session)
         turn = photo_turn(kwargs["items"], group)
         if group and turn[2]:
             self.life_images.group_photo_requests[session] = turn[2:]
@@ -892,9 +894,13 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
             if self.config.life.enabled:
                 if not (message.get("processed_plain_text") or "").strip().startswith("/"):
                     self.chat_schedule.mark(message["session_id"], self.now(), self.chat_context.speakers[message["session_id"]])
-                self.living.receipts.receive(message["session_id"], message.get("message_info", {}).get("user_info", {}).get("user_id", ""),
-                                            message.get("processed_plain_text") or "", self.now())
                 observed_at = self.now()
+                user = self.chat_context.speakers[session]
+                if self.chat_context.kinds[session] == "private" and text and not text.startswith("/"):
+                    received = await self.living.receipts.receive_private(session, user, text, observed_at,
+                        self.config.proactive.enabled and not self.living.quiet_sleep(observed_at, session))
+                else:
+                    received = self.living.receipts.receive(session, user, text, observed_at)
                 self.presence.receive(message["session_id"], message.get("message_info", {}).get("user_info", {}).get("user_id", ""),
                                       message.get("processed_plain_text") or "", observed_at)
                 await self.presence.observe_group(message, observed_at)
@@ -908,8 +914,9 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
                 elif not handled_wake and text and self.config.life.private_wake_probability and self.living.quiet_sleep(now):
                     self.chat_context.wake_candidates[session] = self.chat_context.speakers[session]
                 if self.config.life.enabled and self.config.proactive.enabled and not self.living.quiet_sleep(now, session):
-                    await self.living.receipts.notice_reaction(session, self.chat_context.speakers[session], text, now, self.config)
-            self.chat_context.messages[session] = message.get("processed_plain_text") or ""
+                    await self.living.receipts.notice_reaction(session, user, text, now, self.config, received)
+            if not self.config.life.enabled or not received or self.living.receipts.incoming.get((session, user)) is received:
+                self.chat_context.messages[session] = text
             return {"action": "continue"}
         # 接收 Hook 早于会话创建；先打开原生会话，首次使用指令也能收到回复。
         info = message["message_info"]

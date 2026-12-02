@@ -42,7 +42,7 @@ class Living:
         self.memory = memory
         self.continuity = continuity
         self.share_decisions = deque(maxlen=10)
-        self.receipts = ShareReceipts(engine.store, context, engine)
+        self.receipts = ShareReceipts(engine.store, context, engine, config)
         self.greetings = Greetings(self)
         self.presence = Presence(self)
 

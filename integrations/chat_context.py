@@ -147,11 +147,11 @@ class ChatContext:
         from .life_images import asks_progress
         incoming = self.messages.get(session, text)
         response = p.living.receipts.incoming.get((session, self.speakers.get(session, "")), {})
-        handled = response.get("handled_receipt") if response.get("text") == incoming[:600] else None
+        handled = response.get("handled_receipt") if response.get("text") == incoming.strip()[:600] else None
         if not group and handled and session not in self.proactive_turns:
             snapshot["本轮分享回应"] = {
                 "在忙": "对方现在要去忙了。让对方先忙，可以简单应一声或安静等对方回来。",
-                "接上话": "对方回来了，接着讲他问的那件事。",
+                "接上话": f"对方接着聊起「{response.get('topic', '这次分享')[:48]}」，顺着这句话自然回应。",
                 "安慰": "对方刚刚安慰了你。照你的性格回应这份心意。"
             }[response["reaction"]]
         note = p.life_images.turn_notes.get(session)
