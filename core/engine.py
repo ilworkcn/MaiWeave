@@ -427,7 +427,25 @@ class LifeEngine:
         self.store.put("effect", record)
         return record
 
-    def affect(self, mood: float, stress: float, reason: str, now: datetime, duration_hours: float = 48, session: str = "") -> dict:
+    def ease_plan_effects(self, plan_id, now):
+        plan = self.store.find("plan", plan_id) or {}
+        scene = plan.get("shift_scene") or {}
+        for effect in self.store.all("effect"):
+            # 旧班次的影响与班内情景在同一时刻写入，按原始记录核对来源。
+            same_scene = (not effect.get("plan_id") and scene.get("started_at") == effect["started_at"]
+                          and plan.get("session_id") == effect.get("session_id")
+                          and effect["reason"] == (scene.get("detail") or scene.get("task")))
+            if ((effect.get("plan_id") == plan_id or same_scene) and effect["status"] == "active" and not effect.get("comforted_at")
+                    and self.time(effect["started_at"]) <= now < self.time(effect["expires_at"])
+                    and (effect["mood"] < 0 or effect["stress"] > 0)):
+                if effect["mood"] < 0:
+                    effect["mood"] /= 2
+                if effect["stress"] > 0:
+                    effect["stress"] /= 2
+                effect["comforted_at"] = now.isoformat()
+                self.store.put("effect", effect)
+
+    def affect(self, mood: float, stress: float, reason: str, now: datetime, duration_hours: float = 48, session: str = "", *, plan_id="") -> dict:
         if not -10 <= mood <= 10 or not -10 <= stress <= 10 or not reason.strip():
             raise ValueError("单次情绪变化须在 -10 到 10 之间，并说明具体原因")
         state = self.state()
@@ -438,7 +456,9 @@ class LifeEngine:
             key = uid()
             self.store.put("emotion", {"id": key, "at": now.isoformat(), "mood": mood, "stress": stress, "reason": reason})
             if duration_hours > 0 and (mood or stress):
-                self.add_effect(key, reason, mood, stress, now, duration_hours, session)
+                effect = self.add_effect(key, reason, mood, stress, now, duration_hours, session)
+                if plan_id:
+                    self.store.put("effect", {**effect, "plan_id": plan_id})
         return state
 
     def _evolve(self, state: dict, hours: float, kind: str):

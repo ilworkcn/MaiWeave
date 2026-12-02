@@ -888,6 +888,9 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
                                          message.get("message_info", {}).get("user_info", {}).get("user_id", ""))
             text = (message.get("processed_plain_text") or "").strip()
             session = message["session_id"]
+            skip_private = self.chat_context.kinds[session] == "private" and self.config.life.sleep_skip_private_planner and not text.startswith("/")
+            if skip_private and text and not handled_wake and self.living.quiet_sleep(self.now(), session):
+                self.living.wake_for_private_turn(session, self.now(), self.chat_context.speakers[session])
             if (self.chat_context.kinds[session] == "group" and self.config.life.sleep_skip_group_planner
                     and not text.startswith("/") and self.living.quiet_sleep(self.now(), session)):
                 return {"action": "abort"}
@@ -906,12 +909,9 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
                 await self.presence.observe_group(message, observed_at)
             if self.chat_context.kinds[session] == "private" and not text.startswith("/"):
                 now = self.now()
-                if self.config.life.sleep_skip_private_planner and self.living.quiet_sleep(now, session):
-                    if text and not handled_wake:
-                        self.living.wake_for_private_turn(session, now, self.chat_context.speakers[session])
-                    if self.living.quiet_sleep(now, session):
-                        return {"action": "abort"}
-                elif not handled_wake and text and self.config.life.private_wake_probability and self.living.quiet_sleep(now):
+                if skip_private and self.living.quiet_sleep(now, session):
+                    return {"action": "abort"}
+                if not skip_private and not handled_wake and text and self.config.life.private_wake_probability and self.living.quiet_sleep(now):
                     self.chat_context.wake_candidates[session] = self.chat_context.speakers[session]
                 if self.config.life.enabled and self.config.proactive.enabled and not self.living.quiet_sleep(now, session):
                     await self.living.receipts.notice_reaction(session, user, text, now, self.config, received)

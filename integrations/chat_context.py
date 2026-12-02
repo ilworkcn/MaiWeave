@@ -150,9 +150,9 @@ class ChatContext:
         handled = response.get("handled_receipt") if response.get("text") == incoming.strip()[:600] else None
         if not group and handled and session not in self.proactive_turns:
             snapshot["本轮分享回应"] = {
-                "在忙": "对方现在要去忙了。让对方先忙，可以简单应一声或安静等对方回来。",
+                "在忙": f"聊到「{response['topic'][:48]}」时对方要去忙了，可以简单应一声。",
                 "接上话": f"对方接着聊起「{response.get('topic', '这次分享')[:48]}」，顺着这句话自然回应。",
-                "安慰": "对方刚刚安慰了你。照你的性格回应这份心意。"
+                "安慰": f"对方为「{response['topic'][:48]}」这件事安慰了你，照你的性格回应这份心意。"
             }[response["reaction"]]
         note = p.life_images.turn_notes.get(session)
         if note and note[1] == incoming:

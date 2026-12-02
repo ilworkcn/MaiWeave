@@ -19,6 +19,58 @@ def test_own_split_message_after_share_task_preserves_receipt():
     assert planner_task(items + [item('<message user="读者">我回来了</message>')]) == ""
 
 
+@pytest.mark.parametrize("expectation,reply,gain", [("想听回应", "安慰", 2), ("想被安慰", "安慰", 3)])
+@pytest.mark.parametrize("busy", [False, True])
+async def test_return_after_disappointment(plugin, expectation, reply, gain, busy):
+    receipts, now = plugin.living.receipts, plugin.now()
+    with plugin.store.db:
+        plugin.store.put("share_receipt", {"id": "ticket", "session": "a", "topic": "票根",
+                         "sent_at": now.isoformat(), "expectation": expectation})
+    for minute in range(10, 61, 10):
+        receipts.waiting_mood("a", now + timedelta(minutes=minute))
+    sequence = (["在忙"] if busy else []) + [reply, reply]
+    for i, reaction in enumerate(sequence, 1):
+        at = now + timedelta(hours=1, minutes=i)
+        msg = receipts.receive("a", "user", reaction, at)
+        receipts.respond("ticket", "a", "user", reaction, "answered", at, reaction, msg)
+    changes = plugin.store.all("emotion")
+    assert sum(r["mood"] for r in changes) == gain
+    comfort = expectation == "想被安慰"
+    assert sum(r["stress"] for r in changes) == (-1 if comfort else 0)
+    history = plugin.engine.relationship("a", "user")["history"]
+    assert len(history) == int(busy or comfort)
+    assert plugin.engine.relationship("a", "other")["history"] == []
+    assert plugin.store.get("share_receipt", "ticket")["reactions"][-1] == ("安慰" if comfort else "接上话")
+
+
+async def test_comfort_eases_only_the_shared_activity_once(plugin):
+    now = plugin.now()
+    engine = plugin.engine
+    engine.affect(-4, 2, "调整版面", now, plan_id="layout")
+    engine.affect(-4, 2, "调整版面", now, plan_id="poster")
+    with plugin.store.db:
+        for _ in range(2):
+            engine.ease_plan_effects("layout", now)
+    actual = {e["plan_id"]: (e["mood"], e["stress"]) for e in plugin.store.all("effect")}
+    assert actual == {"layout": (-2, 1), "poster": (-4, 2)}
+
+
+async def test_private_diary_uses_day_of_feeling_and_public_draft_excludes_it(plugin):
+    now = plugin.now().replace(hour=12)
+    yesterday = now - timedelta(days=1)
+    with plugin.store.db:
+        plugin.store.put("share_receipt", {"id": "private-note", "session": "a", "topic": "悄悄说的心事",
+                         "expectation": "想被安慰", "sent_at": yesterday.isoformat(), "mood_history": [
+                             {"at": yesterday.isoformat(), "feeling": "有点落空"},
+                             {"at": (now - timedelta(seconds=1)).isoformat(), "feeling": "松了口气"}]})
+    feelings = plugin.diary.material(now.date(), now)["私聊分享心情"]
+    assert [r["心情"] for r in feelings] == ["松了口气"]
+    with plugin.store.db:
+        plugin.store.put("diary", {"id": now.date().isoformat(), "status": "已生成", "material": {"私聊分享心情": feelings}})
+    with pytest.raises(ValueError, match="空间随笔"):
+        await plugin.diary_publisher.prepare(now.date().isoformat(), now)
+
+
 @pytest.mark.parametrize("mode", ["主动表达", "自然交流"])
 async def test_similar_meal_waits_and_new_progress_sends(plugin, monkeypatch, mode):
     now=prepare(plugin,monkeypatch)
@@ -170,7 +222,7 @@ async def test_comfort_in_flight_survives_next_message_and_new_notices(plugin):
     assert plugin.store.get("share_receipt", "0")["reactions"] == ["安慰"]
     assert "安慰" in plugin.store.get("share_receipt", "0")["feeling"]
     assert "handled_receipt" not in later
-    assert [(e["mood"], e["stress"]) for e in plugin.store.all("emotion")] == [(-2, 0), (3, -1)]
+    assert [(e["mood"], e["stress"]) for e in plugin.store.all("emotion")] == [(-2, 0), (5, -1)]
     with plugin.store.db:
         plugin.store.put("share_receipt", {"id": "casual", "session": "a", "sent_at": now.isoformat(), "topic": "饭", "expectation": "随手分享"})
     r.respond("casual", "a", "u", "聊吃饭", "answered", at, "安慰", later)

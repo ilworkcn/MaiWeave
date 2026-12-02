@@ -131,7 +131,7 @@ class Continuity:
             current["shift_scene"] = scene
             store.put("plan", current)
             if stress:
-                self.engine.affect(mood, stress, scene["detail"] or scene["task"], at, session=current["session_id"])
+                self.engine.affect(mood, stress, scene["detail"] or scene["task"], at, session=current["session_id"], plan_id=current["id"])
 
     async def reflect(self, plan_id, now):
         store = self.engine.store
@@ -250,7 +250,7 @@ class Continuity:
                         self.engine.wallet.settle_food(plan)
                         event = store.get("experience", event["id"])
                     if not plan.get("shift_scene"):
-                        self.engine.affect(result.mood, result.stress, result.summary, now, duration_hours=48, session=plan["session_id"])
+                        self.engine.affect(result.mood, result.stress, result.summary, now, duration_hours=48, session=plan["session_id"], plan_id=plan["id"])
                     previous = store.find("preference", key) or {"id": key, "session_id": plan["session_id"], "activity": result.activity, "score": 0, "samples": 0, "evidence_ids": []}
                     previous.update(score=round((previous["score"] * previous["samples"] + result.enjoyment) / (previous["samples"] + 1), 2),
                                     samples=previous["samples"] + 1, updated_at=now.isoformat())

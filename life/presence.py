@@ -145,10 +145,12 @@ class Presence:
         sources = self.opportunities(session, user, now) if group and offer else []
         if sources:
             public_sleep = any(row["elsewhere"].get("kind") == "sleep" and row["elsewhere"].get("public") for _, row in sources)
+            hopeful = any(row.get("expectation") in {"想听回应", "想被安慰"} for _, row in sources)
             return [{"stage": "群里遇见", "user_id": user,
                      "observation": "这个人先前在本群说去睡了，现在又在群里发言" if public_sleep else "刚在群里遇见这个人，可以顺势打个招呼",
                      "intimacy": self.living.intimacy(session, user),
-                     "guide": "结合当前话题决定是否轻轻接一句，也可以沉默；公开表达围绕眼前的群聊。"}]
+                     "guide": ("见到这个人有些亲切，可以比平时暖一点。只聊群里眼前的话题。" if hopeful else
+                               "结合当前话题决定是否轻轻接一句，也可以沉默；公开表达围绕眼前的群聊。")}]
         person = self.living.person_key(session, user)
         incoming = self.living.receipts.incoming.get((session, user))
         for row in reversed(self.store.all("share_receipt")):

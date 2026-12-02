@@ -25,6 +25,8 @@ def writing_material(material):
     """各类素材分别留出篇幅，整条选入模型上下文。"""
     result = {key: material[key] for key in ("日期", "记录截止") if key in material}
     budgets = {"活动": 4000, "经历": 5000, "状态变化": 1000, "梦境": 1500, "阅读笔记": 2000, "聊天片刻": 5000}
+    if material.get("私聊分享心情"):
+        budgets["私聊分享心情"] = 1000
     for key, budget in budgets.items():
         result[key] = []
         for row in material.get(key, []):
@@ -67,8 +69,12 @@ class Diary:
         experiences = [e for e in store.all("experience") if start <= self.engine.time(e["occurred_at"]) < min(end, now)]
         states = [s for s in store.all("state_history") if start <= self.engine.time(s["at"]) < min(end, now)]
         dreams = [d for d in store.all("dream") if d["status"] == "已生成" and start <= self.engine.time(d["sleep_end"]) < min(end, now)]
+        feelings = [{"时间": change["at"], "分享": row["topic"][:80], "期待": row["expectation"], "心情": change["feeling"]}
+                    for row in store.all("share_receipt") for change in row.get("mood_history", [])
+                    if start <= self.engine.time(change["at"]) < min(end, now)]
         return {"阅读笔记": [{k: n[k][:500] for k in ("book_title", "chapter_title", "summary", "thoughts")} for n in store.all("book_note") if n["status"] == "已完成" and start <= self.engine.time(n["finished_at"]) < min(end, now)][-4:], "日期": day.isoformat(), "记录截止": min(end, now).isoformat(), "活动": plans, "经历": experiences,
-                "状态变化": [{k: s[k] for k in ("at", "energy", "hunger", "mood", "stress") if k in s} for s in states], "梦境": dreams}
+                "状态变化": [{k: s[k] for k in ("at", "energy", "hunger", "mood", "stress") if k in s} for s in states], "梦境": dreams,
+                "私聊分享心情": sorted(feelings, key=lambda item: item["时间"])}
 
     async def chat_moments(self, day, now, material):
         start = datetime.combine(day, time.min, tzinfo=now.tzinfo)
@@ -218,7 +224,7 @@ class Diary:
             store.put("diary", record)
         try:
             material["聊天片刻"] = await self.chat_moments(day, now, material)
-            if not any(material[key] for key in ("活动", "经历", "状态变化", "梦境", "聊天片刻", "阅读笔记")):
+            if not any(material.get(key) for key in ("活动", "经历", "状态变化", "梦境", "聊天片刻", "阅读笔记", "私聊分享心情")):
                 raise ValueError("这一天还没有生活记录，积累活动或经历后即可写日记")
             personality = await self.ctx.config.get("personality")
             prompt = (
