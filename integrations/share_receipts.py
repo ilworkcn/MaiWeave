@@ -125,8 +125,10 @@ class ShareReceipts:
             else:
                 reference = intent
                 style = "写一条可以直接发给聊天对象的即时消息。全文一到两句话，一段纯文本。用我和你来称呼双方，按角色平时的口吻说。约好的回信直接给答案，生活分享挑一个细节；最近聊天只用来接话。"
-                if thread and thread.get("plan_id"):
+                if thread and (thread.get("plan_id") or thread.get("agreed_time")):
                     style = "交付一条发给眼前这个人的聊天气泡，直接用第一人称和对方说话。问结果就一句话答出具体结果，到句号收住；问做法才简短讲步骤。"
+                    if thread.get("agreed_time"):
+                        style = "只发此刻赴约的那一句话，直接聊约好的事。时态以本次发言任务为准。"
                     reference = f"{style}\n这条私聊的依据：{intent}\n请直接写聊天气泡里的原话。"
                 else:
                     context = await self.recent_chat(session)

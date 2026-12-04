@@ -20,11 +20,19 @@ class Presence:
         if not person:
             raise ValueError("请先关联当前发言人的 MaiBot 人物身份")
         expires = self.engine.time(until) if until else now + timedelta(hours=hours[status])
+        if status == "准备睡觉" and not until:
+            sharing = self.living.config.proactive
+            hour = self.living.config.life.wake_hour if sharing.start_hour == sharing.end_hour else sharing.start_hour
+            morning = now.replace(hour=hour, minute=0, second=0, microsecond=0)
+            if morning <= now:
+                morning += timedelta(days=1)
+            # 清晨才睡也留出一段完整休息；白天补觉沿用原来的有效期。
+            expires = min(expires, max(morning, now + timedelta(hours=3)))
         if expires <= now:
             raise ValueError("近况结束时间应晚于当前时间")
         record = {"id": person, "status": status, "source": "reported", "session_id": session,
                   "user_id": user, "said_at": now.isoformat(),
-                  "expires_at": expires.isoformat(),
+                  "expires_at": expires.isoformat(), "explicit_until": bool(until),
                   "activity": {session: {"user_id": user, "at": now.isoformat()}}}
         with self.store.db:
             self.store.put("person_state", record)
@@ -80,7 +88,7 @@ class Presence:
         """接收资料关联的人物近况，供主动交流选择时机。"""
         people = {p.get("person_id") for p in self.store.all("profile") if p["session_id"] == session}
         return [{"person_id": r["id"], "status": r["status"], "said_at": r["said_at"], "expires_at": r["expires_at"],
-                 "active_here": bool(r["activity"].get(session) and
+                 "explicit_until": r.get("explicit_until", True), "active_here": bool(r["activity"].get(session) and
                     self.engine.time(r["activity"][session]["at"]) > self.engine.time(r["said_at"]) and
                     now - self.engine.time(r["activity"][session]["at"]) < timedelta(minutes=30))}
                 for r in self.store.all("person_state") if r["id"] in people and self.engine.time(r["expires_at"]) > now]

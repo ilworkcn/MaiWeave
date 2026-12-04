@@ -165,3 +165,62 @@ async def test_wallet_notice_recovers_only_new_outgoing_message(plugin):
             assert len(receipts.sent_times("private", now.tzinfo)) == 1
         else:
             assert recovered["outcome"] == "已中断" and not recovered.get("sent_at")
+
+
+async def test_morning_contact_and_explicit_appointment(plugin):
+    p = plugin
+    now = setup(p).replace(hour=6, minute=59)
+    cfg = p.config.proactive
+    cfg.start_hour, cfg.end_hour, cfg.mode = 7, 23, "主动表达"
+    await p.identify_person("private", "u", "qq")
+    with p.store.db:
+        p.store.put("profile", {"id": "p", "session_id": "private", "person_id": "qq:u", "user_id": "u"})
+    previous = (now - timedelta(days=1)).replace(hour=22, minute=46)
+    state = p.presence.declare("private", "u", "准备睡觉", previous)
+    assert p.engine.time(state["expires_at"]) == now.replace(hour=7, minute=0)
+    state = p.presence.declare("private", "u", "准备睡觉", now)
+    assert p.engine.time(state["expires_at"]) == now + timedelta(hours=3)
+    eight = now.replace(hour=8, minute=0)
+    await p.living.share(eight)
+    p.ctx.send.text.assert_not_awaited()
+    item = p.continuity.save_thread("早餐照片", "早上八点找我", "private", eight.isoformat(), now, agreed_time=True)
+    p.presence.declare("private", "u", "准备睡觉", now, now.replace(hour=10).isoformat())
+    await p.living.share(eight)
+    p.ctx.send.text.assert_not_awaited()
+    p.presence.declare("private", "u", "准备睡觉", now)
+    await p.living.share(eight)
+    p.ctx.send.text.assert_awaited_once()
+    assert p.store.get("thread", item["id"])["requested_at"]
+
+
+async def test_promised_photo_waits_for_breakfast_then_recovers_from_silence(plugin):
+    from maiweave.core.models import ExperienceInput
+
+    p = plugin
+    now = setup(p).replace(hour=8)
+    p.config.diary.chat_images_enabled = p.config.diary.image_service_enabled = True
+    item = await p.continuity_tool("save_thread", title="早餐照片", context="明早八点发一张早餐照片",
+                                   due_at=now.isoformat(), photo_subject="自己做的早餐", stream_id="private")
+    def breakfast(at, chat):
+        return p.engine.record_experience(ExperienceInput(summary="早餐做好了", occurred_at=at.isoformat(),
+            source="simulated", details={"成品":"番茄面"}, evidence="完成早餐"), chat, now)
+
+    breakfast(now - timedelta(days=1), "private")
+    breakfast(now, "other")
+    await p.living.share(now)
+    p.ctx.maisaka.proactive.trigger.assert_not_awaited()
+    breakfast(now, "private")
+    await p.living.share(now)
+    receipt, = p.store.all("share_receipt")
+    assert receipt["photo_intro"]
+    p.store.put("share_receipt", {**receipt, "outcome":"Planner 选择沉默", "finished_at":now.isoformat()})
+    p.life_images.send = AsyncMock(return_value={"message_id":"photo-local", "sent_at":now.isoformat()})
+    await p.living.share(now + timedelta(seconds=1))
+    p.life_images.send.assert_not_awaited()
+    retry = now + timedelta(minutes=p.config.proactive.retry_minutes)
+    await p.living.share(retry)
+    await p.living.share(retry + timedelta(minutes=1))
+    p.life_images.send.assert_awaited_once()
+    assert p.store.get("thread", item["id"])["status"] == "resolved"
+    sent = next(r for r in p.store.all("share_receipt") if r.get("image_message_id"))
+    assert sent["record_id"] == p.living.thread_key(item) and sent["image_message_id"] == "photo-local"

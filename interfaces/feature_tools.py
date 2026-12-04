@@ -108,13 +108,15 @@ class FeatureTools:
             return self.books.schedule(book_id, start, minutes, self.spatial, self.now(), kwargs["stream_id"], kwargs.get("user_id", ""), location=location)
         raise ValueError("未知书架操作")
 
-    @Tool("maiweave_continuity", description="管理生活接续。status 查看偏好和持续事项；reflect 为已完成活动生成或重试具体结果；outline/revise_goal 分解或调整目标阶段；replan 根据临时事件重排可变动安排；save_thread 保存用户提到的起床、面试等值得到时关心的事情，填写 due_at 和具体 context；先用 status 查询已有事项，改时间时传原 record_id，取消或提前说结果时用 resolve_thread 结束原事项。用户作息同时用 maiweave_person_state 保存近况结束时间。", parameters=parameters({
+    @Tool("maiweave_continuity", description="管理生活接续。status 查看偏好和持续事项；reflect 为已完成活动生成或重试具体结果；outline/revise_goal 分解或调整目标阶段；replan 根据临时事件重排可变动安排；save_thread 保存用户提到的起床、面试等值得到时关心的事情，填写 due_at 和具体 context；约好明早八点发早餐照片，用 save_thread 填 agreed_time=true、photo_subject=早餐；先用 status 查询已有事项，改时间时传原 record_id，取消或提前说结果时用 resolve_thread 结束原事项。用户作息同时用 maiweave_person_state 保存近况结束时间。", parameters=parameters({
         "action": {"type": "string", "enum": ["status", "reflect", "outline", "revise_goal", "replan", "save_thread", "resolve_thread"]},
         "record_id": {"type": "string"}, "title": {"type": "string"}, "context": {"type": "string"},
+        "photo_subject": {"type": "string", "description": "约好到点发照片时填照片主体，如早餐、毛线兔；只聊这件事时留空"},
+        "agreed_time": {"type": "boolean", "description": "用户明确约定在具体时刻联系时填 true；估计时间或普通关心填 false"},
         "due_at": {"type": "string", "description": "带时区的跟进时间；用户只说下午时可采用当天15点，并在 context 说明这是估计的关心时间"}, "expires_at": {"type": "string", "description": "跟进截止时间，省略时为跟进时间后24小时"}, "reason": {"type": "string"}, "unavailable_until": {"type": "string"},
     }, ["action"]))
     async def continuity_tool(self, action: str, record_id: str = "", title: str = "", context: str = "", due_at: str = "",
-                              reason: str = "", unavailable_until: str = "", expires_at: str = "", **kwargs):
+                              reason: str = "", unavailable_until: str = "", expires_at: str = "", agreed_time: bool = False, photo_subject: str = "", **kwargs):
         self.require_life()
         session, now = kwargs["stream_id"], self.now()
         if action == "status":
@@ -134,7 +136,7 @@ class FeatureTools:
             self.living.check_influence(session, kwargs.get("user_id", ""), affected)
             return self.living.adjust(now, reason, unavailable_until)
         if action == "save_thread":
-            return self.continuity.save_thread(title, context, session, due_at, now, record_id, expires_at=expires_at)
+            return self.continuity.save_thread(title, context, session, due_at, now, record_id, expires_at=expires_at, agreed_time=agreed_time, photo_subject=photo_subject)
         if action == "resolve_thread":
             return self.continuity.resolve_thread(record_id, session, now)
         raise ValueError("未知生活接续操作")

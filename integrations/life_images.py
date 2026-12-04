@@ -1,12 +1,14 @@
 """把具体生活经历展示给当前聊天对象，复用图片与发送回执。"""
 import asyncio
+import base64
+import hashlib
 import json
 import re
 from datetime import datetime, timedelta
 from uuid import uuid4
 from weakref import WeakValueDictionary
 
-from ..core.models import ExperienceInput
+from ..core.models import ExperienceInput, photo_topic
 from .diary_images import DiaryImages
 from .chat_context import brief
 
@@ -29,7 +31,7 @@ def asks_progress(text, *, standalone=False):
 def deferred_picture(text):
     action = r"(?:拍|配|画|发|生成)"
     return bool(re.search(r"(?:不用|不要|别再?|不必)\s*(?:给我|再)?" + action, text)
-                or re.search(r"(?:明天|后天|下次|等.{1,10}后).{0,18}" + action, text))
+                or re.search(r"(?:明天|明早|明晚|后天|下次|等.{1,10}后).{0,18}" + action, text))
 
 
 def incoming_photo_message(items):
@@ -320,6 +322,28 @@ class LifeImages:
         return self.engine.record_experience(ExperienceInput(summary=f"在{location}应邀准备自拍",
             occurred_at=now.isoformat(), source="observed", details=details, evidence="收到当前聊天的自拍请求"), session, now)
 
+    def promised_subject(self, session, subject, due, now):
+        """按约定当天已发生的生活经历挑选照片主体。"""
+        if not self.config.diary.chat_images_enabled:
+            return None
+        matches = []
+        name = photo_topic(subject)
+        words = {"早饭", "早餐"} if name in {"早餐", "早饭"} else {name}
+        for event in self.store.all("experience"):
+            at = self.engine.time(event["occurred_at"])
+            if at.date() != due.date() or at > now or not self.engine.visible(event, session) or event["source"] not in {"simulated", "observed"}:
+                continue
+            plan = self.store.find("plan", event.get("plan_id", "")) or {}
+            if plan.get("kind") == "travel" or (plan and name in {"早餐", "早饭"} and plan["kind"] not in {"cook", "meal"}):
+                continue
+            text = event["summary"] + " " + str(event["details"])
+            named = any(word in event["summary"] for word in words)
+            if not named and not any(word in text for word in words):
+                continue
+            if self.config.diary.image_service_enabled or self.reusable(event, self.store.find("experience_image", event["id"]) or {}):
+                matches.append((named, at, event))
+        return max(matches, key=lambda m: m[:2])[2] if matches else None
+
     def candidates(self, session, framing="", shared_id="", *, request="", now=None):
         if not self.config.diary.chat_images_enabled:
             return []
@@ -423,8 +447,8 @@ class LifeImages:
                 for row in reversed(self.store.all("image_delivery")):
                     if (row["experience_id"] == experience_id and row["session_id"] == session
                             and (not share_id or row.get("share_id", "") in {"", share_id})
-                            and row["status"] == "已发送" and self.engine.time(row["at"]) >= since):
-                        return {"status": "已发送", "message_id": row["message_id"], "experience_id": experience_id,
+                            and row["status"] == "已发送" and ((share_id and share_id == row.get("share_id")) or self.engine.time(row["at"]) >= since)):
+                        return {"status": "已发送", "message_id": row["message_id"], "sent_at": row["at"], "experience_id": experience_id,
                                 "description": row["description"]}
             return await self._deliver(event, session, now, share_id, framing, request_id)
 
@@ -457,17 +481,28 @@ class LifeImages:
         self.images.put("image_delivery", delivery)
         try:
             encoded = await asyncio.to_thread(self.images.original_base64, image)
+            started = datetime.now(now.tzinfo)
             result = await self.ctx.send.image(encoded, session, return_details=True,
                                                storage_message=True, sync_to_maisaka_history=True)
             if not result["sent"]:
                 raise RuntimeError(result.get("error") or "图片发送失败")
             delivery.update(status="已发送", message_id=result["message_id"], at=datetime.now(now.tzinfo).isoformat())
+            if not delivery["message_id"] and share_id:
+                # 本地聊天室只返回发送成功，按发送时段和原图哈希取回宿主消息编号。
+                try:
+                    rows = await self.ctx.message.get_by_time_in_chat(session, str(started.timestamp()),
+                        str(datetime.now(now.tzinfo).timestamp()), limit=20, limit_mode="latest", include_binary_data=False)
+                    digest = hashlib.sha256(base64.b64decode(encoded)).hexdigest()
+                    delivery["message_id"] = next((m["message_id"] for m in rows if m.get("platform") == "internal"
+                        and any(part.get("type") == "image" and part.get("hash") == digest for part in m.get("raw_message", []))), None)
+                except Exception:
+                    self.ctx.logger.exception("图片已送达，读取聊天记录中的消息编号失败")
         except (Exception, asyncio.CancelledError) as error:
             delivery.update(status="发送失败", error=str(error) or "图片发送已中断")
             raise
         finally:
             self.images.put("image_delivery", delivery)
-        return {"status": "已发送", "message_id": delivery["message_id"], "experience_id": experience_id,
+        return {"status": "已发送", "message_id": delivery["message_id"], "sent_at": delivery["at"], "experience_id": experience_id,
                 "description": delivery["description"]}
 
     def context(self, session):

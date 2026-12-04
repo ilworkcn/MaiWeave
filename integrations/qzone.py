@@ -5,7 +5,7 @@ from pathlib import Path
 from .qzone_web import QzoneWeb
 from .diary_images import DiaryImages, IllustratedText
 from ..life.diary import writing_material
-from .chat_context import dump, brief
+from .chat_context import dump, brief, select_fields
 import json
 from datetime import datetime, timedelta
 
@@ -82,6 +82,8 @@ class DiaryPublisher:
         self.put(row)
         try:
             personality = await self.ctx.config.get("personality")
+            if isinstance(personality, dict):
+                personality = select_fields(personality, ("personality", "reply_style"))
             prompt = ("根据日记中的个人生活素材，写一篇适合发 QQ 空间的中文生活随笔，第一人称，约100到300字。"
                       "直接返回正文。挑一两件今天有感触的小事，自然表达心情和还惦记的念头。"
                       "从聊天中的相处、活动进展和新发现中选重点，同一件事合并叙述；按素材决定是否写阅读。"

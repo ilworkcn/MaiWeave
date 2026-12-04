@@ -348,3 +348,34 @@ async def test_leave_includes_pending_work(plugin, monkeypatch, status, entry):
     else:
         plugin.chat_schedule.save(value, "chat-a", "user", now)
     assert plugin.store.get("plan", plan["id"])["status"] == "cancelled"
+
+
+async def test_photo_agreement_enriches_existing_thread_once(plugin):
+    p = plugin
+    now = p.now()
+    due = (now + timedelta(days=1)).replace(hour=8, minute=0, second=0, microsecond=0)
+    request = "明早八点把早餐照片发给我"
+    item = p.continuity.save_thread("明早八点发早餐照片", request, "a", due.isoformat(), now, agreed_time=True)
+    messages = [{"角色本人": True, "发言人ID":"bot", "内容":"行，明早发给你", "时间":now.isoformat()},
+                {"角色本人": False, "发言人ID":"user", "内容":request, "时间":(now-timedelta(seconds=1)).isoformat()}]
+    p.ctx.llm.generate.side_effect = None
+    p.ctx.llm.generate.return_value = {"success": True, "response":json.dumps({"photos":[
+        {"subject":"早餐", "request_index":1, "acceptance_index":2, "due_at":due.isoformat()}]})}
+    await p.chat_schedule._apply_chat("a", now, messages)
+    await p.chat_schedule._apply_chat("a", now + timedelta(minutes=1), messages)
+    row, = p.store.all("thread")
+    assert row["id"] == item["id"] and row["photo_subject"] == "早餐"
+    assert row["updated_at"] == now.isoformat()
+
+
+
+def test_photo_thread_deduplicates_both_recording_orders(plugin):
+    p = plugin
+    now = p.now()
+    due = (now + timedelta(days=1)).isoformat()
+    first = p.continuity.save_thread("早餐照片", "明早拍早餐", "a", due, now, photo_subject="自己做的早餐")
+    for subject in ("", "早饭"):
+        again = p.continuity.save_thread("早餐照片", "明早拍早餐", "a", due, now, photo_subject=subject)
+        assert again["id"] == first["id"]
+    other = p.continuity.save_thread("早餐照片", "明早拍早餐", "b", due, now, photo_subject="早餐")
+    assert other["id"] != first["id"]

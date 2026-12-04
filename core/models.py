@@ -14,6 +14,12 @@ SHARE_REPLY_PAUSE = timedelta(minutes=20)
 SHARE_ACKNOWLEDGEMENT = re.compile(r"(嗯+|哦+|噢+|啊+|这样|原来如此|好[的吧]?|知道了|明白了|收到)[呀啊哦呢啦哇哈]*[\s。！!，,.~～]*")
 
 
+def photo_topic(subject: str) -> str:
+    name = re.sub(r"^(?:麦麦|我|你|自己|亲手|刚刚|刚|做好的|做的|煮的|的)+", "", subject.strip())
+    name = re.sub(r"(?:的照片|照片|的配图)$", "", name) or subject.strip()
+    return "早餐" if name == "早饭" else name
+
+
 def local_time(value: str, timezone: str) -> datetime:
     """无偏移量的输入按角色时区解释。"""
     parsed = datetime.fromisoformat(value)
@@ -196,7 +202,15 @@ class PlanPromise(BaseModel):
     evidence: str = Field(min_length=1, max_length=500)
 
 
+class PhotoPromise(BaseModel):
+    subject: str = Field(min_length=1, max_length=80)
+    due_at: str
+    request_index: int = Field(ge=1)
+    acceptance_index: int = Field(ge=1)
+
+
 class ChatArrangements(BaseModel, extra="forbid"):
+    photos: list[PhotoPromise] = Field(default_factory=list, max_length=8)
     arrangements: list[ChatArrangement] = Field(default_factory=list, max_length=8)
     promises: list[PlanPromise] = Field(default_factory=list, max_length=8)
 

@@ -81,6 +81,7 @@ class Diary:
         end = min(start + timedelta(days=1), now)
         sources = {}
         streams = await self.ctx.chat.get_all_streams(platform="all_platforms")
+        profiles = {(p["session_id"], str(p["user_id"])): p for p in self.engine.store.all("profile") if p.get("user_id")}
         remaining = 10000
         for stream in sorted(streams, key=lambda row: row.get("last_active_time", 0) or 0, reverse=True):
             if remaining < 500:
@@ -94,8 +95,12 @@ class Diary:
                 if not text or text.startswith("/"):
                     continue
                 info = message.get("message_info", {}).get("user_info", {})
+                user = str(info.get("user_id", ""))
+                own = bool(message.get("account_id")) and user == str(message["account_id"])
+                profile = {} if own else profiles.get((stream["stream_id"], user), {})
                 rows.append({"message_id": message["message_id"], "user_id": str(info.get("user_id", "")),
-                             "speaker": "角色" if message.get("account_id") and str(info.get("user_id", "")) == str(message["account_id"]) else info.get("user_nickname", "对方"),
+                             "speaker": "角色" if own else profile.get("name") or info.get("user_nickname") or "对方",
+                             "relationship": profile.get("relationship", ""),
                              "text": text[:500], "timestamp": message.get("timestamp")})
             selected = []
             for row in reversed(rows):
@@ -117,7 +122,7 @@ class Diary:
         excerpts, chats = [], {}
         for key, source in sources.items():
             if "messages" in source:
-                content = [{"发言人": row["speaker"], "内容": row["text"]} for row in source["messages"]]
+                content = [{"发言人": row["speaker"], **({"与角色的关系": row["relationship"]} if row["relationship"] else {}), "内容": row["text"]} for row in source["messages"]]
             else:
                 content = {k: source[k] for k in ("source", "summary", "details") if k in source}
             chat = chats.setdefault(source["session_id"], len(chats) + 1)
@@ -125,7 +130,7 @@ class Diary:
         prompt = (
             "整理角色今天与人的相处，输出 JSON：moments 数组，每项为 source_ids、summary、public_summary。"
             "最多选八件值得记下的小事，重复提到的同一件事合并。source_ids 逐字填写每组开头的素材编号，例如 chat-1。"
-            "summary 写发生了什么、是谁说的、角色有什么回应；承诺和愿望按原来的语气记录。"
+            "私人摘要按发言人称呼和已知关系写；性别没有明确依据时用名字或省略主语。summary 写发生了什么、是谁说的、角色有什么回应；承诺和愿望按原来的语气记录。"
             "public_summary 是适合角色发空间的个人感受或日常，比如收到礼物后的开心、一次聊天带来的安慰。"
             "称呼用有人、朋友等泛称，个人身份、联系方式、私密倾诉留在 summary；适合公开的内容为空时填空字符串。"
             "不同聊天流中的人物分别处理，具体物品、动作和细节取自素材，模型自己的提议按提议记录。"
@@ -227,6 +232,8 @@ class Diary:
             if not any(material.get(key) for key in ("活动", "经历", "状态变化", "梦境", "聊天片刻", "阅读笔记", "私聊分享心情")):
                 raise ValueError("这一天还没有生活记录，积累活动或经历后即可写日记")
             personality = await self.ctx.config.get("personality")
+            if isinstance(personality, dict):
+                personality = select_fields(personality, ("personality", "reply_style"))
             prompt = (
                 "请以角色自己的第一人称写今天的生活日记，直接返回中文正文，约300到600字。"
                 "挑今天真正有感触的两三件事来写：与人的相处、活动的小进展、心情转折和还惦记的事。"
@@ -234,7 +241,7 @@ class Diary:
                 "叙述以提供的活动和经历为依据：completed 是完成的活动，active 是进行中的活动，"
                 "scheduled 是计划，cancelled 是取消，awaiting_confirmation 是等待确认完成情况。"
                 "simulated 用角色世界的视角讲述，reported 是用户讲述，observed 是实际互动；梦境以梦见来表达。"
-                "涉及对方的行动和约定，沿用记录里的信息。感受可以自然表达，具体过程和进度沿用已有细节。"
+                "沿用私人聊天片刻中的称呼与关系，性别不明时用名字或省略主语。涉及对方的行动和约定，沿用记录里的信息。感受可以自然表达，具体过程和进度沿用已有细节。"
                 "日记写到记录截止时间为止，尚在进行的事情按当前进展叙述。"
                 f"角色人格：{dump(brief(personality, 1500, 6))}；生活背景：{self.config.life.background[:1500]}；"
                 f"生活记录：{dump(writing_material(material))}"

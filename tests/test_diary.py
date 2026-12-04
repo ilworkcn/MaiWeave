@@ -35,7 +35,10 @@ async def test_model_arranges_diary_and_only_writes_in_window(plugin):
     assert plugin.store.all("diary") == []
     plugin.engine.advance(start)
     plugin.ctx.llm.generate.return_value = {"success": True, "response": "今天过得很平静。"}
+    plugin.ctx.config.get.return_value = {"personality":"喜欢散步", "profiles":["旧版设定"]}
     await plugin.diary.process(start)
+    prompt = plugin.ctx.llm.generate.call_args.args[0]
+    assert "喜欢散步" in prompt and "旧版设定" not in prompt
     await plugin.diary.process(start + timedelta(minutes=1))
     assert plugin.store.all("diary")[0]["plan_id"] == plan["id"]
     assert plugin.ctx.llm.generate.await_count == 2

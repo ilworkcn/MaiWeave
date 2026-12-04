@@ -17,6 +17,7 @@ from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, Field
 from .usage import generate
+from .chat_context import select_fields
 from ..core.image_retention import ImageRetention
 
 
@@ -185,6 +186,8 @@ class DiaryImages:
 
     async def character_draft(self):
         personality = await self.ctx.config.get("personality")
+        if isinstance(personality, dict):
+            personality = select_fields(personality, ("personality", "behavior_style"))
         prompt = ("根据下面的 MaiBot 人设，为图片生成整理一张角色外观卡，输出 JSON："
                   "appearance（稳定外貌，800字以内）和 clothing（常用穿着，400字以内）。"
                   "沿用人设明确的外貌与身份；缺少的外貌、服装细节可以按人设补成一份供用户修改的建议。"

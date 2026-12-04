@@ -122,7 +122,7 @@ class ChatSchedule:
             if at < now - timedelta(days=1):
                 continue
             entry = {"发言人ID": str(item.get("user_id", "")), "时间": at.isoformat(), "发言人": item.get("user_nickname", ""),
-                     "角色本人": bool(row["bot_id"] and str(item.get("user_id")) == row["bot_id"]),
+                     "角色本人": bool((item.get("account_id") or row["bot_id"]) and str(item.get("user_id")) == str(item.get("account_id") or row["bot_id"])),
                      "内容": text[:500]}
             size = len(json.dumps(entry, ensure_ascii=False))
             if used + size > budget:
@@ -164,6 +164,12 @@ class ChatSchedule:
         recent = [r for r in visible if r["status"] == "completed" and p.engine.time(r["end"]) >= p.engine.time(messages[-1]["时间"])][-4:]
         candidates = {r["id"] for r in plans + recent} | {r["plan_id"] for r in linked}
         tasks = {r["id"]: r["shift_scene"]["task"] for r in visible if r["id"] in candidates and r.get("shift_scene")}
+        ordered = [dict(m, 编号=i) for i, m in enumerate(reversed(messages), 1)]
+        photo_prompt = ""
+        if any(not m["角色本人"] and any(w in m["内容"] for w in ("拍", "照片", "发图", "配图")) for m in messages):
+            photo_prompt = ("另有约好到点发图时填写 photos，独立于日程 ID。每项为 subject（照片主体，如早餐）、due_at（含日期和时区）、"
+                            "request_index（用户要求定时发图那一条消息的编号）、acceptance_index（随后角色明确答应的消息编号）。双方说定的未来约定才填，"
+                            "按用户发言日期理解明早、后天等；即时索图、拒绝、取消和已经收到的照片跳过。")
         prompt = (
             "提取聊天中已经确定、会影响角色本人日程的临时安排，输出含 arrangements 和 promises 两个数组的 JSON 对象。"
             "结合双方发言判断事情属于谁；用户自己的调休、请假记录在用户近况，arrangements填空数组。"
@@ -183,13 +189,18 @@ class ChatSchedule:
             '{"arrangements":[],"promises":[{"plan_id":"对应班次的实际ID","when":"completion","action":"promise","evidence":"下班再跟你讲","topic":"那盆薄荷怎么修剪"}]}。'
             "下课再讲属于completion；核完引文就回你属于对应手头任务的task_completion。"
             "对方先问且麦麦已回答原话题时填answered。只说还在忙时保留约定。"
-            f"日程中的具体任务：{tasks}。"
+            f"{photo_prompt}日程中的具体任务：{tasks}。"
             "例如去图书馆途中说‘到了再跟你说’，关联图书馆活动的arrival。对方追问还不算答复，麦麦说‘到啦’才算。"
             "单纯计划或泛泛道别无需报信。同一段对话已经报过时也提取answered。与报信有关的内容放promises。"
             f"近期完成：{[(r['id'], r['title'], r['location']) for r in recent]}；待报信：{[(r['plan_id'], r['when'], r['context'], r.get('topic','')) for r in linked]}；"
-            f"可调整日程：{json.dumps(plans, ensure_ascii=False)}；最近聊天（按先后）：{json.dumps(list(reversed(messages)), ensure_ascii=False)}"
+            f"可调整日程：{json.dumps(plans, ensure_ascii=False)}；最近聊天（按先后）：{json.dumps(ordered, ensure_ascii=False)}"
         )
         def validate(result):
+            for photo in result.photos:
+                if not (1 <= photo.request_index < photo.acceptance_index <= len(ordered)
+                        and not ordered[photo.request_index - 1]["角色本人"] and ordered[photo.acceptance_index - 1]["角色本人"]):
+                    raise ValueError("request_index 填用户请求的编号，acceptance_index 填其后角色答应的编号")
+                p.engine.time(photo.due_at)
             for index, value in enumerate(result.promises):
                 if value.plan_id not in candidates:
                     raise ValueError(f"promises[{index}].plan_id 请选所列日程 ID；没有对应日程时 promises 填空数组")
@@ -208,6 +219,12 @@ class ChatSchedule:
                 if end <= start or end <= now:
                     raise ValueError("请填写尚未结束的有效时间段")
         result = await generate(p.ctx, p.store, p.config, "聊天安排", prompt, ChatArrangements, validate)
+        for photo in result.photos:
+            due = p.engine.time(photo.due_at)
+            if due <= now:
+                continue
+            p.continuity.save_thread(photo.subject + "照片", ordered[photo.request_index - 1]["内容"], session, due.isoformat(), now,
+                                     agreed_time=True, photo_subject=photo.subject)
         for value in result.arrangements:
             self.save(value, session, value.speaker_id, now)
         for value in sorted(result.promises, key=lambda v: v.action == "answered"):

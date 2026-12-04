@@ -6,7 +6,7 @@ import json
 from datetime import timedelta
 
 from ..core.engine import uid
-from ..core.models import ActivityAssessment, ActivityOutcome, GoalOutline, ShiftScene, SCORE_GUIDE
+from ..core.models import ActivityAssessment, ActivityOutcome, GoalOutline, ShiftScene, SCORE_GUIDE, photo_topic
 from ..integrations.usage import generate
 from ..integrations.chat_context import brief, select_fields
 
@@ -337,7 +337,7 @@ class Continuity:
                 return goal, step
         return None
 
-    def save_thread(self, title, context, session, due_at, now, thread_id="", source_ref="", expires_at=""):
+    def save_thread(self, title, context, session, due_at, now, thread_id="", source_ref="", expires_at="", agreed_time=False, photo_subject=""):
         if not title.strip() or not context.strip():
             raise ValueError("跟进事项需要标题和具体上下文")
         if not due_at:
@@ -347,9 +347,24 @@ class Continuity:
         if expires <= due or expires <= now:
             raise ValueError("跟进截止时间应晚于跟进时间和当前时间")
         old = self.engine.owned("thread", thread_id, session) if thread_id else None
+        if not thread_id:
+            topic = photo_topic(photo_subject)
+            for prior in self.engine.store.all("thread"):
+                if prior["session_id"] != session or self.engine.time(prior["due_at"]) != due:
+                    continue
+                prior_topic = photo_topic(prior.get("photo_subject", ""))
+                if topic and prior_topic and prior_topic == topic:
+                    return prior
+                if prior_topic and not topic and prior_topic in title + context and any(w in title + context for w in ("图", "照", "拍")):
+                    return prior
+                if topic and not prior_topic and topic in prior["title"] + prior["context"] and any(w in prior["title"] + prior["context"] for w in ("图", "照", "拍")):
+                    if prior["status"] != "open":
+                        return prior
+                    old, thread_id = prior, prior["id"]
+                    break
         record = {**(old or {}), "id": thread_id or uid(), "session_id": session, "title": title, "context": context,
                   "due_at": due.isoformat(), "created_at": old["created_at"] if old else now.isoformat(),
-                  "status": "open", "source_ref": source_ref or (old or {}).get("source_ref", ""), "requested_at": "",
+                  "agreed_time": agreed_time or bool(photo_subject.strip()), "photo_subject": photo_subject.strip(), "status": "open", "source_ref": source_ref or (old or {}).get("source_ref", ""), "requested_at": "",
                   "expires_at": expires.isoformat(), "updated_at": now.isoformat()}
         record.pop("resolved_at", None)
         with self.engine.store.db:
