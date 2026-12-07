@@ -14,6 +14,8 @@ from test_plugin import plugin
     ("丝带配什么颜色", "plugin.replyer", False, False),
 ])
 async def test_only_unsolicited_private_signoff_is_trimmed(plugin, message, kind, proactive, trim):
+    night = plugin.now().replace(hour=22, minute=0)
+    plugin.now = lambda: night
     plugin.chat_context.kinds["a"] = "private"
     plugin.chat_context.messages["a"] = message
     if proactive:
@@ -200,3 +202,39 @@ async def test_quoted_goodnight_keeps_conversation_open(plugin):
         assert term not in text
     assert plugin.living.wake_for_message("晚安，去睡吧", "private", now, "u")
     assert plugin.living.farewell(now)
+
+@pytest.mark.parametrize("hour,minute,scheduled,trim", [
+    (12, 0, True, False), (21, 29, True, False), (21, 30, True, True),
+    (2, 0, True, True), (23, 30, False, False),
+])
+async def test_sleep_tail_window(plugin, hour, minute, scheduled, trim):
+    now = plugin.now().replace(hour=hour, minute=minute, second=0)
+    plugin.now = lambda: now
+    plugin.config.life.schedule_enabled = scheduled
+    plugin.chat_context.kinds["a"] = "private"
+    plugin.chat_context.messages["a"] = "丝带怎么搭"
+    reply = await plugin.reply_context(session_id="a", request_type="maisaka.replyer", extra_prompt="", reply_tool_args={})
+    assert bool(reply["modified_kwargs"]["reply_tool_args"].get("maiweave_topic_reply")) == trim
+
+
+async def test_split_goodnight(plugin):
+    now = plugin.now().replace(hour=22, minute=0)
+    plugin.now = lambda: now
+    async def send(text):
+        await plugin.management_message({"session_id": "a", "processed_plain_text": text,
+                                         "message_info": {"user_info": {"user_id": "u"}}})
+
+    async def reply(reason="", **args):
+        prepared = await plugin.reply_context(session_id="a", request_type="maisaka.replyer", extra_prompt="",
+                                              reply_reason=reason, reply_tool_args=args)
+        return prepared["modified_kwargs"]["reply_tool_args"]
+
+    await send("我困了，准备睡觉了")
+    await send("明天再给你看那个东西")
+    args = await reply()
+    assert await plugin.trim_sleep_signoff("晚安呀", args) == {"action": "continue"}
+    await send("丝带怎么搭")
+    assert (await reply("我想催对方早点睡"))["maiweave_topic_reply"]
+    assert "maiweave_topic_reply" not in await reply("对方说要睡了")
+    assert "maiweave_topic_reply" not in await reply(chat_anlyze="用户刚才说晚安")
+    assert "maiweave_topic_reply" not in await reply(expression_intent="互道晚安")

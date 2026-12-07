@@ -16,12 +16,12 @@ from maibot_sdk import API, HomeCard, HookHandler, MaiBotPlugin, Tool, ConfigWid
 
 from .config import MaiWeaveConfig
 from .core.engine import LifeEngine, public_plan, read_life_status
-from .life.living import Living
+from .life.living import Living, says_goodnight
 from .integrations.memory import NativeMemory
 from .integrations.life_images import LifeImages, asks_progress, asks_selfie, deferred_picture, incoming_photo_message, photo_turn, current_image_candidates, distinct_image_calls
 from .core.models import ExperienceInput, GoalInput, PlanInput, PlanPatch, RelationshipChange
 from .core.store import Store
-from .integrations.chat_context import ChatContext, discovered_tools, without_sleep_tail
+from .integrations.chat_context import ChatContext, discovered_tools, farewell_intent, without_sleep_tail
 from .integrations.chat_schedule import ChatSchedule
 from .core.retention import Retention
 from .integrations.share_receipts import planner_task, output_summary, short_reply
@@ -675,11 +675,17 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
                 closing = "\n" + caption
         incoming = self.chat_context.messages.get(session, "")
         if (kwargs.get("request_type") == "maisaka.replyer" and self.chat_context.kinds.get(session) == "private"
-                and session not in self.chat_context.proactive_turns and incoming
-                and not re.search(r"睡|困|晚安|熬夜|休息|累|晚了|早安|作息|道别|再见|明天见|晚点聊", incoming)
-                and not self.living.farewell(self.now())):
-            topic = incoming.strip()[:120]
-            kwargs["reply_tool_args"] = {**kwargs.get("reply_tool_args", {}), "maiweave_topic_reply": topic}
+                and session not in self.chat_context.proactive_turns and incoming):
+            now = self.now()
+            goodbye = self.chat_context.pending_goodnight.pop(session, None)
+            args = kwargs.get("reply_tool_args") or {}
+            if (self.config.life.schedule_enabled
+                    and (self.living.awake_until(now) or self.living.sleep_window(now)[0] <= now + timedelta(minutes=90))
+                    and not self.living.farewell(now)
+                    and not (goodbye and now - goodbye <= timedelta(minutes=2))
+                    and not re.search(r"睡|困|晚安|熬夜|休息|累|晚了|早安|作息|道别|再见|明天见|晚点聊", incoming)
+                    and not farewell_intent(kwargs.get("reply_reason"), args)):
+                kwargs["reply_tool_args"] = {**args, "maiweave_topic_reply": incoming.strip()[:120]}
         kwargs["extra_prompt"] += self.chat_context.build(session, book_id, text, "回复", closing=closing)
         return {"action": "continue", "modified_kwargs": kwargs}
 
@@ -949,6 +955,9 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
                     self.chat_schedule.mark(message["session_id"], self.now(), self.chat_context.speakers[message["session_id"]])
                 observed_at = self.now()
                 user = self.chat_context.speakers[session]
+                if (self.chat_context.kinds[session] == "private" and not text.startswith("/")
+                        and (says_goodnight(text) or re.search(r"我(?:先|要|准备|去)?睡了|准备睡觉|困了.{0,6}睡|明天见", text))):
+                    self.chat_context.pending_goodnight[session] = observed_at
                 if self.chat_context.kinds[session] == "private" and text and not text.startswith("/"):
                     received = await self.living.receipts.receive_private(session, user, text, observed_at,
                         self.config.proactive.enabled and not self.living.quiet_sleep(observed_at, session))
