@@ -11,6 +11,11 @@ class Greetings:
         self.engine = living.engine
         self.store = self.engine.store
 
+    def long_sleep(self, plan):
+        """把临时醒来前后、同一时刻结束的睡眠算在一起。"""
+        return sum(p.get("elapsed_seconds", 0) for p in self.store.all("plan")
+                   if p["kind"] == "sleep" and p["end"] == plan["end"]) >= 3 * 3600
+
     def window(self, now):
         life = self.living.config.life
         if not (self.living.config.proactive.natural_greetings and life.schedule_enabled):
@@ -21,9 +26,7 @@ class Greetings:
         completed = [p for p in plans if p["kind"] == "sleep" and p["status"] == "completed"
                      and timedelta() <= now - self.engine.time(p["end"]) < timedelta(hours=1)]
         for plan in sorted(completed, key=lambda p: p["end"], reverse=True):
-            seconds = sum(p.get("elapsed_seconds", 0) for p in plans
-                          if p["kind"] == "sleep" and p["end"] == plan["end"])
-            if seconds >= 3 * 3600:
+            if self.long_sleep(plan):
                 return {"kind": "早安", "until": self.engine.time(plan["end"]) + timedelta(hours=1),
                         "reason": "刚结束一段睡眠，开始今天的生活"}
         starts = [self.engine.time(p["start"]) for p in plans if p["kind"] == "sleep"
@@ -76,14 +79,19 @@ class Greetings:
                    for m in reversed(recent[:10])]
         intent = (f"现在有一个自然说{window['kind']}的机会：{window['reason']}。"
                   f"本次窗口截止 {window['until'].isoformat()}，到期或已经睡下时调用 stop 结束本轮。"
-                  "结合关系、近期聊天和今天的感受判断是否真的想开口。普通的一天可以直接 stop，让问候留给有牵挂或想分享的时候。"
+                  "结合关系、近期聊天和今天的感受判断是否真的想开口。对方期待问候或有日常小事想说时，可以直接打招呼。"
                   "如果最近已互道问候，或对方刚说要休息，顺着已有交流结束本轮。"
-                  "想说时用一两句自然的话，可以接昨天的话题或当天的小感受；选择沉默时调用 stop。"
+                  "想说时用一两句自然的话，聊聊此刻的小感受；选择沉默时调用 stop。"
                   f"最近聊天：{json.dumps(context, ensure_ascii=False)}。"
                   f"最近同类问候实际发送时间：{[row['sent_at'] for row in previous]}。")
         if self.living.config.proactive.mode == "主动表达":
             intent = (f"{window['reason']}，向对方自然说{window['kind']}，用一两句话接上最近话题。"
                       f"最近聊天：{json.dumps(context, ensure_ascii=False)}。")
+        if not group:
+            current = self.engine.current(now)
+            detail = current["title"] if current and current.get("decision", {}).get("source") == "晨起洗漱" else ""
+            intent = (f"现在是{now.isoformat(timespec='minutes')}。上次分享没有回复也可以开启新的问候，按当前作息和关系判断。只说这次问候和眼下的事，历史里的约定交给单独的到点提醒。"
+                      + (f"刚睡醒，正准备{detail}。" if detail else "") + intent)
         if window["kind"] == "晚安":
             intent = "自己困了可以说先去睡，对方也困了就互道晚安。对方还在忙时顺着话题道别，熟人之间偶尔关心一句就好。" + intent
         return {"key": key, "kind": window["kind"], "until": window["until"].isoformat(), "intent": intent}

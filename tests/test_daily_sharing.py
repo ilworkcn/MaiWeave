@@ -212,3 +212,17 @@ async def test_small_budget_keeps_actual_candidate_summaries(plugin, monkeypatch
     assert len(prompt) <= 1200
     assert all(summary in prompt for summary in summaries)
     assert prompt.count("simulated") == 3
+
+
+def test_repeated_unanswered_topic_yields_to_another_activity(plugin):
+    now = plugin.now()
+    book, meal = event(plugin, now, "阅读", 8), event(plugin, now, "做饭", 6)
+    for i in (2, 4):
+        with plugin.store.db:
+            plugin.store.put("share_receipt", {"id": str(i), "session": "a", "share_activity": "阅读",
+                "sent_at": (now - timedelta(hours=i)).isoformat(), "outcome": "实际已发送"})
+    select = plugin.living.select_share
+    assert select([book, meal], "a", now)[0] == meal
+    assert select([book], "a", now)[0] == book
+    assert select([book, meal], "b", now)[0] == book
+    assert select([book, meal], "a", now + timedelta(days=2))[0] == book

@@ -480,6 +480,27 @@ class Living:
                 "available_minutes": minutes if minutes >= 10 else 0,
                 "next_at": next_at.isoformat() if next_at and next_at > now else None}
 
+    def morning_routine(self, now, completed, state, free):
+        """夜间睡眠结束后的第一个空档，给洗漱和早餐留时间。"""
+        if not self.config.life.schedule_enabled or not completed:
+            return None
+        last = completed[0]
+        end = self.engine.time(last["end"])
+        wake = now.replace(hour=self.config.life.wake_hour, minute=0, second=0, microsecond=0)
+        if (last["kind"] != "sleep" or not self.greetings.long_sleep(last)
+                or not wake <= now < wake + timedelta(minutes=30)
+                or not timedelta() <= now - end < timedelta(minutes=30)):
+            return None
+        if free < 25 or state["hunger"] >= 65:
+            return "起床，抓紧洗漱换衣服", 5
+        weather = self.world.context(now)["weather"]
+        cold = weather and not weather["stale"] and weather["current"]["temperature_2m"] <= 5
+        if state["sleep_debt"] >= 2 or state["mood"] < -20 or cold:
+            return "在被窝里醒醒神，再起床洗漱", 15
+        if state["mood"] > 20:
+            return "拉开窗帘，伸个懒腰再去洗漱", 12
+        return "起床洗漱，换好衣服", 10
+
     async def choose_activity(self, now: datetime):
         engine, config = self.engine, self.config.life
         if not config.autonomous:
@@ -579,6 +600,9 @@ class Living:
         elif self.bedtime(now) and (self.bedtime(now) - now).total_seconds() / 60 <= self.spatial.route(state["location"], self.spatial.place("home")["name"])["minutes"] + 10:
             source = "睡前收尾"
             title, kind, location, motivation, minutes = "回家准备休息", "rest", self.spatial.place("home")["name"], "收好手边的事，准备睡觉", free
+        elif routine := self.morning_routine(now, completed, state, free):
+            title, minutes = routine
+            source, kind, location, motivation = "晨起洗漱", "leisure", state["location"], "刚睡醒，收拾好自己再开始今天的安排"
         elif state["energy"] <= 25 and state["hunger"] < 65 and not reconsider_meal:
             source = "身体需要 · 休息"
             title, kind, location, motivation = "休息一会儿", "rest", state["location"], "精力不足"
@@ -883,13 +907,18 @@ class Living:
                         and (not plan or event["summary"] != "完成了" + plan.get("title", "")))
             if event["importance"] >= self.config.proactive.share_threshold or everyday:
                 eligible.append(event)
-        counts = {}
-        for row in self.engine.store.all("share_receipt"):
+        counts, reactions = {}, {}
+        for row in self.receipts.recent(session, now):
             activity = row.get("share_activity")
-            if row["session"] == session and row.get("sent_at") and activity:
-                age = now - self.engine.time(row["sent_at"])
-                if timedelta() <= age < timedelta(days=1):
-                    counts[activity] = counts.get(activity, 0) + (1 if row.get("followup") == "answered" else 2)
+            if not activity or row.get("notice"):
+                continue
+            answered = row.get("followup") == "answered"
+            if now - self.receipts.time(row["sent_at"], now.tzinfo) < timedelta(days=1):
+                counts[activity] = counts.get(activity, 0) + (1 if answered else 2)
+            reactions.setdefault(activity, []).append(answered or bool(row.get("observed_at")) or row.get("followup") == "closed")
+        # 两次都没接上的话题排在其他候选后面，仍可分享有新进展的事。
+        quiet = {activity for activity, replies in reactions.items() if replies[:2] == [False, False]}
+        eligible = [e for e in eligible if self.share_activity(e) not in quiet] or eligible
         important = [e for e in eligible if e["importance"] >= 7]
         if important:
             event = max(important, key=lambda e: (e["importance"], self.engine.time(e["occurred_at"])))
@@ -1219,6 +1248,10 @@ class Living:
                 text = ("分享本次选定的一件生活经历。挑一个最想告诉对方的细节，用一两句话说完，留给对方接话。"
                         f"值得分享的原因={item['score_reason']}；经历来源={item['source']}；内容={item['summary']}；"
                         f"本次经历发生时间={item['occurred_at']}；细节={json.dumps(item['details'], ensure_ascii=False)}")
+                if recipient["场景"] == "私聊":
+                    text += f"选题依据（仅供判断）：{decision.reason[:160]}。只聊当下这件事，省去换话题的解释。"
+                    if not (decision.image and self.config.diary.chat_images_enabled and self.config.diary.image_service_enabled):
+                        text += "这次只发文字，用话描述眼前的细节。"
                 return text + context
 
             context = (f"当前时间={now.isoformat()}；当前活动={current['title'] if current else '空闲'}。"
@@ -1300,6 +1333,11 @@ class Living:
                         instruction = "这一轮专门赴这个约。把约好的事办完，回信只说这一件事，一句完整的话就收住。聊天历史中的旧话题留给后续对话。"
                     elif promised:
                         instruction = "现在请用 reply 兑现这条约定。这次只接上约好的话题，答完就结束本轮。"
+                    elif not notices and recipient["场景"] == "私聊":
+                        instruction = ("这是一件独立的新鲜事。对方想听或符合对方兴趣时，用 reply 分享一个细节，发完就停。"
+                                       "上条话题留在原处，单凭上一条未回无需等待。对方明确在忙、连续打扰或话题重复时可以选择沉默。")
+                    elif greeting:
+                        instruction = "按这次问候的时机判断，合适就用 reply 说一句。"
                     else:
                         instruction = "结合当前对话判断是否适合开口，可以选择沉默。"
                     result = await self.ctx.maisaka.proactive.trigger(
