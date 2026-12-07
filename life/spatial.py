@@ -110,14 +110,16 @@ class Spatial:
         name = place["name"]
         if place_id in {"home", "street"}:
             raise ValueError(f"「{name}」用于回家或连接新地点，可以在这里改名。")
-        if self.engine.state()["location"] == name:
+        current = self.engine.state()["location"]
+        if current == name:
             raise ValueError(f"麦麦现在在「{name}」，等她离开后再删除。")
         rules = [r for r in store.all("routine") if r["status"] == "active" and r["location"]]
-        if rules:
-            reachable = {r["destination"] for r in self.routes_from("home")}
-            remaining = {r["destination"] for r in self.routes_from("home", exclude=place_id)}
+        reachable = {r["destination"] for r in self.routes_from("home")}
+        disconnected = reachable.difference(r["destination"] for r in self.routes_from("home", exclude=place_id))
+        if current in disconnected:
+            raise ValueError(f"删掉「{name}」后，麦麦从「{current}」就回不了家了，请先添加另一条路线。")
         for rule in rules:
-            if rule["location"] == name or rule["location"] in reachable - remaining:
+            if rule["location"] == name or rule["location"] in disconnected:
                 raise ValueError(f"请先修改或取消使用这个地点的重复日程「{rule['title']}」。")
         for plan in store.all("plan"):
             if plan["status"] in ACTIVE | {"paused", "blocked"}:

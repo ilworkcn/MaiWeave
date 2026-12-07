@@ -38,8 +38,7 @@ class ScheduledTools:
             if not plan.get("tool_task") and plan["session_id"] in busy:
                 continue
             try:
-                await self.process(plan, now)
-                if not plan.get("tool_task"):
+                if await self.process(plan, now):
                     busy.add(plan["session_id"])
             except Exception as error:
                 p.ctx.logger.exception("到点办事「%s」失败：%s", plan["title"], error)
@@ -66,7 +65,7 @@ class ScheduledTools:
                     "execution_plan": plan["id"], "notice": True, "topic": plan["title"],
                     "mode": cfg.mode, "plan_promise": True, "thread_id": "", "score": "到点办事",
                     "reason": "按日程执行工具"}, now)
-            return
+            return task
         row = p.store.find("share_receipt", task)
         if not row or row["outcome"] not in {"MaiBot 已受理", "发送失败"}:
             return

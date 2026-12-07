@@ -133,3 +133,13 @@ async def test_same_chat_waits_for_planner_and_recovers_local_id(plugin):
     p.ctx.maisaka.proactive.trigger.assert_awaited_once()
     await p.scheduled_tools.tick(now + timedelta(seconds=8))
     assert p.store.get("share_receipt", "two")["outcome"] == "MaiBot 已受理"
+
+
+async def test_expired_task_does_not_delay_next_task(plugin):
+    now = plugin.now()
+    old = tool_at(plugin, now - timedelta(minutes=20))
+    current = tool_at(plugin, now)
+    await plugin.scheduled_tools.tick(now)
+    assert plugin.store.get("plan", old["id"])["status"] == "blocked"
+    assert plugin.store.get("plan", current["id"])["tool_task"]
+    plugin.ctx.maisaka.proactive.trigger.assert_awaited_once()

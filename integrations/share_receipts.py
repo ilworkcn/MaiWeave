@@ -279,6 +279,8 @@ class ShareReceipts:
                 replies = [(u, m) for u, m in pending if row.get("sent_at") and
                            self.time(m["at"], now.tzinfo) >= self.time(row["sent_at"], now.tzinfo)]
                 if replies:
+                    for _, message in replies:
+                        self.note_echo(row, message["text"])
                     row.update(observation="分享后收到用户发言", observed_at=replies[-1][1]["at"])
                 with self.store.db:
                     self.store.put("share_receipt", row)
@@ -291,7 +293,7 @@ class ShareReceipts:
 
     async def receive_private(self, session, user, text, now, recognize):
         pending = [r["id"] for r in self.store.all("share_receipt") if r["session"] == session
-                   and r.get("expectation") in {"想听回应", "想被安慰"} and r["outcome"] == "MaiBot 已受理"]
+                   and r.get("expectation") in {"随手分享", "想听回应", "想被安慰"} and r["outcome"] == "MaiBot 已受理"]
         if pending:
             await self.refresh(now, session)
         message = self.receive(session, user, text, now)
@@ -377,6 +379,15 @@ class ShareReceipts:
                 and result.receipt_id in {item["id"] for item in topics}):
             self.respond(result.receipt_id, session, user, text, "answered", now, result.reaction, message)
 
+    @staticmethod
+    def note_echo(row, text):
+        """随手分享里被对方复述的词句只用于话题轮换。"""
+        if row.get("expectation") != "随手分享" or row.get("topic_echo") or SHARE_ACKNOWLEDGEMENT.fullmatch(text):
+            return
+        original = (row.get("sent_text") or "") + " " + row.get("topic", "")
+        if any(part in original for part in re.findall(r"(?=([一-鿿]{4}))", text[:600])):
+            row["topic_echo"] = True
+
     def receive(self, session, user, text, now):
         text = text.strip()
         if not text.strip() or text.lstrip().startswith("/"):
@@ -387,6 +398,7 @@ class ShareReceipts:
         rows = self.recent(session, now)
         ordinary = next((r for r in rows if r.get("expectation")), None)
         for row in {r["id"]: r for r in rows[:1] + ([ordinary] if ordinary else [])}.values():
+            self.note_echo(row, text)
             row.update(observation="分享后收到用户发言", observed_at=now.isoformat())
             with self.store.db:
                 self.store.put("share_receipt", row)

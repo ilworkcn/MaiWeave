@@ -357,3 +357,16 @@ async def test_delete_place_keeps_route_to_recurring_destination(plugin):
         plugin.spatial.delete_place(bridge["id"])
     await plugin.ui_save_route("street", shop["id"], 12)
     plugin.spatial.delete_place(bridge["id"])
+
+
+async def test_delete_bridge_keeps_a_way_home_without_routine(plugin):
+    bridge = await plugin.ui_save_place("溪口桥")
+    hill = await plugin.ui_save_place("山顶亭")
+    await plugin.ui_save_route("street", bridge["id"], 3)
+    await plugin.ui_save_route(bridge["id"], hill["id"], 5)
+    plugin.store.put("state", {**plugin.engine.state(), "location": hill["name"]})
+    with pytest.raises(ValueError, match="回不了家"):
+        plugin.spatial.delete_place(bridge["id"])
+    await plugin.ui_save_route("street", hill["id"], 12)
+    plugin.spatial.delete_place(bridge["id"])
+    assert plugin.spatial.route(hill["id"], "home")["minutes"] >= 12

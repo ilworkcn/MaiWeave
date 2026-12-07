@@ -916,7 +916,7 @@ class Living:
             activity = row.get("share_activity")
             if not activity or row.get("notice"):
                 continue
-            answered = row.get("followup") == "answered"
+            answered = row.get("followup") in {"answered", "closed"} or bool(row.get("topic_echo"))
             if now - self.receipts.time(row["sent_at"], now.tzinfo) < timedelta(days=1):
                 counts[activity] = counts.get(activity, 0) + (1 if answered else 2)
             reactions.setdefault(activity, []).append(answered)

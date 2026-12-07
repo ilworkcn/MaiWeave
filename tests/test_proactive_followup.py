@@ -292,3 +292,18 @@ async def test_caption_cannot_close_the_photo_thread(plugin):
         "tool_call": {"func_name": "maiweave_continuity", "call_id": "close", "args": {"action": "close"}}}])
     assert result["modified_kwargs"]["output_items"] == []
     assert plugin.living.intro_finished(plugin.store.get("share_receipt", task))
+
+
+def test_recent_craft_photo_uses_work_finished_before_promise(plugin):
+    from maiweave.core.models import ExperienceInput
+    now = setup(plugin).replace(hour=8)
+    plugin.config.diary.chat_images_enabled = plugin.config.diary.image_service_enabled = True
+    created = now - timedelta(hours=10)
+    def craft(at):
+        return plugin.engine.record_experience(ExperienceInput(summary="做好毛线兔", source="simulated",
+            occurred_at=at.isoformat(), evidence="手工完成"), "private", now)
+    first = craft(created - timedelta(minutes=5))
+    craft(now - timedelta(minutes=5))
+    photo = plugin.life_images.promised_subject("private", "刚做的毛线兔", now, now,
+        context="明早把刚做的毛线兔发我", created=created)
+    assert photo["id"] == first["id"]
