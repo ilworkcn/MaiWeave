@@ -42,9 +42,11 @@ async def adapter(capability, *, api_name, version, timeout_ms, args):
 
 async def test_diary_draft_edit_publish_receipt_and_regeneration(plugin):
     p=plugin;now,day=prepare(p)
+    p.ctx.config.get.return_value = {"personality":"喜欢散步", "profiles":["废弃设定"]}
     row=await p.diary_publisher.prepare(day,now)
     assert row['status']=='草稿'
     prompt=p.ctx.llm.generate.call_args.args[0]
+    assert '喜欢散步' in prompt and '废弃设定' not in prompt
     assert 'SECRET' not in prompt and '私人日记内容' not in prompt and '读书' in prompt
     assert p.store.all('model_usage')[-1]['feature']=='空间文案'
     await p.ui_diary_publish_action('save',day,'编辑后的生活随笔')

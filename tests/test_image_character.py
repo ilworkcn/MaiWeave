@@ -111,13 +111,14 @@ async def test_enable_card_after_old_image_cleaned(plugin, monkeypatch):
 async def test_generate_card_uses_native_personality_and_selected_model(plugin):
     p = plugin
     p.config.models.image_prompt = "replyer"
-    p.ctx.config.get.return_value = {"personality": "黑发，喜欢散步"}
+    p.ctx.config.get.return_value = {"personality": "黑发，喜欢散步", "multiple_reply_style": ["旧角色"]}
     p.ctx.llm.generate.side_effect = None
     p.ctx.llm.generate.return_value = {"success": True, "response": json.dumps({"appearance":"黑色齐肩发", "clothing":"米白色针织衫"})}
     await p.ui_generate_character()
     await asyncio.gather(*list(p.jobs))
     p.ctx.config.get.assert_awaited_with("personality")
     assert "喜欢散步" in p.ctx.llm.generate.call_args.args[0]
+    assert "旧角色" not in p.ctx.llm.generate.call_args.args[0]
     assert p.ctx.llm.generate.call_args.kwargs["task_name"] == "replyer"
     state = await p.ui_character_image()
     assert state["draft"]["appearance"] == "黑色齐肩发"

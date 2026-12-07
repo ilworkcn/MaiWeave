@@ -66,7 +66,8 @@ def read_life_status(store: Store, now: datetime, *, enabled: bool, schedule_ena
     result = {"version": 1, "ready": state is not None, "enabled": enabled,
               "schedule_enabled": schedule_enabled, "updated_at": None, "queried_at": now.isoformat(),
               "sleeping": None, "awake_until": None, "current": None,
-              "next_plan": None, "location": None, "energy": None, "mood": None}
+              "next_plan": None, "location": None, "energy": None, "mood": None,
+              "hunger": None, "stress": None, "sleep_debt": None, "outdoor": None}
     if state is None:
         return result
     plans = store.all("plan", omit=("changes",))
@@ -79,7 +80,11 @@ def read_life_status(store: Store, now: datetime, *, enabled: bool, schedule_ena
         return {key: plan[key] for key in ("id", "title", "kind", "start", "end", "location", "status")} if plan else None
     awakening = store.find("runtime", "awakening")
     until = awakening["until"] if awakening and datetime.fromisoformat(awakening["until"]) > now else None
-    result.update(updated_at=state["updated_at"], sleeping=bool(current and current["kind"] == "sleep"),
+    if not current or current["kind"] != "travel":
+        result["outdoor"] = next((p["outdoor"] for p in store.all("place")
+                                  if state["location"] in (p["id"], p["name"])), None)
+    result.update(hunger=state.get("hunger"), stress=state.get("stress"), sleep_debt=state.get("sleep_debt"),
+                  updated_at=state["updated_at"], sleeping=bool(current and current["kind"] == "sleep"),
                   awake_until=until, current=brief(current), next_plan=brief(upcoming),
                   location=state["location"], energy=state["energy"], mood=state["mood"])
     return result
@@ -427,7 +432,25 @@ class LifeEngine:
         self.store.put("effect", record)
         return record
 
-    def affect(self, mood: float, stress: float, reason: str, now: datetime, duration_hours: float = 48, session: str = "") -> dict:
+    def ease_plan_effects(self, plan_id, now):
+        plan = self.store.find("plan", plan_id) or {}
+        scene = plan.get("shift_scene") or {}
+        for effect in self.store.all("effect"):
+            # 旧班次的影响与班内情景在同一时刻写入，按原始记录核对来源。
+            same_scene = (not effect.get("plan_id") and scene.get("started_at") == effect["started_at"]
+                          and plan.get("session_id") == effect.get("session_id")
+                          and effect["reason"] == (scene.get("detail") or scene.get("task")))
+            if ((effect.get("plan_id") == plan_id or same_scene) and effect["status"] == "active" and not effect.get("comforted_at")
+                    and self.time(effect["started_at"]) <= now < self.time(effect["expires_at"])
+                    and (effect["mood"] < 0 or effect["stress"] > 0)):
+                if effect["mood"] < 0:
+                    effect["mood"] /= 2
+                if effect["stress"] > 0:
+                    effect["stress"] /= 2
+                effect["comforted_at"] = now.isoformat()
+                self.store.put("effect", effect)
+
+    def affect(self, mood: float, stress: float, reason: str, now: datetime, duration_hours: float = 48, session: str = "", *, plan_id="") -> dict:
         if not -10 <= mood <= 10 or not -10 <= stress <= 10 or not reason.strip():
             raise ValueError("单次情绪变化须在 -10 到 10 之间，并说明具体原因")
         state = self.state()
@@ -438,7 +461,9 @@ class LifeEngine:
             key = uid()
             self.store.put("emotion", {"id": key, "at": now.isoformat(), "mood": mood, "stress": stress, "reason": reason})
             if duration_hours > 0 and (mood or stress):
-                self.add_effect(key, reason, mood, stress, now, duration_hours, session)
+                effect = self.add_effect(key, reason, mood, stress, now, duration_hours, session)
+                if plan_id:
+                    self.store.put("effect", {**effect, "plan_id": plan_id})
         return state
 
     def _evolve(self, state: dict, hours: float, kind: str):

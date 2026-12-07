@@ -132,3 +132,57 @@ async def test_sleep_starts_while_reply_is_being_generated(plugin, stream):
     assert not snapshot["sleep_policy"]["sleeping"]
     now += timedelta(minutes=2)
     assert await plugin.sleep_before_send({"session_id": stream}) == {"action": "abort"}
+
+
+@pytest.mark.parametrize("line,status", [("好累，我洗个澡就睡了","准备睡觉"), ("我先开个会晚点回","忙碌"),
+                                         ("我出门了，晚点回你","外出")])
+async def test_conversation_presence(plugin, line, status):
+    await plugin.identify_person("private", "u", "qq")
+    plugin.presence.receive("private", "u", line, plugin.now())
+    assert plugin.presence.context("private", plugin.now())[0]["statement"] == status
+
+
+async def test_contact_pause_takes_priority_over_busy(plugin):
+    p = plugin
+    now = p.now().replace(hour=20, minute=30, second=0, microsecond=0)
+    p.now = lambda: now
+    until = (now + timedelta(hours=2)).isoformat()
+    await p.management_message(message("private", "我要专心写东西，今晚十点半之前不要主动给我发消息，之后就可以了。"))
+    assert (await p.presence.pause("private", now))["expires_at"] == until
+    result = await p.person_state("忙碌", until, stream_id="private", user_id="u", platform="qq")
+    assert result["content"] == {"status": "免打扰", "expires_at": until}
+    p.presence.receive("private", "u", "我下班了", now)
+    assert (await p.presence.pause("private", now))["status"] == "免打扰"
+    assert not p.presence.quiet_request("他说不要主动联系我")
+    assert not p.presence.quiet_request("我没说别找我")
+
+
+@pytest.mark.parametrize("line,hour,minute,days", [
+    ("今晚十点半之前不要主动给我发消息", 22, 30, 0),
+    ("22:15前别联系我", 22, 15, 0),
+    ("明早七点前别找我", 7, 0, 1),
+    ("今天不要主动联系我", 0, 0, 1),
+])
+async def test_quiet_deadline(plugin, line, hour, minute, days):
+    now = plugin.now().replace(hour=19)
+    await plugin.identify_person("private", "u", "qq")
+    plugin.presence.receive("private", "u", line, now)
+    pause = await plugin.presence.pause("private", now)
+    end = plugin.engine.time(pause["expires_at"])
+    assert end == (now + timedelta(days=days)).replace(hour=hour, minute=minute, second=0, microsecond=0)
+
+
+@pytest.mark.parametrize("user", ["", "unknown"])
+@pytest.mark.parametrize("text", ["今天别联系我", "解除免打扰", "我去忙了"])
+async def test_missing_identity_keeps_receiving(plugin, user, text):
+    plugin.ctx.person.get_id.side_effect = None
+    plugin.ctx.person.get_id.return_value = None
+    result = await plugin.management_message(message("private", text, user))
+    assert result["action"] == "continue"
+    assert plugin.chat_context.messages["private"] == text
+    assert not plugin.store.all("person_state")
+    if user:
+        assert not plugin.store.find("identity", "private:" + user)
+        plugin.ctx.person.get_id.return_value = "recovered"
+        await plugin.management_message(message("private", text, user))
+        assert plugin.store.get("person_state", "recovered")["user_id"] == user

@@ -23,6 +23,7 @@ async def test_free_weather_and_provider_switch(life, monkeypatch):
     monkeypatch.setattr("maiweave.integrations.world.download", responses)
     result = await x.world.weather(x.now)
     assert result["source"] == "心知天气" and result["outdoor_suitable"]
+    assert result["current"]["weather_code"] == 0
     assert result["current"]["apparent_temperature"] is None
     assert result["current"]["wind_speed_10m"] is None
     assert result["forecast"][0]["high"] == 20
@@ -88,7 +89,7 @@ def test_upgrade_0120_keeps_weather_and_adds_provider():
     old['world'].update(city='测试城市', weather_minutes=90)
     upgraded = rebuild_plugin_config_data(defaults, old)
     instance.set_plugin_config(upgraded)
-    assert instance.config.plugin.config_version == '0.13.4'
+    assert instance.config.plugin.config_version == '0.13.5'
     assert instance.config.world.city == '测试城市'
     assert instance.config.world.weather_minutes == 90
     assert instance.config.world.weather_provider == 'Open-Meteo'

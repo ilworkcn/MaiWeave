@@ -104,6 +104,42 @@ class Spatial:
                         self.engine.store.put(category, item)
         return record
 
+    def delete_place(self, place_id: str) -> dict:
+        store = self.engine.store
+        place = store.get("place", place_id)
+        name = place["name"]
+        if place_id in {"home", "street"}:
+            raise ValueError(f"「{name}」用于回家或连接新地点，可以在这里改名。")
+        current = self.engine.state()["location"]
+        if current == name:
+            raise ValueError(f"麦麦现在在「{name}」，等她离开后再删除。")
+        rules = [r for r in store.all("routine") if r["status"] == "active" and r["location"]]
+        reachable = {r["destination"] for r in self.routes_from("home")}
+        disconnected = reachable.difference(r["destination"] for r in self.routes_from("home", exclude=place_id))
+        if current in disconnected:
+            raise ValueError(f"删掉「{name}」后，麦麦从「{current}」就回不了家了，请先添加另一条路线。")
+        for rule in rules:
+            if rule["location"] == name or rule["location"] in disconnected:
+                raise ValueError(f"请先修改或取消使用这个地点的重复日程「{rule['title']}」。")
+        for plan in store.all("plan"):
+            if plan["status"] in ACTIVE | {"paused", "blocked"}:
+                legs = (plan.get("route") or {}).get("legs", [])
+                if plan["location"] == name or any(name in (leg["origin"], leg["destination"]) for leg in legs):
+                    raise ValueError(f"请先修改或取消经过这个地点的日程「{plan['title']}」。")
+        with store.db:
+            for route in store.all("route"):
+                if place_id in (route["origin"], route["destination"]):
+                    store.delete("route", route["id"])
+            for search in store.all("place_search"):
+                if place_id in search["place_ids"]:
+                    search["place_ids"].remove(place_id)
+                    if search["place_ids"]:
+                        store.put("place_search", search)
+                    else:
+                        store.delete("place_search", search["id"])
+            store.delete("place", place_id)
+        return {"id": place_id, "name": name}
+
     def save_route(self, origin: str, destination: str, minutes: int, mode: str, fare: int | None = None) -> dict:
         if fare is not None and fare < 0:
             raise ValueError("车费须为非负整数")
@@ -123,12 +159,14 @@ class Spatial:
             self.engine.store.put("route", record)
         return record
 
-    def routes_from(self, origin: str, *, budget: int | None = None):
+    def routes_from(self, origin: str, *, budget: int | None = None, exclude=None):
         """按用时从短到长列出可达路线，地图规划和单次寻路共用。"""
         start = self.place(origin)
         names = {p["id"]: p["name"] for p in self.engine.store.all("place")}
         graph = {}
         for edge in self.engine.store.all("route"):
+            if exclude in (edge["origin"], edge["destination"]):
+                continue
             for a, b in [(edge["origin"], edge["destination"]), (edge["destination"], edge["origin"])]:
                 graph.setdefault(a, []).append((b, edge["minutes"], edge["mode"], edge.get("fare", 0)))
         serial = count()

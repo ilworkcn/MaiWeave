@@ -212,3 +212,39 @@ async def test_small_budget_keeps_actual_candidate_summaries(plugin, monkeypatch
     assert len(prompt) <= 1200
     assert all(summary in prompt for summary in summaries)
     assert prompt.count("simulated") == 3
+
+
+def test_repeated_unanswered_topic_yields_to_another_activity(plugin):
+    now = plugin.now()
+    book, meal = event(plugin, now, "阅读", 8), event(plugin, now, "做饭", 6)
+    for i in (2, 4):
+        with plugin.store.db:
+            plugin.store.put("share_receipt", {"id": str(i), "session": "a", "share_activity": "阅读",
+                "observed_at": now.isoformat(), "sent_at": (now - timedelta(hours=i)).isoformat(), "outcome": "实际已发送"})
+    select = plugin.living.select_share
+    assert select([book, meal], "a", now)[0] == meal
+    assert select([book], "a", now)[0] == book
+    assert select([book, meal], "b", now)[0] == book
+    assert select([book, meal], "a", now + timedelta(days=2))[0] == book
+
+
+def test_closed_and_casual_topic_rotation(plugin):
+    now = plugin.now()
+    book, meal = event(plugin, now, "阅读", 8), event(plugin, now, "做饭", 6)
+    for i in (1, 2):
+        plugin.store.put("share_receipt", {"id": str(i), "session": "a", "share_activity": "阅读",
+            "expectation": "随手分享", "topic": "读了一篇散文", "sent_text": "刚读完荷塘月色",
+            "sent_at": (now - timedelta(hours=i)).isoformat(), "outcome": "实际已发送"})
+    def pick():
+        return plugin.living.select_share([book, meal], "a", now)[0]
+    receipts = plugin.living.receipts
+    for text in ("这样呀", "明天会下雨吗"):
+        receipts.receive("a", "u", text, now)
+        assert pick() == meal
+    receipts.receive("a", "u", "荷塘月色你喜欢哪一段？", now)
+    assert pick() == book
+    row = plugin.store.get("share_receipt", "1")
+    assert "followup" not in row and "feeling" not in row
+    row.pop("topic_echo")
+    plugin.store.put("share_receipt", {**row, "followup": "closed"})
+    assert pick() == book

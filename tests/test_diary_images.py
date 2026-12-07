@@ -92,9 +92,12 @@ async def test_chat_moments_keep_stream_ownership_and_budget(plugin):
         {'message_id': str(n), 'processed_plain_text': '当天聊天' * 150, 'account_id': 'bot', 'message_info': {'user_info': {'user_id': 'user', 'user_nickname': '朋友'}}} for n in range(40)]
     p.ctx.llm.generate.side_effect = None
     p.ctx.llm.generate.return_value = {'success': True, 'response': json.dumps({'moments': [{'source_ids': ['chat-1'], 'summary': '聊了近况', 'public_summary': ''}]})}
+    p.store.put('profile', {'id': 'sample', 'session_id': 'a', 'user_id': 'user', 'name': '榆舟', 'relationship': '家人'})
     rows = await p.diary.chat_moments(now.date(), now, {'经历': []})
     assert rows[0]['session_id'] == 'a'
     prompt = p.ctx.llm.generate.call_args.args[0]
+    assert "榆舟" in prompt.split("chat-2")[0] and "家人" in prompt.split("chat-2")[0]
+    assert "榆舟" not in prompt.split("chat-2")[1]
     assert "素材编号" in prompt and "message_id" not in prompt and "session_id" not in prompt
     assert rows[0]["sources"][0]["messages"][0]["message_id"]
     assert len(p.ctx.llm.generate.call_args.args[0]) < 12000

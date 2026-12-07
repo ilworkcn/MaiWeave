@@ -195,3 +195,36 @@ async def test_goodnight_before_midnight_stays_recent_after_midnight(plugin):
     plugin.ctx.db.get.return_value[0].update(timestamp=(now-timedelta(minutes=10)).isoformat(), processed_plain_text="晚安，明天见")
     window = {"kind": "晚安", "until": now+timedelta(minutes=10), "reason": "准备休息"}
     assert await plugin.living.greetings.candidate("a", now, window) is None
+
+
+@pytest.mark.parametrize("hunger,minutes", [(75, 5), (30, 15)])
+async def test_wash_before_breakfast(plugin, hunger, minutes):
+    now = await prepare(plugin, "早安")
+    with plugin.store.db:
+        plugin.store.put("state", {**plugin.engine.state(), "hunger": hunger, "sleep_debt": 3})
+    assert "洗漱" in await plugin.living.choose_activity(now)
+    plan = next(p for p in plugin.store.all("plan") if p["kind"] == "leisure")
+    assert plan["decision"]["minutes"] == minutes
+    end = plugin.engine.time(plan["end"])
+    plugin.engine.advance(end)
+    assert not plugin.living.morning_routine(end, [plan], plugin.engine.state(), 60)
+
+
+async def test_morning_before_commute(plugin):
+    now = await prepare(plugin, "早安")
+    trip = now + timedelta(minutes=11)
+    plugin.engine.create_plan(PlanInput(title="出发上班", kind="work", start=trip.isoformat(),
+        end=(trip + timedelta(hours=1)).isoformat()), "", now)
+    assert "抓紧洗漱" in await plugin.living.choose_activity(now)
+    routine = next(p for p in plugin.store.all("plan") if p["kind"] == "leisure")
+    assert plugin.engine.time(routine["end"]) <= trip
+
+
+async def test_morning_with_missing_temperature(plugin, monkeypatch):
+    now = await prepare(plugin, "早安")
+    weather = {"stale":False, "current":{"temperature_2m":None, "apparent_temperature":0}}
+    monkeypatch.setattr(plugin.living.world, "context", lambda at: {"weather":weather})
+    state = {**plugin.engine.state(), "hunger":20, "sleep_debt":0, "mood":0}
+    assert plugin.living.morning_routine(now, plugin.store.all("plan"), state, 60)[1] == 15
+    weather["current"]["apparent_temperature"] = None
+    assert plugin.living.morning_routine(now, plugin.store.all("plan"), state, 60)[1] == 10

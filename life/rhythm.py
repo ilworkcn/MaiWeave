@@ -193,7 +193,10 @@ class Rhythm:
         minute = now.hour * 60 + now.minute
         completed_today = {(p.get("activity_label", p["title"]), p["location"], p["session_id"]) for p in self.engine.store.all("plan")
                            if p["status"] in ACTIVE | {"completed"} and self.engine.time(p["start"]).date() == now.date()}
+        places = {p["name"] for p in self.engine.store.all("place")}
         for habit in sorted(self.engine.store.all("habit"), key=lambda h: h["strength"], reverse=True):
+            if habit["location"] and habit["location"] not in places:
+                continue
             preference = next((p for p in self.engine.store.all("preference") if p["activity"] == habit["title"] and p["session_id"] == habit["session_id"]), None)
             if preference and preference["samples"] >= 3 and preference["score"] <= -2:
                 continue

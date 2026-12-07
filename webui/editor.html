@@ -99,7 +99,7 @@ const schemas={
  anniversary:{label:'生日与纪念日',save:'anniversary',id:'anniversary_id',remove:'delete_anniversary',fields:[['profile_id','所属人物','profiles',''],['title','名称','text','生日'],['calendar','历法',{solar:'公历',lunar:'农历'},'solar'],['month','月份',Object.fromEntries(Array.from({length:12},(_,i)=>[i+1,`${i+1}月`])),1],['day','日期',Object.fromEntries(Array.from({length:31},(_,i)=>[i+1,`${i+1}日`])),1],['year','出生或起始年份（未知填0）','number',0],['leap_month','农历闰月','checkbox',false],['enabled','开启当日提醒','checkbox',true]]},
  plan:{label:'生活日程',save:'plan',id:'plan_id',editOnly:true,fields:[['new_title','标题','text','','title'],['new_start','开始时间','datetime-local','','start'],['new_end','结束时间','datetime-local','','end'],['new_location','地点','locations','','location']]},
  routine:{label:'重复日程',save:'routine',id:'rule_id',fields:[['title','标题','text',''],['anchor_date','起始日期','date',''],['start_time','开始时间','time','20:00'],['duration_minutes','时长（分钟）','number',30],['frequency','频率',{daily:'每天',weekly:'每周',monthly:'每月'},'weekly'],['interval','间隔','number',1],['weekdays','星期（可多选）','weekdays','周一,周三,周五'],['month_day','每月日期',Object.fromEntries(Array.from({length:31},(_,i)=>[i+1,`${i+1}日`])),1],['until','截止日期（选填）','date',''],['kind','活动类型',kinds,'leisure'],['pay','每班报酬，留空按每小时 30 折算','number',''],['location','地点','locations',''],['session_id','聊天流（公共活动可留空）','chats',''],['participants','参与者（逗号分隔）','text',''],['simulation','角色模拟活动','checkbox',true]]},
- place:{label:'生活地点',save:'place',id:'place_id',fields:[['name','地点名称','text',''],['outdoor','室外地点','checkbox',false],['description','地点描述','textarea','']]},
+ place:{label:'生活地点',save:'place',remove:'delete_place',id:'place_id',fields:[['name','地点名称','text',''],['outdoor','室外地点','checkbox',false],['description','地点描述','textarea','']]},
  route:{label:'地点路线',save:'route',fields:[['origin','起点','places',''],['destination','终点','places',''],['minutes','耗时（分钟）','number',15],['fare','单程车费，留空按出行方式','number',''],['mode','出行方式',{步行:'步行',骑行:'骑行',公交:'公交',地铁:'地铁',驾车:'驾车'},'步行']]},
  experience:{label:'生活经历',save:'experience',id:'experience_id',editOnly:true,fields:[['summary','经历摘要','textarea',''],['evidence','本次补充或更正的依据','textarea',''],['detail_key','细节项目（选填）','text',''],['detail_value','细节内容','textarea','']]},
  thread:{label:'跟进话题',save:'thread',id:'thread_id',fields:[['title','话题','text',''],['context','具体内容','textarea',''],['due_at','跟进时间（必填）','datetime-local',''],['expires_at','截止时间（选填，默认24小时后）','datetime-local',''],['session_id','所属聊天流','chats','']]}
@@ -176,7 +176,16 @@ $('save').onclick=()=>run(async()=>{
  });
 $('cancelPlan').onclick=()=>run(async()=>{const id=selected.id;await maibot.action('view_operate',{plan_id:id,action:'cancel'});await refresh(id);await renderView();message('日程已取消')});
 $('deletePlan').onclick=()=>run(async()=>{if(!await confirmPublication('删除这条已取消的日程？已保存的经历、阅读笔记和日记继续保留。'))return;await maibot.action('view_operate',{plan_id:selected.id,action:'delete'});viewSelection={};await refresh();await renderView();message('日程记录已删除')});
-$('remove').onclick=()=>run(async()=>{const schema=schemas[category];const removed=await reviewed(schema.remove,{[schema.id]:selected.id});if(!removed)return;await refresh();message('已删除')});
+$('remove').onclick=()=>run(async()=>{
+ const schema=schemas[category],args={[schema.id]:selected.id};
+ if(category==='place'){
+  if(!await confirmPublication(`删除「${selected.name}」和与它相连的路线？`))return;
+  const result=await maibot.action(schema.remove,args);
+  if(!result.deleted){message(result.reason);return}
+  viewSelection={};await refresh();await renderView();message('地点已删除');return;
+ }
+ const removed=await reviewed(schema.remove,args);if(!removed)return;await refresh();message('已删除')
+});
 $('new').onclick=()=>run(async()=>{if(category==='plan'){const host=$('pageDetails');host.open=true;for(const box of host.querySelectorAll('details'))if(box.querySelector('summary')?.textContent==='新增安排'||box.querySelector('summary')?.textContent==='日程操作与历史')box.open=true;host.querySelector('[name=title]').focus();host.querySelector('[name=title]').scrollIntoView({block:'center'});message('填写新增安排后保存');return}await edit(null);message('填写后点击保存')});$('search').onclick=()=>run(async()=>{editorPage=1;await refresh();message('已更新')});
 $('category').onchange=()=>run(async()=>{category=$('category').value;selected=null;viewSelection={};$('query').value='';editorPage=1;await refresh();message('')});
 let people=[];

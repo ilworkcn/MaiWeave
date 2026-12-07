@@ -150,3 +150,41 @@ async def test_disabled_unknown_invalid_and_registration(plugin):
         await plugin.evaluate_behavior("cognition")
     api = next(c for c in plugin.get_components() if c["name"] == "evaluate_behavior")
     assert api["metadata"]["public"] is True and api["metadata"]["version"] == "1"
+
+
+@pytest.mark.parametrize("source", ["Open-Meteo", "心知天气"])
+async def test_public_environment(plugin, monkeypatch, source):
+    p, now = plugin, plugin.now()
+    monkeypatch.setattr(p, "now", lambda: now)
+    cfg = p.config.world
+    cfg.weather_provider = source
+    cfg.weather_enabled = True
+    cfg.city = "测试城"
+    p.store.put("world", {"id": "weather", "query": p.world.weather_identity(), "source": source,
+                          "label": "晴", "current": {"temperature_2m": 0, "weather_code": 0},
+                          "observed_at": now.replace(tzinfo=None).isoformat(), "url": "private",
+                          "retrieved_at": (now - timedelta(minutes=2 * cfg.weather_minutes + 1)).isoformat()})
+    before = p.store.db.total_changes
+    status = await p.get_life_status()
+    assert status["city"] == cfg.city and status["timezone"] == p.config.life.timezone
+    assert status["weather"] == {"source": source, "temperature": 0, "apparent_temperature": None,
+                                 "code": 0, "description": "晴", "observed_at": now.isoformat(), "stale": True}
+    assert p.store.db.total_changes == before
+    cfg.weather_enabled = False
+    assert (await p.get_life_status())["weather"] is None
+    cfg.weather_enabled = True
+    cfg.city = "另一座城"
+    assert (await p.get_life_status())["weather"] is None
+
+
+async def test_public_body_and_location(plugin):
+    p, now = plugin, plugin.now()
+    for place, outdoor in (("住处", False), ("公园", True), ("未知地点", None)):
+        p.store.put("state", {**p.engine.state(), "location": place, "hunger": 0, "stress": 35, "sleep_debt": 1.5})
+        status = await p.get_life_status()
+        assert status["outdoor"] is outdoor
+        assert (status["hunger"], status["stress"], status["sleep_debt"]) == (0, 35, 1.5)
+    p.store.put("state", {**p.engine.state(), "location": "住处"})
+    p.store.put("plan", {"id": "trip", "title": "前往公园", "kind": "travel", "start": now.isoformat(),
+                         "end": (now + timedelta(minutes=5)).isoformat(), "location": "公园", "status": "active"})
+    assert (await p.get_life_status())["outdoor"] is None

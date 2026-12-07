@@ -1,22 +1,31 @@
 """把具体生活经历展示给当前聊天对象，复用图片与发送回执。"""
 import asyncio
+import base64
+import hashlib
 import json
 import re
 from datetime import datetime, timedelta
 from uuid import uuid4
 from weakref import WeakValueDictionary
 
-from ..core.models import ExperienceInput
+from ..core.models import ExperienceInput, photo_topic
 from .diary_images import DiaryImages
 from .chat_context import brief
+from .share_receipts import failure_reply, short_reply
 
 
 FINISH_IMAGE = "图片仍在生成，完成后自动发到当前聊天。只需等图时用无时间参数的 wait 结束本轮。对方另有问题时用 reply 回答并设 after_reply=stop；问进度时按正在准备回答。"
 SENT_IMAGE = "图片已发到当前聊天。还有文字要说时用 reply 并设 after_reply=stop，否则用无时间参数的 wait 结束本轮。"
 
 
+def only_picture(text):
+    return bool(re.search(r"只(?:想要|要|发给我|发|给我|看)(?:一张|张)?(?:图|照片|自拍)|(?:不用|不要|别)(?:再)?(?:发文字|配文|说话|发消息|打字)", text))
+
+
 def asks_selfie(text):
-    return re.fullmatch(r"(?:(?:我想)?看看你|(?:我想)?看看(?:现在|此刻)的你|想看你的自拍|给我发(?:一)?张自拍)[呀啊吧。！!？?\s]*", text)
+    if only_picture(text):
+        text = re.split(r"[，,。！!]", text, 1)[0]
+    return re.fullmatch(r"(?:(?:我想)?看看你|(?:我想)?看看(?:现在|此刻)的你|想看你的自拍|(?:再给我|给我再|给我)发(?:一)?张自拍)[呀啊吧。！!？?\s]*", text)
 
 
 def asks_progress(text, *, standalone=False):
@@ -29,7 +38,7 @@ def asks_progress(text, *, standalone=False):
 def deferred_picture(text):
     action = r"(?:拍|配|画|发|生成)"
     return bool(re.search(r"(?:不用|不要|别再?|不必)\s*(?:给我|再)?" + action, text)
-                or re.search(r"(?:明天|后天|下次|等.{1,10}后).{0,18}" + action, text))
+                or re.search(r"(?:明天|明早|明晚|后天|下次|等.{1,10}后).{0,18}" + action, text))
 
 
 def incoming_photo_message(items):
@@ -210,6 +219,7 @@ class LifeImages:
         """识别明确的回顾配图与旧图查询，按本地日期和活动挑选经历。"""
         if deferred_picture(text) or RESEND_PHOTO.search(text):
             return None
+        text = text.replace("昨晚", "昨天晚上")
         original = re.search(r"原照|旧照|拍过|拍了.*吗|有拍|有.{0,3}照片吗|当时拍的|拍的吗", text)
         render = re.search(r"(?:配|画|补|还原|生成)(?:个|一张|张|幅|一下|.{0,4}[图画])", text) and re.search(
             r"给我|帮我|请|想看|能否|能不能|可以|发来|发一|按.{1,30}(?:配|画|补|还原|生成)|^(?:配|画|补|还原|生成)", text)
@@ -241,7 +251,7 @@ class LifeImages:
             score = sum(term in material for term in terms)
             if work_scene and plan.get("kind") == "work":
                 score += 1
-            if score:
+            if score or (dated and render and re.search(r"那件?事|那一?幕", text)):
                 matches.append((score, event))
         if original and not render and re.search(r"这张|这幅", text):
             sent = self.context(session)
@@ -299,14 +309,14 @@ class LifeImages:
             elif not cached and not self.config.diary.image_service_enabled:
                 note = "这段经历没有可复用的图，生图服务已关闭。"
             elif key in self.pending_requests:
-                note = "这段经历已有图片正在准备，完成后自动发送。"
+                note = "这张图还在准备，等一下就发。"
                 mode = "发送"
             else:
                 self.pending_requests.add(key)
                 framing = note if selfie else "按经历发生时的场景补画。" + query
                 start_job("发送麦麦的自拍" if selfie else "按已完成经历配图并发到当前聊天", self.requested(
-                    experience_id, session, now, framing=framing, request_id=message_id), job_id=job_id)
-                note = "已接单，完成后自动发图。" + note
+                    experience_id, session, now, framing=framing, request_id=message_id, acknowledge=not cached and not only_picture(text)), job_id=job_id)
+                note = "正在准备这张图。" + note
                 mode = "发送"
         self.turn_notes[session] = (message_id, text, note, mode)
         return mode
@@ -319,6 +329,39 @@ class LifeImages:
             details["正在做的事"] = plan["title"]
         return self.engine.record_experience(ExperienceInput(summary=f"在{location}应邀准备自拍",
             occurred_at=now.isoformat(), source="observed", details=details, evidence="收到当前聊天的自拍请求"), session, now)
+
+    def promised_subject(self, session, subject, due, now, *, context="", created=None):
+        """按约定所指的日期挑选已经发生的经历。"""
+        if not self.config.diary.chat_images_enabled:
+            return None
+        matches = []
+        name = photo_topic(subject)
+        meals = {"早餐": "早饭", "午餐": "午饭", "晚餐": "晚饭"}
+        words = {name, meals.get(name, name)}
+        day = due.astimezone(now.tzinfo).date()
+        past = re.search(r"(今天|今晚|今早|今晨|今中午|昨晚|昨天)(?:早上|晚上|中午|下午|上午|刚刚?|已经|自己|亲手|才|新|我|你|麦麦|在家){0,3}(?:做|拍|吃|画|织|完成|收|买|折|煮|烤)", context)
+        if created and past:
+            day = created.astimezone(now.tzinfo).date() - timedelta(days=int(past[1].startswith("昨")))
+        recent = created and not past and re.search(r"刚(?:刚|才)?(?:做|拍|吃|画|织|完成|收|买|折|煮|烤)", context)
+        for event in self.store.all("experience"):
+            at = self.engine.time(event["occurred_at"])
+            if recent:
+                if not created - timedelta(days=1) <= at <= created:
+                    continue
+            elif at.astimezone(now.tzinfo).date() != day:
+                continue
+            if at > now or not self.engine.visible(event, session) or event["source"] not in {"simulated", "observed"}:
+                continue
+            plan = self.store.find("plan", event.get("plan_id", "")) or {}
+            if plan.get("kind") == "travel" or (plan and name in meals and plan["kind"] not in {"cook", "meal"}):
+                continue
+            text = event["summary"] + " " + str(event["details"])
+            named = any(word in event["summary"] for word in words)
+            if not named and not any(word in text for word in words):
+                continue
+            if self.config.diary.image_service_enabled or self.reusable(event, self.store.find("experience_image", event["id"]) or {}):
+                matches.append((named, at, event))
+        return max(matches, key=lambda m: m[:2])[2] if matches else None
 
     def candidates(self, session, framing="", shared_id="", *, request="", now=None):
         if not self.config.diary.chat_images_enabled:
@@ -397,19 +440,36 @@ class LifeImages:
                AND json_extract(data,'$.status')='已发送' LIMIT 1""", (session, message_id)
         ).fetchone() is not None
 
-    async def requested(self, experience_id, session, now, *, framing="", request_id=""):
+    async def acknowledge(self, session, request_id, selfie):
+        """准备时间较长时应一声，已经发出或对方换了话题就略过。"""
+        await asyncio.sleep(4)
+        note = self.turn_notes.get(session)
+        if not note or note[0] != request_id:
+            return
+        scene = "对方想看你的自拍，你正要拍一张。" if selfie else "你正在准备对方想看的那张图。"
+        text = await short_reply(self.ctx, session, scene + "应一声，让对方稍等一会儿。")
+        if text and self.turn_notes.get(session) == note:
+            await self.ctx.send.text(text, session, storage_message=True, sync_to_maisaka_history=True)
+
+    async def requested(self, experience_id, session, now, *, framing="", request_id="", acknowledge=False):
         """追问图片的后台任务失败时，在原聊天告知结果。"""
         self.engine.owned("experience", experience_id, session)
+        ack = asyncio.create_task(self.acknowledge(session, request_id, "自拍" in framing)) if acknowledge else None
         try:
             return await self.send(experience_id, session, now, framing=framing, request_id=request_id)
         except Exception:
-            result = await self.ctx.send.text("这次图片没发出来，可以稍后再让我试试。", session,
-                return_details=True, storage_message=True, sync_to_maisaka_history=True)
+            if ack:
+                ack.cancel()
+            text = await failure_reply(self.ctx, session, "刚才那张图我没发过去。")
+            result = await self.ctx.send.text(text, session, return_details=True, storage_message=True, sync_to_maisaka_history=True)
             if not result["sent"]:
                 self.ctx.logger.error("生活图片失败提示发送失败：%s", result.get("error"))
             raise
         finally:
             self.pending_requests.discard((session, experience_id))
+            if ack:
+                ack.cancel()
+                await asyncio.gather(ack, return_exceptions=True)
 
     async def send(self, experience_id, session, now, *, share_id="", framing="", since=None, request_id=""):
         if not self.config.diary.chat_images_enabled:
@@ -423,8 +483,8 @@ class LifeImages:
                 for row in reversed(self.store.all("image_delivery")):
                     if (row["experience_id"] == experience_id and row["session_id"] == session
                             and (not share_id or row.get("share_id", "") in {"", share_id})
-                            and row["status"] == "已发送" and self.engine.time(row["at"]) >= since):
-                        return {"status": "已发送", "message_id": row["message_id"], "experience_id": experience_id,
+                            and row["status"] == "已发送" and ((share_id and share_id == row.get("share_id")) or self.engine.time(row["at"]) >= since)):
+                        return {"status": "已发送", "message_id": row["message_id"], "sent_at": row["at"], "experience_id": experience_id,
                                 "description": row["description"]}
             return await self._deliver(event, session, now, share_id, framing, request_id)
 
@@ -457,17 +517,28 @@ class LifeImages:
         self.images.put("image_delivery", delivery)
         try:
             encoded = await asyncio.to_thread(self.images.original_base64, image)
+            started = datetime.now(now.tzinfo)
             result = await self.ctx.send.image(encoded, session, return_details=True,
                                                storage_message=True, sync_to_maisaka_history=True)
             if not result["sent"]:
                 raise RuntimeError(result.get("error") or "图片发送失败")
             delivery.update(status="已发送", message_id=result["message_id"], at=datetime.now(now.tzinfo).isoformat())
+            if not delivery["message_id"] and share_id:
+                # 本地聊天室只返回发送成功，按发送时段和原图哈希取回宿主消息编号。
+                try:
+                    rows = await self.ctx.message.get_by_time_in_chat(session, str(started.timestamp()),
+                        str(datetime.now(now.tzinfo).timestamp()), limit=20, limit_mode="latest", include_binary_data=False)
+                    digest = hashlib.sha256(base64.b64decode(encoded)).hexdigest()
+                    delivery["message_id"] = next((m["message_id"] for m in rows if m.get("platform") == "internal"
+                        and any(part.get("type") == "image" and part.get("hash") == digest for part in m.get("raw_message", []))), None)
+                except Exception:
+                    self.ctx.logger.exception("图片已送达，读取聊天记录中的消息编号失败")
         except (Exception, asyncio.CancelledError) as error:
             delivery.update(status="发送失败", error=str(error) or "图片发送已中断")
             raise
         finally:
             self.images.put("image_delivery", delivery)
-        return {"status": "已发送", "message_id": delivery["message_id"], "experience_id": experience_id,
+        return {"status": "已发送", "message_id": delivery["message_id"], "sent_at": delivery["at"], "experience_id": experience_id,
                 "description": delivery["description"]}
 
     def context(self, session):

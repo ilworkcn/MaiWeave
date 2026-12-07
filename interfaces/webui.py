@@ -66,6 +66,8 @@ class WebUI:
     async def ui_character_image(self) -> dict:
         images = self.diary_publisher.images
         return {**await asyncio.to_thread(images.reference_view), "settings": images.character_settings(),
+                "workflows": {k: len((self.store.find("image_settings", k) or {}).get("graph", {}))
+                              for k in ("text", "reference")},
                 "draft": self._character_draft, "generating": self._character_draft_running,
                 "draft_message": self._character_draft_text,
                 "style_preset": {key: type(self.config.diary).model_fields[key].default
@@ -78,6 +80,8 @@ class WebUI:
     @API("ui_character_image_action", description="上传或移除共用角色参考图")
     async def ui_character_image_action(self, action: str, content: str = "") -> dict:
         images = self.diary_publisher.images
+        if action in {"workflow_text", "workflow_reference"}:
+            return images.workflow(action.removeprefix("workflow_"), content)
         if action == "upload":
             return await asyncio.to_thread(images.upload_reference, content)
         if action in {"begin", "append", "finish", "abort"}:
@@ -114,7 +118,7 @@ class WebUI:
         usages = [item for item in self.store.all("model_usage") if item["feature"] == "生图测试"]
         last = usages[-1] if usages else {}
         return {"enabled": self.config.diary.image_service_enabled,
-                "model": self.config.diary.image_model, "requested_size": row.get("requested_size", ""), "returned_size": row.get("returned_size", ""), "tested_model": row.get("tested_model", ""), "tested_at": row.get("tested_at", ""), "status": row.get("image_status", "尚未测试"),
+                "model": self.diary_publisher.images.model_label, "requested_size": row.get("requested_size", ""), "returned_size": row.get("returned_size", ""), "tested_model": row.get("tested_model", ""), "tested_at": row.get("tested_at", ""), "status": row.get("image_status", "尚未测试"),
                 "progress": row.get("image_progress", ""), "attempts": row.get("image_attempts", 0),
                 "error": row.get("image_error", ""), "seconds": None if row.get("image_status") == "生成中" else last.get("seconds")}
 
@@ -131,7 +135,7 @@ class WebUI:
         if not self.config.diary.image_service_enabled:
             raise ValueError("请先保存生图配置并开启图片生成服务")
         row = {**old, "id": "latest", "status": "草稿", "content": "窗边木桌上的一杯热茶与一盆小绿植",
-               "requested_size": self.config.diary.requested_image_size or "服务默认", "returned_size": "", "tested_model": self.config.diary.image_model, "tested_at": self.now().isoformat()}
+               "requested_size": self.config.diary.requested_image_size or "服务默认", "returned_size": "", "tested_model": self.diary_publisher.images.model_label, "tested_at": self.now().isoformat()}
         for key in ("image_selfie", "image_character_visible", "image_environment", "test_scene"):
             row.pop(key, None)
         if scene:
@@ -943,6 +947,13 @@ class WebUI:
     @API("ui_save_place", description="添加或编辑地点")
     async def ui_save_place(self, name: str, outdoor: bool = False, description: str = "", place_id: str = "") -> dict:
         return self.spatial.save_place(name, outdoor, description, place_id)
+
+    @API("ui_delete_place", description="删除地点和与它相连的路线")
+    async def ui_delete_place(self, place_id: str) -> dict:
+        try:
+            return {"deleted": True, **self.spatial.delete_place(place_id)}
+        except ValueError as error:
+            return {"deleted": False, "reason": str(error)}
 
     @API("ui_save_route", description="添加或更新双向路线")
     async def ui_save_route(self, origin: str, destination: str, minutes: int, mode: str = "步行", fare: int | None = None) -> dict:

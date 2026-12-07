@@ -4,7 +4,9 @@ import json
 import re
 from collections import deque
 from copy import deepcopy
+from datetime import timedelta
 from ..core.engine import work_now
+from ..core.models import SHARE_ACKNOWLEDGEMENT
 
 
 def without_sleep_tail(text):
@@ -129,6 +131,8 @@ class ChatContext:
         cfg, now = p.config.context, p.now()
         group = self.kinds.get(session) == "group"
         mode = {1: "精简", 2: "均衡", 3: "丰富"}[cfg.group_mode if group else cfg.private_mode]
+        reply = stage == "回复"
+        guide = "\n【此刻的生活】这是你的经历和感受，顺着对方的话聊。计划用将来时，梦境说梦见。\n" if reply else GUIDE
         budget = (cfg.group_chars if group else cfg.private_chars) - len(closing)
         count, chars = {"精简": (1, 180), "均衡": (3, 300), "丰富": (6, 600)}[mode]
         engine, store = p.engine, p.store
@@ -145,19 +149,25 @@ class ChatContext:
                                      "awake_until": awake.isoformat() if awake else ""}}
         from .life_images import asks_progress
         incoming = self.messages.get(session, text)
+        response = p.living.receipts.incoming.get((session, self.speakers.get(session, "")), {})
+        handled = response.get("handled_receipt") if response.get("text") == incoming.strip()[:600] else None
+        if not group and handled and session not in self.proactive_turns:
+            snapshot["本轮分享回应"] = {
+                "在忙": f"聊到「{response['topic'][:48]}」时对方要去忙了，可以简单应一声。",
+                "接上话": f"对方接着聊起「{response.get('topic', '这次分享')[:48]}」，顺着这句话自然回应。",
+                "安慰": f"对方为「{response['topic'][:48]}」这件事安慰了你，照你的性格回应这份心意。"
+            }[response["reaction"]]
         note = p.life_images.turn_notes.get(session)
         if note and note[1] == incoming:
             snapshot["本次配图"] = note[2]
         elif asks_progress(incoming):
             if any(stream == session for stream, _ in p.life_images.pending_requests):
-                snapshot["本聊天的图片"] = "尚未送达，完成后自动发送。回答催图可说「好了发你」。"
+                snapshot["本聊天的图片"] = "照片还在准备，弄好了就发给对方。"
             else:
                 receipts = [r for r in store.all("image_delivery") if r["session_id"] == session]
                 if receipts:
                     latest = max(receipts, key=lambda r: r["at"])
                     snapshot["本聊天的图片"] = latest["status"] + "，时间 " + latest["at"]
-        elif stage == "回复" and any(stream == session for stream, _ in p.life_images.pending_requests):
-            snapshot["接话"] = "之前的配图由后台继续处理。这条回复只聊对方刚说的内容。"
         bedtime = p.living.bedtime(now)
         if bedtime:
             snapshot["sleep_policy"].update(bedtime=bedtime.isoformat(timespec="minutes"),
@@ -165,13 +175,30 @@ class ChatContext:
         farewell = p.living.farewell(now)
         if farewell and farewell["farewell_session"] == session:
             snapshot["sleep_policy"]["farewell"] = "对方已道别，简短自然地回应晚安，reply 使用 after_reply=stop；本轮发送完毕后继续睡觉。"
+        if reply:
+            energy, mood = state["energy"], state["mood"]
+            snapshot["state"] = {"location": state["location"],
+                "体感": "有些累了" if energy <= 30 else "精神不错" if energy >= 70 else "状态还行",
+                "心情": "低落" if mood < -15 else "愉快" if mood > 15 else "平静"}
+            snapshot.pop("sleep_policy")
+            snapshot["current"] = select_fields(snapshot["current"], ("title", "summary", "location", "end"))
+            if farewell and farewell["farewell_session"] == session:
+                snapshot["道别"] = "对方在跟你道晚安，按平时的口吻回应。"
+            elif awake:
+                waking = store.get("runtime", "awakening")
+                if awake - now <= timedelta(minutes=3):
+                    snapshot["睡意"] = "困意又上来了，话说到自然停顿时可以说自己想继续睡了。"
+                elif waking.get("woke_at") and now - engine.time(waking["woke_at"]) < timedelta(minutes=5):
+                    snapshot["睡意"] = "刚醒来，还有点迷糊，慢慢接上对方的话。"
+                else:
+                    snapshot["睡意"] = "睡到一半醒来陪聊，声音还带着点睡意。"
         snapshot = brief(snapshot, 80, 3)
         pending = [{k: r[k] for k in ("id", "action", "conflicts")} for r in store.all("review")
                    if r["session_id"] == session and r["status"] == "待确认"]
         confirmation = {"pending_changes": [{k: r[k] for k in ("id", "action")} for r in pending[:1]]} if pending else {}
-        if len(GUIDE) + len(dump({**snapshot, **confirmation})) > budget:
+        if not reply and len(guide) + len(dump({**snapshot, **confirmation})) > budget:
             # 小预算优先保留操作关联，地点共用状态中的名称，展示文字取短摘要。
-            snapshot["sleep_policy"].pop("minutes_until_bed", None)
+            snapshot.get("sleep_policy", {}).pop("minutes_until_bed", None)
             current = snapshot["current"]
             if current.get("location") == snapshot["state"]["location"]:
                 current.pop("location", None)
@@ -182,12 +209,14 @@ class ChatContext:
                 snapshot["sleep_policy"]["awake_until"] = awake.isoformat(timespec="minutes")
             for fields, names in ((current, ("title", "summary", "location")), (snapshot["state"], ("location",))):
                 for name in names:
-                    excess = len(GUIDE) + len(dump({**snapshot, **confirmation})) - budget
+                    excess = len(guide) + len(dump({**snapshot, **confirmation})) - budget
                     if name in fields and excess > 0:
                         fields[name] = brief(fields[name], max(8, len(fields[name]) - excess - 1), 1)
-        base_chars = len(GUIDE) + len(dump(snapshot))
+        base_chars = len(guide) + len(dump(snapshot))
         candidates = []
         def add(key, value, relevant=False):
+            if reply and key in {"已入账收支", "通勤车费", "虚拟钱包"}:
+                value = {k: v for k, v in value.items() if k not in {"工具", "说明"}}
             if value:
                 candidates.append((0 if key == "pending_changes" else 1 if key == "bookshelf" and book_id else 2 if relevant else 3, key, value))
         private = self.kinds.get(session) == "private"
@@ -262,13 +291,23 @@ class ChatContext:
         world_topic = world_topic or any(r["relevant"] for r in discoveries)
         # 确认中的修改始终带上 ID，供当前对话继续确认流程。
         add("pending_changes", pending, True)
+        if not reply and not group and cfg.sharing and p.config.proactive.enabled and re.search(
+                r"别找|别打扰|别联系|别主动|免打扰|不要.*(?:联系|消息|打扰)|忙|开会|出差|没空|有空|再聊|静静|独处|再找我|可以联系", text):
+            add("联系时间", "对方说明何时没空、恢复联系或想暂停主动消息时，用 maiweave_person_state 记录状态和结束时间 until。要求别主动发消息选免打扰，忙碌保留约定。允许恢复联系只是解除限制，只有明确约好到时联系才另建跟进。", True)
         if cfg.people:
-            add("person_states", people(p.presence.context(session, now)), True)
+            states = people(p.presence.context(session, now))
+            if reply:
+                states = [select_fields(r, ("user_id", "statement", "activity", "said_at")) for r in states]
+            add("person_states", states, True)
         add("encounters", p.presence.encounter_context(session, self.speakers.get(session, ""), now, group, offer=stage == "Planner"), True)
         if cfg.sharing and p.config.proactive.enabled:
-            acknowledgement = re.fullmatch(r"(嗯+|哦+|噢+|啊+|这样|原来如此|好[的吧]?|知道了|明白了|收到)[呀啊哦呢啦哇哈]*[\s。！!，,.~～]*", text.strip())
+            acknowledgement = SHARE_ACKNOWLEDGEMENT.fullmatch(text.strip())
             if not acknowledgement:
-                add("shared_topics", p.living.receipts.context(session, now), True)
+                topics = p.living.receipts.context(session, now)
+                for topic in topics:
+                    if topic["id"] == handled:
+                        topic["本句接话已记录"] = True
+                add("shared_topics", topics, True)
         if p.config.diary.chat_images_enabled:
             add("已展示图片", [{"描述": r["description"], "发送时间": r["at"]} for r in p.life_images.context(session)], True)
         if cfg.reading and (reading_topic or mode != "精简"):
@@ -307,7 +346,8 @@ class ChatContext:
                     item["source"] = event["source"]
                 memories.append(item)
             continuity["continuations"] = memories
-            continuity["effects"] = [select_fields(row, ("id", "reason", "mood", "stress", "started_at", "expires_at"))
+            effect_fields = ("id", "reason") if reply else ("id", "reason", "mood", "stress", "started_at", "expires_at")
+            continuity["effects"] = [select_fields(row, effect_fields)
                                      for row in continuity.get("effects", [])]
             add("continuity", {k: v[-count:] for k, v in continuity.items() if v}, continuation_topic)
             if p.config.continuity.goal_planning:
@@ -341,7 +381,7 @@ class ChatContext:
                 options.append([{"id": value[0]["id"], "topic": value[0]["topic"][:80]}])
             for selected in options:
                 candidate = deduplicate({**snapshot, key: selected})
-                if (len(GUIDE) + len(dump(candidate)) <= budget
+                if (len(guide) + len(dump(candidate)) <= budget
                         and (priority <= 1 or len(dump(candidate)) - before <= budget // 2)):
                     snapshot = candidate
                     break
@@ -351,9 +391,9 @@ class ChatContext:
                     for _, key, _ in candidates if key in snapshot]
         if stage == "Planner":
             if followup_ids is not None:
-                followup_ids.extend(row["id"] for row in snapshot.get("shared_topics", []))
+                followup_ids.extend(row["id"] for row in snapshot.get("shared_topics", []) if not row.get("本句接话已记录"))
             p.presence.offered_context(session, self.speakers.get(session, ""), now, bool(snapshot.get("encounters") and snapshot["encounters"][0].get("stage") == "群里遇见"))
-        result = GUIDE + dump(snapshot) + closing
+        result = guide + dump(snapshot) + closing
         self.recent.appendleft({"at": now.strftime("%m-%d %H:%M:%S"), "session": session,
             "chat": "群聊" if group else "私聊", "stage": stage, "mode": mode, "chars": len(result), "budget": budget + len(closing),
             "detail": "；".join([f"规则与当前状态 {base_chars} 字符（{base_chars / len(result):.0%}）", *[f"{s['category']} {s['chars']} 字符（{s['chars'] / len(result):.0%}）" for s in sections]]),
