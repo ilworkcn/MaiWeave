@@ -66,7 +66,8 @@ def read_life_status(store: Store, now: datetime, *, enabled: bool, schedule_ena
     result = {"version": 1, "ready": state is not None, "enabled": enabled,
               "schedule_enabled": schedule_enabled, "updated_at": None, "queried_at": now.isoformat(),
               "sleeping": None, "awake_until": None, "current": None,
-              "next_plan": None, "location": None, "energy": None, "mood": None}
+              "next_plan": None, "location": None, "energy": None, "mood": None,
+              "hunger": None, "stress": None, "sleep_debt": None, "outdoor": None}
     if state is None:
         return result
     plans = store.all("plan", omit=("changes",))
@@ -79,7 +80,11 @@ def read_life_status(store: Store, now: datetime, *, enabled: bool, schedule_ena
         return {key: plan[key] for key in ("id", "title", "kind", "start", "end", "location", "status")} if plan else None
     awakening = store.find("runtime", "awakening")
     until = awakening["until"] if awakening and datetime.fromisoformat(awakening["until"]) > now else None
-    result.update(updated_at=state["updated_at"], sleeping=bool(current and current["kind"] == "sleep"),
+    if not current or current["kind"] != "travel":
+        result["outdoor"] = next((p["outdoor"] for p in store.all("place")
+                                  if state["location"] in (p["id"], p["name"])), None)
+    result.update(hunger=state.get("hunger"), stress=state.get("stress"), sleep_debt=state.get("sleep_debt"),
+                  updated_at=state["updated_at"], sleeping=bool(current and current["kind"] == "sleep"),
                   awake_until=until, current=brief(current), next_plan=brief(upcoming),
                   location=state["location"], energy=state["energy"], mood=state["mood"])
     return result

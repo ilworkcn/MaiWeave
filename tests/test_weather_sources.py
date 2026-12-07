@@ -23,6 +23,7 @@ async def test_free_weather_and_provider_switch(life, monkeypatch):
     monkeypatch.setattr("maiweave.integrations.world.download", responses)
     result = await x.world.weather(x.now)
     assert result["source"] == "心知天气" and result["outdoor_suitable"]
+    assert result["current"]["weather_code"] == 0
     assert result["current"]["apparent_temperature"] is None
     assert result["current"]["wind_speed_10m"] is None
     assert result["forecast"][0]["high"] == 20

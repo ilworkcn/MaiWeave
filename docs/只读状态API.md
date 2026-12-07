@@ -12,7 +12,7 @@
 
 | 想了解什么 | 接口 | 参数 |
 | --- | --- | --- |
-| 当前活动、下一项安排、地点、精力、心情和睡眠 | `ilworkcn.maiweave.get_life_status` | 无 |
+| 当前活动、下一项安排、地点、天气、身体状态、心情和睡眠 | `ilworkcn.maiweave.get_life_status` | 无 |
 | 当前生活状态是否适合普通对话或主动交流 | `ilworkcn.maiweave.evaluate_behavior` | `behavior` |
 | 指定聊天对象与麦麦的关系 | `ilworkcn.maiweave.get_relationship` | `session_id`、`user_id` |
 
@@ -92,6 +92,21 @@ async def read_maiweave_behavior(self, behavior: str):
     "status": "scheduled"
   },
   "location": "住处",
+  "city": "大庆",
+  "timezone": "Asia/Shanghai",
+  "outdoor": false,
+  "weather": {
+    "source": "Open-Meteo",
+    "temperature": -5.2,
+    "apparent_temperature": -9.1,
+    "code": 3,
+    "description": "阴",
+    "observed_at": "2026-11-11T17:00:00+08:00",
+    "stale": false
+  },
+  "hunger": 32,
+  "stress": 18,
+  "sleep_debt": 2.5,
   "energy": 70.055,
   "mood": 18.161
 }
@@ -110,12 +125,43 @@ async def read_maiweave_behavior(self, behavior: str):
 | `queried_at` | 字符串 | 本次查询时间，含时区的 ISO 8601 时间 |
 | `updated_at` | 字符串或 `null` | 保存的生活状态最后更新时间；尚无状态时为 `null` |
 | `location` | 字符串或 `null` | 保存的当前位置；未填写时为空字符串，尚无状态时为 `null` |
+| `city` | 字符串 | 天气设置中的生活城市，未填写时为空字符串 |
+| `timezone` | 字符串 | 麦麦的生活时区，如 `Asia/Shanghai` |
+| `outdoor` | 布尔值或 `null` | 当前地点在室外为 `true`，室内为 `false`。出行途中、地点未知或状态未就绪时为 `null` |
+| `weather` | 对象或 `null` | 生活城市的室外天气，详见下表 |
+| `hunger` | 数值或 `null` | 饥饿程度，0～100，越大越饿 |
+| `stress` | 数值或 `null` | 压力，0～100，越大压力越高 |
+| `sleep_debt` | 数值或 `null` | 睡眠债，单位为小时，范围 0～24 |
 | `energy` | 数值或 `null` | 精力，范围 0～100；尚无状态时为 `null` |
 | `mood` | 数值或 `null` | 心情，范围 -100～100；正值偏愉快，负值偏低落，0 为中性；尚无状态时为 `null` |
 | `current` | 活动对象或 `null` | 查询时刻所处的活动；空闲或尚无状态时为 `null` |
 | `next_plan` | 活动对象或 `null` | 未来开始时间最早的安排；没有后续安排或尚无状态时为 `null` |
 
 `ready` 与 `enabled` 分别表示“有没有数据”和“引擎是否开启”。关闭生活引擎后，已保存的数据仍可查询；插件本身需要保持加载，才能提供接口。
+
+### 天气与穿衣场景
+
+`weather` 读取现有缓存。关闭天气、未设置城市、尚未获取天气，或切换城市和来源后还没有对应观测时，返回 `null`。旧版麦织可能缺少这些字段，调用时可用 `.get()` 取值。
+
+| 字段 | 说明 |
+| --- | --- |
+| `source` | Open-Meteo 或心知天气 |
+| `temperature`、`apparent_temperature` | 气温和体感温度，单位为 ℃。缺失值为 `null`，0 表示零度 |
+| `code`、`description` | 来源自己的天气码和中文天气现象。不同来源的同一个数字可能代表不同天气。旧缓存缺少天气码时为 `null` |
+| `observed_at` | 带时区的观测时间，缺失时为 `null` |
+| `stale` | 距上次获取超过两倍天气刷新间隔时为 `true` |
+
+例如，衣橱插件可以根据当前活动和地点选择穿着，出门时再参考室外温度。
+
+```python
+status = await self.ctx.api.call("ilworkcn.maiweave.get_life_status", version="1")
+activity = (status.get("current") or {}).get("kind")
+weather = status.get("weather") or {}
+if status.get("outdoor") is True and not weather.get("stale", True):
+    temperature = weather.get("apparent_temperature")
+    if temperature is None:
+        temperature = weather.get("temperature")
+```
 
 ### 睡眠字段
 

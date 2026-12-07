@@ -1008,7 +1008,8 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
         now = self.now()
         status = read_life_status(self.store, now, enabled=self.config.life.enabled,
                                   schedule_enabled=self.config.life.schedule_enabled)
-        status.update(effective_sleeping=None, quiet=None, sleep_until=None)
+        status.update(city=self.config.world.city, timezone=self.config.life.timezone,
+                      weather=self.world.weather_status(now), effective_sleeping=None, quiet=None, sleep_until=None)
         if status["ready"]:
             status.update(effective_sleeping=self.living.sleeping(now), quiet=self.living.quiet_sleep(now),
                           sleep_until=self.living.sleep_until(now))

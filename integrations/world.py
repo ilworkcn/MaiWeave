@@ -242,7 +242,7 @@ class World:
             return float(value) if value not in (None, "") else None
         temperature, feels, wind = number("temperature"), number("feels_like"), number("wind_speed")
         code = int(data["code"])
-        current = {"time": observation["last_update"], "temperature_2m": temperature,
+        current = {"time": observation["last_update"], "weather_code": code, "temperature_2m": temperature,
                    "apparent_temperature": feels, "wind_speed_10m": wind,
                    "relative_humidity_2m": number("humidity")}
         location = observation["location"]
@@ -483,7 +483,7 @@ class World:
                            "sources": event["details"].get("资料来源", ""), "relevant": relevant})
         return sorted(result, key=lambda r: not r["relevant"])[:3]
 
-    def context(self, now):
+    def cached_weather(self, now):
         weather = self.engine.store.find("world", "weather")
         if weather and (weather["source"] != self.config.world.weather_provider or
                         weather.get("query", self.weather_identity()) != self.weather_identity()):
@@ -491,6 +491,26 @@ class World:
         if weather:
             weather = dict(weather)
             weather["stale"] = (now - self.engine.time(weather["retrieved_at"])).total_seconds() > self.config.world.weather_minutes * 120
+        return weather
+
+    def weather_status(self, now):
+        """公开当前城市最近的观测，沿用生活面板的过期判断。"""
+        cfg = self.config.world
+        if not cfg.weather_enabled or not cfg.city:
+            return None
+        weather = self.cached_weather(now)
+        if not weather or weather.get("query") != self.weather_identity():
+            return None
+        current = weather["current"]
+        observed = weather.get("observed_at") or current.get("time")
+        return {"source": weather["source"], "temperature": current.get("temperature_2m"),
+                "apparent_temperature": current.get("apparent_temperature"),
+                "code": current.get("weather_code"), "description": weather.get("label"),
+                "observed_at": self.engine.time(observed).isoformat() if observed else None,
+                "stale": weather["stale"]}
+
+    def context(self, now):
+        weather = self.cached_weather(now)
         news = sorted(self.engine.store.page("news", size=20)["items"], key=lambda n: n["retrieved_at"], reverse=True)[:5]
         readings = [{"title": r["title"], "url": r["url"], "retrieved_at": r["retrieved_at"], "content": r["content"][:1500]}
                     for r in self.engine.store.page("reading", size=2)["items"]]
