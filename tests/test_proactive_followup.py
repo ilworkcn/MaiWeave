@@ -316,10 +316,11 @@ async def test_busy_still_receives_explicit_appointment(plugin, status):
     await plugin.identify_person("private", "u", "qq")
     plugin.store.put("profile", {"id":"p","person_id":"qq:u","session_id":"private","user_id":"u"})
     item = plugin.continuity.save_thread("带伞", "三点提醒我带伞", "private", now.isoformat(), now, agreed_time=True)
-    plugin.presence.declare("private", "u", status, now, (now + timedelta(hours=1)).isoformat())
+    plugin.presence.declare("private", "u", "免打扰", now, (now + timedelta(hours=1)).isoformat())
     await plugin.living.share(now)
     plugin.ctx.send.text.assert_not_awaited()
-    plugin.presence.declare("private", "u", status, now)
+    plugin.presence.declare("private", "u", "空闲", now)
+    plugin.presence.declare("private", "u", status, now, (now + timedelta(hours=1)).isoformat())
     await plugin.living.share(now)
     await plugin.living.share(now + timedelta(minutes=1))
     plugin.ctx.send.text.assert_awaited_once()
@@ -344,3 +345,25 @@ async def test_express_caption_belongs_to_delivered_photo(plugin, bare):
     assert plugin.ctx.send.text.await_count == int(not bare)
     receipt, = plugin.store.all("share_receipt")
     assert receipt.get("sent_text") == (None if bare else "兔耳朵有点歪，嘿嘿。")
+
+
+@pytest.mark.parametrize("mode", ["自然交流", "主动表达"])
+async def test_quiet_period_without_profile(plugin, mode):
+    p = plugin
+    now = setup(p)
+    p.config.proactive.mode = mode
+    await p.identify_person("private", "u", "qq")
+    p.presence.receive("private", "u", "今天别主动给我发消息", now)
+    p.presence.receive("private", "u", "刚才那件事呢", now + timedelta(minutes=1))
+    pause = await p.presence.pause("private", now + timedelta(minutes=2))
+    assert pause["status"] == "免打扰"
+    assert p.engine.time(pause["expires_at"]).hour == 0
+    assert not await p.presence.pause("private", now + timedelta(hours=12))
+    p.continuity.save_thread("带伞", "提醒带伞", "private", now.isoformat(), now, agreed_time=True)
+    for minute in (2, 12, 22):
+        await p.living.share(now + timedelta(minutes=minute))
+    p.ctx.llm.generate.assert_not_awaited()
+    p.ctx.maisaka.reply.generate.assert_not_awaited()
+    p.ctx.maisaka.proactive.trigger.assert_not_awaited()
+    p.presence.receive("private", "u", "现在可以联系我了", now + timedelta(minutes=23))
+    assert not await p.presence.pause("private", now + timedelta(minutes=23))

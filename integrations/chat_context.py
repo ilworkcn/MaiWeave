@@ -291,6 +291,9 @@ class ChatContext:
         world_topic = world_topic or any(r["relevant"] for r in discoveries)
         # 确认中的修改始终带上 ID，供当前对话继续确认流程。
         add("pending_changes", pending, True)
+        if not reply and not group and cfg.sharing and p.config.proactive.enabled and re.search(
+                r"别找|别打扰|别联系|别主动|免打扰|不要.*(?:联系|消息|打扰)|忙|开会|出差|没空|有空|再聊|静静|独处|再找我|可以联系", text):
+            add("联系时间", "对方说明何时没空、恢复联系或想暂停主动消息时，用 maiweave_person_state 记录状态和结束时间 until。要求别主动发消息选免打扰，忙碌保留约定。允许恢复联系只是解除限制，只有明确约好到时联系才另建跟进。", True)
         if cfg.people:
             states = people(p.presence.context(session, now))
             if reply:

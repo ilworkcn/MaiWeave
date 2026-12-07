@@ -140,3 +140,33 @@ async def test_conversation_presence(plugin, line, status):
     await plugin.identify_person("private", "u", "qq")
     plugin.presence.receive("private", "u", line, plugin.now())
     assert plugin.presence.context("private", plugin.now())[0]["statement"] == status
+
+
+async def test_contact_pause_takes_priority_over_busy(plugin):
+    p = plugin
+    now = p.now().replace(hour=20, minute=30, second=0, microsecond=0)
+    p.now = lambda: now
+    until = (now + timedelta(hours=2)).isoformat()
+    await p.management_message(message("private", "我要专心写东西，今晚十点半之前不要主动给我发消息，之后就可以了。"))
+    assert (await p.presence.pause("private", now))["expires_at"] == until
+    result = await p.person_state("忙碌", until, stream_id="private", user_id="u", platform="qq")
+    assert result["content"] == {"status": "免打扰", "expires_at": until}
+    p.presence.receive("private", "u", "我下班了", now)
+    assert (await p.presence.pause("private", now))["status"] == "免打扰"
+    assert not p.presence.quiet_request("他说不要主动联系我")
+    assert not p.presence.quiet_request("我没说别找我")
+
+
+@pytest.mark.parametrize("line,hour,minute,days", [
+    ("今晚十点半之前不要主动给我发消息", 22, 30, 0),
+    ("22:15前别联系我", 22, 15, 0),
+    ("明早七点前别找我", 7, 0, 1),
+    ("今天不要主动联系我", 0, 0, 1),
+])
+async def test_quiet_deadline(plugin, line, hour, minute, days):
+    now = plugin.now().replace(hour=19)
+    await plugin.identify_person("private", "u", "qq")
+    plugin.presence.receive("private", "u", line, now)
+    pause = await plugin.presence.pause("private", now)
+    end = plugin.engine.time(pause["expires_at"])
+    assert end == (now + timedelta(days=days)).replace(hour=hour, minute=minute, second=0, microsecond=0)

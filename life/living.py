@@ -1088,14 +1088,15 @@ class Living:
                 continue
             timed_only = False
             presence = self.presence.targets(session, now)
-            if presence and all(p["status"] in {"准备睡觉", "忙碌", "外出"} and not p["active_here"] for p in presence):
-                streams = await self.ctx.chat.get_all_streams(platform="all_platforms")
-                stream = next((s for s in streams if s["stream_id"] == session), None)
-                if stream and not stream.get("group_id"):
-                    timed_only = ordinary_hours and all(not p.get("explicit_until", True) for p in presence)
-                    if not timed_only:
-                        record("稍后再聊", "对方近期状态：" + "、".join(p["status"] for p in presence) + "；状态更新或到期后再选择时机", session)
-                        continue
+            hold = await self.presence.pause(session, now, presence)
+            if hold:
+                resume = engine.time(hold["expires_at"])
+                hold_reason = f"对方{hold['status']}，{resume:%m-%d %H:%M} 后再考虑主动联系"
+                timed_only = ordinary_hours and hold["status"] != "免打扰" and not (
+                    hold["status"] == "准备睡觉" and hold["explicit_until"])
+                if not timed_only:
+                    record("稍后再聊", hold_reason, session)
+                    continue
             if ordinary_hours and not pause and config.daily_limit:
                 self.receipts.waiting_mood(session, now)
             replies = [engine.time(r["responded_at"]) for r in engine.store.all("share_receipt")
@@ -1128,7 +1129,7 @@ class Living:
                          f"{len(unseen) - len(finished)} 条等待笔记或活动回顾，{len(finished) - len(available)} 条等待再次判断")
             notices = []
             wallet = engine.wallet
-            for request in wallet.pending(now) if ordinary_hours and not pause else []:
+            for request in wallet.pending(now) if ordinary_hours and not pause and not timed_only else []:
                 if "wallet:" + request["id"] in sent.get("notice_ids", []):
                     continue
                 if request["session"] not in ("", session) or request["source_session"] not in ("", session):
@@ -1215,7 +1216,7 @@ class Living:
                 notices = [n for n in notices if (n[2] and n[2].get("agreed_time") and now < engine.time(n[2]["expires_at"]))
                            or (n[0].startswith("reminder:") and all(p["status"] != "准备睡觉" for p in presence))]
                 if not notices:
-                    record("稍后再聊", "对方近期状态：" + "、".join(p["status"] for p in presence), session)
+                    record("稍后再聊", hold_reason, session)
                     continue
             notices.sort(key=lambda n: 0 if n[2] and n[2].get("plan_id") else 1 if n[0].startswith(("reminder:", "confirmation:")) else 2)
             thread = notices[0][2] if notices else None
@@ -1426,6 +1427,8 @@ class Living:
             if private_sessions is not None and row["session"] not in private_sessions:
                 continue
             if not row.get("image_requested") or row.get("image_delivery") or row["outcome"] != "实际已发送":
+                continue
+            if await self.presence.pause(row["session"], now):
                 continue
             row["image_delivery"] = "发送中"
             with self.engine.store.db:

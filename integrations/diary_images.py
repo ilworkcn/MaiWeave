@@ -17,6 +17,7 @@ from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, Field
 from .usage import generate
+from .comfy import ComfyJob, PROTOCOL, parse_workflow
 from .chat_context import select_fields
 from ..core.image_retention import ImageRetention
 
@@ -202,11 +203,27 @@ class DiaryImages:
     def reference_source(self):
         return self.reference_path if self.reference_path.exists() else self.config.diary.image_character_reference_url.strip()
 
+    @property
+    def model_label(self):
+        cfg = self.config.diary
+        return "ComfyUI" if cfg.image_reference_protocol == PROTOCOL else cfg.image_model
+
+    def workflow(self, kind, content):
+        if kind not in ("text", "reference"):
+            raise ValueError("请选择文生图或参考图工作流")
+        if content:
+            graph = parse_workflow(content, kind == "reference")
+            self.put("image_settings", {"id": kind, "graph": graph})
+            return {"message": f"已保存工作流，共 {len(graph)} 个节点"}
+        with self.store.db:
+            self.store.delete("image_settings", kind)
+        return {"message": "已移除工作流"}
+
     def reference_view(self):
         path = self.reference_path
         return {"uploaded": path.exists(), "preview": "data:image/jpeg;base64," + base64.b64encode(path.read_bytes()).decode() if path.exists() else "",
                 "url": self.config.diary.image_character_reference_url, "enabled": self.config.diary.image_character_enabled and self.config.diary.image_character_reference_enabled,
-                "protocol": self.config.diary.image_reference_protocol, "model": self.config.diary.image_model}
+                "protocol": self.config.diary.image_reference_protocol, "model": self.model_label}
 
     def upload_reference(self, content):
         data = base64.b64decode(content, validate=True)
@@ -247,6 +264,8 @@ class DiaryImages:
 
     def request_endpoint(self, reference=False):
         protocol = self.config.diary.image_reference_protocol
+        if protocol == PROTOCOL:
+            return "/prompt"
         if protocol == "Unsloth 原生":
             return "/api/inference/images/generate"
         if protocol == "OpenAI Chat 生图":
@@ -256,6 +275,19 @@ class DiaryImages:
         if protocol == "DashScope 多模态":
             return "/api/v1/services/aigc/multimodal-generation/generation"
         return "/images/edits" if reference and protocol == "OpenAI 图片编辑" else "/images/generations"
+
+    def reference_png(self, reference):
+        if isinstance(reference, Path):
+            original = reference.read_bytes()
+        else:
+            if not reference.startswith(("http://", "https://")):
+                raise ValueError("参考图片地址请填写 HTTP(S) 图片直链")
+            with urlopen(reference, timeout=self.download_timeout) as response:
+                original = response.read()
+        with Image.open(io.BytesIO(original)) as picture:
+            output = io.BytesIO()
+            picture.convert("RGB").save(output, format="PNG")
+        return output.getvalue()
 
     def request(self, prompt, reference=""):
         config = self.config.diary
@@ -271,26 +303,17 @@ class DiaryImages:
         content_type = "application/json"
         data = json.dumps(payload).encode()
         if reference:
-            if isinstance(reference, Path):
-                original = reference.read_bytes()
-            else:
-                if not reference.startswith(("http://", "https://")):
-                    raise ValueError("参考图片地址请填写 HTTP(S) 图片直链")
-                with urlopen(reference, timeout=self.download_timeout) as response:
-                    original = response.read()
-            with Image.open(io.BytesIO(original)) as picture:
-                output = io.BytesIO()
-                picture.convert("RGB").save(output, format="PNG")
-            reference_data = base64.b64encode(output.getvalue()).decode()
+            png = self.reference_png(reference)
+            reference_data = base64.b64encode(png).decode()
             if config.image_reference_protocol == "通义千问兼容接口":
-                payload["image"] = "data:image/png;base64," + base64.b64encode(output.getvalue()).decode()
+                payload["image"] = "data:image/png;base64," + reference_data
                 data = json.dumps(payload).encode()
             elif config.image_reference_protocol == "OpenAI 图片编辑":
                 boundary = "maiweave-" + uuid4().hex
                 parts = []
                 for key, value in payload.items():
                     parts.append((f'--{boundary}\r\nContent-Disposition: form-data; name="{key}"\r\n\r\n{value}\r\n').encode())
-                parts.append((f'--{boundary}\r\nContent-Disposition: form-data; name="image"; filename="character.png"\r\nContent-Type: image/png\r\n\r\n').encode() + output.getvalue() + b"\r\n")
+                parts.append((f'--{boundary}\r\nContent-Disposition: form-data; name="image"; filename="character.png"\r\nContent-Type: image/png\r\n\r\n').encode() + png + b"\r\n")
                 data = b"".join(parts) + f"--{boundary}--\r\n".encode()
                 endpoint = "/images/edits"
                 content_type = "multipart/form-data; boundary=" + boundary
@@ -391,7 +414,10 @@ class DiaryImages:
             raise ValueError("图片生成服务已关闭，请在模型设置中开启")
         row = self.editable(category, day)
         config = self.config.diary
-        if not all(value.strip() for value in (config.image_base_url, config.image_api_key, config.image_model)):
+        comfy = config.image_reference_protocol == PROTOCOL
+        if comfy and not config.image_base_url.strip():
+            raise ValueError("请填写 ComfyUI 服务根地址")
+        if not comfy and not all(value.strip() for value in (config.image_base_url, config.image_api_key, config.image_model)):
             raise ValueError("请在模型设置的图片生成服务中填写生图接口地址、API Key 和模型")
         supplied_prompt = prompt.strip()
         if supplied_prompt:
@@ -403,7 +429,7 @@ class DiaryImages:
         self.put(category, row)
         started = perf_counter()
         usage = {"id": uuid4().hex, "at": datetime.now(ZoneInfo(self.config.life.timezone)).isoformat(),
-                 "feature": {"experience_image": "生活图片", "image_test": "生图测试"}.get(category, "空间配图"), "task": "images/generations", "model": config.image_model,
+                 "feature": {"experience_image": "生活图片", "image_test": "生图测试"}.get(category, "空间配图"), "task": "images/generations", "model": self.model_label,
                  "status": "失败", "error": "", "prompt_tokens": None, "completion_tokens": None,
                  "total_tokens": None, "prompt_cache_hit_tokens": None}
         try:
@@ -440,7 +466,7 @@ class DiaryImages:
                 full_prompt += "\n拍摄构图：" + SELFIE_COMPOSITION
             if row.get("image_request"):
                 full_prompt += "\n本次用户的拍摄要求：" + row["image_request"][:300]
-            if config.image_negative_prompt.strip() and not self.separate_negative():
+            if not comfy and config.image_negative_prompt.strip() and not self.separate_negative():
                 full_prompt += "\n负面提示词（画面中避免）：" + config.image_negative_prompt.strip()
             reference = ""
             if config.image_character_enabled and config.image_character_reference_enabled and row.get("image_character_visible") and character_scene:
@@ -449,12 +475,28 @@ class DiaryImages:
                     raise ValueError("请在角色与图片页面上传参考图，或填写图片直链")
                 full_prompt += "\n人物外貌以参考图为准，包括脸部、发型、发色和眼睛；文字角色卡补充参考图未体现的细节。动作、场景和构图按本次画面描述，穿着采用本次画面描述和环境安排。"
             usage["task"] = self.request_endpoint(bool(reference)).lstrip("/")
+            if comfy:
+                workflow = self.store.find("image_settings", "reference" if reference else "text")
+                if not workflow:
+                    kind = "参考图" if reference else "文生图"
+                    raise ValueError(f"请在「角色与图片」上传 ComfyUI {kind}工作流")
+                graph = workflow["graph"]
+                if config.image_negative_prompt.strip() and "{{negative_prompt}}" not in json.dumps(graph):
+                    full_prompt += "\n负面提示词（画面中避免）：" + config.image_negative_prompt.strip()
+                job = ComfyJob(config, graph, full_prompt, self.config.retention.image_max_mb * 1024 * 1024)
+                png = await asyncio.to_thread(self.reference_png, reference) if reference else None
             retry_count = config.image_retry_count
             for attempt in range(retry_count + 1):
                 row["image_attempts"] = usage["attempts"] = attempt + 1
                 self.put(category, row)
                 try:
-                    data, tokens = await asyncio.to_thread(self.request, full_prompt, reference) if reference else await asyncio.to_thread(self.request, full_prompt)
+                    if comfy:
+                        try:
+                            data, tokens = await job.run(png, self.request_timeout)
+                        except (URLError, OSError) as error:
+                            raise RetryableImageError(f"ComfyUI 服务暂时不可用：{error}") from error
+                    else:
+                        data, tokens = await asyncio.to_thread(self.request, full_prompt, reference) if reference else await asyncio.to_thread(self.request, full_prompt)
                     break
                 except RetryableImageError as error:
                     if attempt == retry_count:
@@ -481,7 +523,7 @@ class DiaryImages:
             if category == "image_test":
                 with Image.open(io.BytesIO(data)) as picture:
                     row["returned_size"] = f"{picture.width}x{picture.height}"
-            row.update(image_status="已生成", image_file=relative, image_mime=mime, image_model=config.image_model,
+            row.update(image_status="已生成", image_file=relative, image_mime=mime, image_model=self.model_label,
                        image_content=row["content"], image_at=now.isoformat())
             self.put(category, row)
             if previous:

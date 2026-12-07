@@ -12,13 +12,52 @@ class Presence:
         self.store = self.engine.store
         self.offered = {}
 
+    @staticmethod
+    def quiet_request(text):
+        return bool(re.search(
+            r"(?:^|[，。！,!\s]|之前|以前|期间|点前|半前|分前|(?<=\d)前)(?:今天|今晚|这会儿|暂时)?(?:请)?(?:先)?"
+            r"(?:别|不要)(?:再)?(?:主动)?(?:来找我|找我|联系我|给我发消息|发消息给我|打扰我)(?:了|啦|哦)?(?:$|[，。！,!\s])",
+            text.strip()))
+
+    @staticmethod
+    def quiet_until(text, now):
+        """明确说出的截止时间在接收时生效，模糊时间交给 Planner。"""
+        match = re.search(r"(明天|明早|明晚|今晚|今天|早上|上午|下午|晚上)?\s*"
+                          r"(\d{1,2}|[一二两三四五六七八九十]{1,3})(?:点(半|\d{1,2}分?)?|[:：](\d{2}))之?前", text)
+        if not match:
+            if text.startswith("今天"):
+                return (now + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+            return None
+        period, hour, minute, digital = match.groups()
+        if hour.isdigit():
+            hour = int(hour)
+        else:
+            digits = "零一二三四五六七八九"
+            left, ten, right = hour.replace("两", "二").partition("十")
+            if len(left) > 1 or len(right) > 1 or "十" in right:
+                return None
+            hour = (digits.index(left or "一") * 10 + digits.index(right)) if ten else digits.index(left)
+        minute = 30 if minute == "半" else int((minute or digital or "0").rstrip("分"))
+        if period in {"今晚", "明晚", "下午", "晚上"} and 1 <= hour < 12:
+            hour += 12
+        if hour > 23 or minute > 59:
+            return None
+        end = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+        if (period or "").startswith("明") or (not period and end <= now):
+            end += timedelta(days=1)
+        return end if end > now else None
+
     def declare(self, session, user, status, now, until=""):
         person = self.living.person_key(session, user)
-        hours = {"准备睡觉": 12, "忙碌": 4, "外出": 6, "空闲": 2}
+        hours = {"准备睡觉": 12, "忙碌": 4, "外出": 6, "空闲": 2, "免打扰": 12}
         if status not in hours:
-            raise ValueError("请选择准备睡觉、忙碌、外出或空闲")
+            raise ValueError("请选择准备睡觉、忙碌、外出、免打扰或空闲")
         if not person:
             raise ValueError("请先关联当前发言人的 MaiBot 人物身份")
+        prior = self.store.find("person_state", person)
+        if (prior and prior["status"] == "免打扰" and self.engine.time(prior["expires_at"]) > now
+                and status not in {"空闲", "免打扰"}):
+            return prior
         expires = self.engine.time(until) if until else now + timedelta(hours=hours[status])
         if status == "准备睡觉" and not until:
             sharing = self.living.config.proactive
@@ -51,8 +90,16 @@ class Presence:
         line = re.sub(r"^(?:好累|累了|有点累|太困了|好困|我困了|那我先走了|好啦|嗯嗯)[，,。 ]+", "", text.strip())
         status = next((status for status, pattern in statements.items()
                        if re.fullmatch(pattern, line.rstrip("。！!～~"))), None)
-        if status:
-            self.declare(session, user, status, now)
+        if self.quiet_request(line):
+            until = self.quiet_until(line, now)
+            if until or not re.search(r"点|之前|以前|期间|[:：]", line):
+                self.declare(session, user, "免打扰", now, until.isoformat() if until else "")
+        elif re.fullmatch(r"(?:现在)?(?:可以主动找我了|可以联系我了|解除免打扰)[。！!]*", line):
+            self.declare(session, user, "空闲", now)
+        elif status:
+            prior = self.store.find("person_state", self.living.person_key(session, user))
+            if not prior or prior["status"] != "免打扰" or self.engine.time(prior["expires_at"]) <= now:
+                self.declare(session, user, status, now)
         person = self.living.person_key(session, user)
         record = self.store.find("person_state", person) if person else None
         if not record:
@@ -88,11 +135,22 @@ class Presence:
     def targets(self, session, now):
         """接收资料关联的人物近况，供主动交流选择时机。"""
         people = {p.get("person_id") for p in self.store.all("profile") if p["session_id"] == session}
+        people.update(r["person_id"] for r in self.store.all("identity") if r["session_id"] == session)
         return [{"person_id": r["id"], "status": r["status"], "said_at": r["said_at"], "expires_at": r["expires_at"],
                  "explicit_until": r.get("explicit_until", True), "active_here": bool(r["activity"].get(session) and
                     self.engine.time(r["activity"][session]["at"]) > self.engine.time(r["said_at"]) and
                     now - self.engine.time(r["activity"][session]["at"]) < timedelta(minutes=30))}
                 for r in self.store.all("person_state") if r["id"] in people and self.engine.time(r["expires_at"]) > now]
+
+    async def pause(self, session, now, states=None):
+        """私聊暂停普通分享，群聊里的其他人照常交流。"""
+        if states is None:
+            states = self.targets(session, now)
+        states = [r for r in states if r["status"] in {"忙碌", "外出", "免打扰"}
+                  or (r["status"] == "准备睡觉" and not r["active_here"])]
+        if not states or session not in await self.living.private_share_sessions():
+            return None
+        return max(states, key=lambda r: (r["status"] == "免打扰", self.engine.time(r["expires_at"])))
 
     async def observe_group(self, message, now):
         """把群里遇见同一人的机会留给当前群聊。"""

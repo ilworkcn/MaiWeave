@@ -39,6 +39,9 @@ class ScheduledTools:
             if not plan.get("tool_task") and plan["session_id"] in busy:
                 continue
             try:
+                hold = await p.presence.pause(plan["session_id"], now)
+                if hold and hold["status"] == "免打扰":
+                    continue
                 if await self.process(plan, now):
                     busy.add(plan["session_id"])
             except Exception as error:

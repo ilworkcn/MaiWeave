@@ -710,11 +710,18 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
             self.spatial.reconcile(now)
         return {**result, "currency_name": wallet.currency_name}
 
-    @Tool("maiweave_person_state", description="记录当前发言人此刻的短期状态。用户说明起床、忙完或返回时间时，用 until 保存结束时间；值得到时关心的事情同时用 maiweave_continuity 的 save_thread 保存。用户改时间时更新近况和原跟进事项，已醒来或忙完时记录空闲并结束对应事项。", parameters=schema({"status": {"type": "string", "enum": ["准备睡觉", "忙碌", "外出", "空闲"]}, "until": text_field("近况结束时间，带时区的 ISO 日期时间；省略时使用该状态的默认时长")}, ["status"]))
+    @Tool("maiweave_person_state", description="用户说没空、出差或想独处时，根据原话和当前时间用 until 记录下次适合主动联系的时刻。忙碌和外出保留约定提醒；明确要求别联系选免打扰，普通接话保留免打扰，明确解除选空闲。值得到时关心的事情同时用 maiweave_continuity 的 save_thread 保存。用户改时间时更新近况和原跟进事项，已醒来或忙完时记录空闲并结束对应事项。", parameters=schema({"status": {"type": "string", "enum": ["准备睡觉", "忙碌", "外出", "免打扰", "空闲"]}, "until": text_field("近况结束时间，带时区的 ISO 日期时间；省略时使用该状态的默认时长")}, ["status"]))
     @operation
     async def person_state(self, status: str, until: str = "", **kwargs):
         session, user = kwargs["stream_id"], kwargs["user_id"]
         await self.identify_person(session, user, kwargs.get("platform", ""))
+        # 明确的免打扰请求优先，恢复时间沿用 Planner 对原话的判断。
+        if (self.chat_context.kinds.get(session) == "private" and self.chat_context.speakers.get(session) == user
+                and self.presence.quiet_request(self.chat_context.messages.get(session, ""))):
+            status = "免打扰"
+            deadline = self.presence.quiet_until(self.chat_context.messages[session], self.now())
+            if deadline:
+                until = deadline.isoformat()
         record = self.presence.declare(session, user, status, self.now(), until)
         return {"status": record["status"], "expires_at": record["expires_at"]}
 
