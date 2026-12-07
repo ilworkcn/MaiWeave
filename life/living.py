@@ -27,6 +27,10 @@ def in_hours(hour: int, start: int, end: int) -> bool:
     return start <= hour < end if start < end else hour >= start or hour < end
 
 
+def says_goodnight(text):
+    return re.search(r"(?:^|[，,。！!\s])(?:那|好啦|嗯|麦麦|你|我也|我先|我)?(?:晚安|去睡吧|去睡了|先聊到这里|早点睡吧|睡觉了)(?:啦|了|呀|哦|吧|哈|安|麦麦)*[。！!～~，,\s]*$", text.strip())
+
+
 def next_bedtime(config, now):
     """返回当前清醒时段之后的入睡时间，包含跨午夜作息。"""
     if not config.schedule_enabled or in_hours(now.hour, config.sleep_hour, config.wake_hour):
@@ -320,7 +324,7 @@ class Living:
         same_person = active and ((self.person_key(session, user_id) and active.get("person_id") == self.person_key(session, user_id)) or
                                   (not active.get("person_id") and active["session_id"] == session and active.get("user_id", "") == user_id))
         if self.awake_until(now) and same_person:
-            if re.search(r"(?:^|[，,。！!\s])(?:那|好啦|嗯|麦麦|你|我也|我先|我)?(?:晚安|去睡吧|去睡了|先聊到这里|早点睡吧|睡觉了)(?:啦|了|呀|哦|吧|哈|安|麦麦)*[。！!～~，,\s]*$", text.strip()):
+            if says_goodnight(text):
                 with self.engine.store.db:
                     self.engine.store.put("runtime", {**active, "until": (now + timedelta(minutes=5)).isoformat(),
                                                      "farewell_session": session, "farewell_calls": {}, "reason": "正在道晚安，随后继续睡觉"})

@@ -9,6 +9,17 @@ from ..core.engine import work_now
 from ..core.models import SHARE_ACKNOWLEDGEMENT
 
 
+def farewell_intent(reason, args):
+    """区分承接对方的道别和麦麦自己想催睡。"""
+    for text in (reason, args.get("chat_anlyze"), args.get("expression_intent")):
+        if isinstance(text, str) and re.search(
+            r"互道晚安|回应(?:对方|用户)的晚安|(?:对方|用户)(?:刚才|刚|已经)?(?:说|表示|准备|要|想|先|去|困了)"
+            r"[^，。！？]{0,10}(?:睡|晚安|道别|明天见)", text
+        ):
+            return True
+    return False
+
+
 def without_sleep_tail(text):
     """普通话题答完后，识别另起一句的催睡或追问睡意。"""
     boundary = r"(?:^|(?<=[。，！？、,.!?；;|\s]))"
@@ -116,6 +127,7 @@ class ChatContext:
         self.kinds = {}
         self.topics = {}
         self.messages = {}
+        self.pending_goodnight = {}
         self.proactive_turns = set()
         self.speakers = {}
         self.wake_candidates = {}
