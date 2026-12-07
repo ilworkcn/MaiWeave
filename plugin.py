@@ -459,6 +459,11 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
     @HookHandler("maisaka.planner.before_request")
     async def planner_context(self, **kwargs):
         session = kwargs["session_id"]
+        # 宿主熔断或最后一轮收尾时，沿用它留下的回复方式。
+        definitions = kwargs.get("tool_definitions")
+        closing = definitions is not None and all(
+            tool.get("function", {}).get("name") in {"reply", "wait"} for tool in definitions
+        ) and (bool(definitions) or any(item.get("item_type") == "FunctionCallItem" for item in kwargs["items"]))
         followup_tool = next((t for t in kwargs.get("tool_definitions", [])
                               if t.get("function", {}).get("name") == "maiweave_share_followup"), None)
         if followup_tool:
@@ -479,7 +484,8 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
         else:
             self.life_images.group_photo_requests.pop(session, None)
         if "tool_definitions" in kwargs:
-            kwargs["tool_definitions"] = discovered_tools(kwargs["items"], kwargs["tool_definitions"], self.searchable_tools)
+            if not closing:
+                kwargs["tool_definitions"] = discovered_tools(kwargs["items"], kwargs["tool_definitions"], self.searchable_tools)
             kwargs["tool_definitions"] = self.life_images.tool_definitions(kwargs["tool_definitions"], session, kwargs["items"], turn)
         task = planner_task(kwargs["items"])
         if task:
@@ -498,6 +504,9 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
                                           if t.get("function", {}).get("name") in {"reply", "stop", "wait"}]
             return {"action": "continue", "modified_kwargs": kwargs}
         if receipt and receipt.get("execution_plan"):
+            if closing:
+                self.scheduled_tools.offered.pop(task, None)
+                return {"action": "continue", "modified_kwargs": kwargs}
             used = set(receipt["calls"].values()) - {"tool_search", "stop", "wait"}
             plan = self.store.find("plan", receipt["execution_plan"])
             finished = used or not plan or plan["status"] in {"cancelled", "completed"} or not self.config.proactive.daily_limit or not self.config.proactive.enabled
