@@ -29,6 +29,10 @@ async def test_search_result_exposes_tool_for_current_turn(plugin):
     assert await offered([msg, result], []) == [tool]
     assert await offered([msg, result], [tool]) == [tool]
     assert await offered([msg, result, msg], []) == []
+    call = {"item_type": "FunctionCallItem", "tool_call": {"func_name": "tool_search", "args": {"query": name}}}
+    for names in (["reply", "wait"], ["wait"], []):
+        closing = [{"type": "function", "function": {"name": n}} for n in names]
+        assert await offered([msg, call, result], closing) == closing
 
 
 async def test_followup_tool_uses_visible_share_ids_and_skips_acknowledgement(plugin):
