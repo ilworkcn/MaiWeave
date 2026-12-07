@@ -17,7 +17,8 @@ async def test_comfy_queue(plugin, monkeypatch, reference):
     cfg = p.config.diary
     cfg.image_reference_protocol = comfy.PROTOCOL
     cfg.image_service_enabled = True
-    cfg.image_api_key = cfg.image_model = ""
+    cfg.image_api_key = "   "
+    cfg.image_model = ""
     cfg.image_character_enabled = cfg.image_character_reference_enabled = reference
     images = p.diary_publisher.images
     images.retry_delay = 0
@@ -70,3 +71,12 @@ def test_workflow_validation():
     for invalid in ("{}", "[]", '{"nodes":[]}', '{"1":{"class_type":"SaveImage","inputs":{}}}'):
         with pytest.raises(ValueError):
             comfy.parse_workflow(invalid, False)
+
+
+@pytest.mark.parametrize("entry", [{"status": {"completed": False}}, {"outputs": None}, {}])
+async def test_interrupted_history(plugin, monkeypatch, entry):
+    job = comfy.ComfyJob(plugin.config.diary, {}, "窗边", 1024)
+    job.task = "test"
+    monkeypatch.setattr(job, "request", lambda *_: {"test": entry})
+    with pytest.raises(ValueError, match="没有返回图片"):
+        await job.run(None, 1)

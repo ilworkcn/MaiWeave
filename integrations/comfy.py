@@ -45,7 +45,8 @@ def fill(value, fields):
 class ComfyJob:
     def __init__(self, config, graph, prompt, limit):
         self.base = config.image_base_url.rstrip("/")
-        self.headers = {"Authorization": "Bearer " + config.image_api_key} if config.image_api_key else {}
+        key = config.image_api_key.strip()
+        self.headers = {"Authorization": "Bearer " + key} if key else {}
         self.limit = limit
         self.graph = graph
         self.fields = {"{{prompt}}": prompt, "{{negative_prompt}}": config.image_negative_prompt,
@@ -97,10 +98,13 @@ class ComfyJob:
             history = await asyncio.to_thread(self.request, "/history/" + quote(self.task, safe=""),
                                               min(30, max(1, end - monotonic())))
             entry = history.get(self.task)
-            if entry:
-                if entry.get("status", {}).get("status_str") == "error":
+            if entry is not None:
+                if (entry.get("status") or {}).get("status_str") == "error":
                     raise ValueError("ComfyUI 工作流执行失败，请在队列中查看节点错误")
-                images = [img for node in entry["outputs"].values() for img in node.get("images", [])
+                outputs = entry.get("outputs")
+                if not isinstance(outputs, dict) or not outputs:
+                    raise ValueError("ComfyUI 任务没有返回图片，请查看队列中的执行结果")
+                images = [img for node in outputs.values() for img in (node.get("images") or [])
                           if img.get("type") == "output"]
                 if not images:
                     raise ValueError("请在 ComfyUI 工作流末尾连接保存图像节点")

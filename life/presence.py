@@ -80,6 +80,9 @@ class Presence:
     def receive(self, session, user, text, now):
         if not text.strip() or text.lstrip().startswith("/"):
             return
+        person = self.living.person_key(session, user) if user else None
+        if not person:
+            return
         # 明确的当前陈述即时记录，其余表达由 Planner 结合上下文调用工具。
         statements = {
             "准备睡觉": r"(?:@\S+\s+)?(?:我)?(?:先|准备|要)?(?:去睡了|睡觉了|去睡觉了|洗个澡就睡了|洗完澡就睡了)(?:啊|呀|啦|哦|哈)?(?:[，,。！!\s]+晚安)?",
@@ -97,11 +100,10 @@ class Presence:
         elif re.fullmatch(r"(?:现在)?(?:可以主动找我了|可以联系我了|解除免打扰)[。！!]*", line):
             self.declare(session, user, "空闲", now)
         elif status:
-            prior = self.store.find("person_state", self.living.person_key(session, user))
+            prior = self.store.find("person_state", person)
             if not prior or prior["status"] != "免打扰" or self.engine.time(prior["expires_at"]) <= now:
                 self.declare(session, user, status, now)
-        person = self.living.person_key(session, user)
-        record = self.store.find("person_state", person) if person else None
+        record = self.store.find("person_state", person)
         if not record:
             return
         if self.engine.time(record["expires_at"]) <= now:

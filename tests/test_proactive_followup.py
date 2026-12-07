@@ -367,3 +367,24 @@ async def test_quiet_period_without_profile(plugin, mode):
     p.ctx.maisaka.proactive.trigger.assert_not_awaited()
     p.presence.receive("private", "u", "现在可以联系我了", now + timedelta(minutes=23))
     assert not await p.presence.pause("private", now + timedelta(minutes=23))
+
+
+@pytest.mark.parametrize("mode", ["主动表达", "自然交流"])
+async def test_paused_image_expires(plugin, mode):
+    p = plugin
+    now = setup(p)
+    p.config.diary.chat_images_enabled = True
+    await p.identify_person("private", "u", "qq")
+    p.presence.declare("private", "u", "免打扰", now, (now + timedelta(minutes=30)).isoformat())
+    p.life_images.send = AsyncMock(return_value={"message_id": "fresh"})
+    for key, minutes in (("old", 0), ("new", 1)):
+        sent = (now + timedelta(minutes=minutes)).isoformat()
+        p.store.put("share_receipt", {"id": key, "session": "private", "mode": mode, "sent_at": sent,
+                    "outcome": "实际已发送", "image_requested": True, "experience_id": key})
+    await p.living.share_images(now + timedelta(minutes=10))
+    p.life_images.send.assert_not_awaited()
+    for minutes in (30, 180):
+        await p.living.share_images(now + timedelta(minutes=minutes))
+    assert p.store.get("share_receipt", "old")["image_delivery"] == "已跳过"
+    assert p.store.get("share_receipt", "new")["image_message_id"] == "fresh"
+    p.life_images.send.assert_awaited_once()

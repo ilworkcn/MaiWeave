@@ -1428,6 +1428,12 @@ class Living:
                 continue
             if not row.get("image_requested") or row.get("image_delivery") or row["outcome"] != "实际已发送":
                 continue
+            sent_at = self.receipts.time(row["sent_at"], now.tzinfo)
+            if now - sent_at >= timedelta(minutes=30):
+                with self.engine.store.db:
+                    row.update(image_delivery="已跳过", image_reason="分享已发出满 30 分钟")
+                    self.engine.store.put("share_receipt", row)
+                continue
             if await self.presence.pause(row["session"], now):
                 continue
             row["image_delivery"] = "发送中"
@@ -1435,7 +1441,7 @@ class Living:
                 self.engine.store.put("share_receipt", row)
             try:
                 result = await self.images.send(row["experience_id"], row["session"], now, share_id=row["id"],
-                                                since=self.receipts.time(row["sent_at"], now.tzinfo))
+                                                since=sent_at)
                 row.update(image_delivery="已发送", image_message_id=result["message_id"])
             except Exception as error:
                 row.update(image_delivery="发送失败", image_error=str(error))

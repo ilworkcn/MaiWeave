@@ -170,3 +170,19 @@ async def test_quiet_deadline(plugin, line, hour, minute, days):
     pause = await plugin.presence.pause("private", now)
     end = plugin.engine.time(pause["expires_at"])
     assert end == (now + timedelta(days=days)).replace(hour=hour, minute=minute, second=0, microsecond=0)
+
+
+@pytest.mark.parametrize("user", ["", "unknown"])
+@pytest.mark.parametrize("text", ["今天别联系我", "解除免打扰", "我去忙了"])
+async def test_missing_identity_keeps_receiving(plugin, user, text):
+    plugin.ctx.person.get_id.side_effect = None
+    plugin.ctx.person.get_id.return_value = None
+    result = await plugin.management_message(message("private", text, user))
+    assert result["action"] == "continue"
+    assert plugin.chat_context.messages["private"] == text
+    assert not plugin.store.all("person_state")
+    if user:
+        assert not plugin.store.find("identity", "private:" + user)
+        plugin.ctx.person.get_id.return_value = "recovered"
+        await plugin.management_message(message("private", text, user))
+        assert plugin.store.get("person_state", "recovered")["user_id"] == user

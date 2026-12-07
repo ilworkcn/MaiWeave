@@ -425,12 +425,14 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
         if not user_id:
             return
         key = f"{session}:{user_id}"
-        if self.store.find("identity", key):
+        if (self.store.find("identity", key) or {}).get("person_id"):
             return
         if not platform:
             streams = await self.ctx.chat.get_all_streams(platform="all_platforms")
             platform = next(s["platform"] for s in streams if s["stream_id"] == session)
         person_id = await self.ctx.person.get_id(platform=platform, user_id=str(user_id))
+        if not person_id:
+            return
         with self.store.db:
             self.store.put("identity", {"id": key, "session_id": session, "user_id": str(user_id), "person_id": person_id})
 
