@@ -188,7 +188,7 @@ async def test_delete_place_from_editor(plugin):
     assert (await plugin.ui_editor_write("space", "delete_place", args))["deleted"]
     assert plugin.store.find("place", place["id"]) is None
     assert all(place["id"] not in (r["origin"], r["destination"]) for r in plugin.store.all("route"))
-    assert plugin.store.get("place_search", "茶馆")["place_ids"] == []
+    assert plugin.store.find("place_search", "茶馆") is None
     assert plugin.store.get("plan", "当班")["location"] == "小巷茶馆"
 
 
@@ -345,3 +345,15 @@ async def test_recent_changes_wait_for_a_recent_record(plugin):
             "energy": plugin.engine.state()["energy"], "mood": plugin.engine.state()["mood"]})
     changes = (await plugin.ui_dashboard())["recent_changes"]
     assert changes["energy"] == changes["mood"] == 0
+
+
+async def test_delete_place_keeps_route_to_recurring_destination(plugin):
+    bridge = await plugin.ui_save_place("石桥")
+    shop = await plugin.ui_save_place("山顶茶馆")
+    await plugin.ui_save_route("street", bridge["id"], 3)
+    await plugin.ui_save_route(bridge["id"], shop["id"], 6)
+    plugin.store.put("routine", {"id":"tea", "title":"喝茶", "status":"active", "location":shop["name"]})
+    with pytest.raises(ValueError, match="喝茶"):
+        plugin.spatial.delete_place(bridge["id"])
+    await plugin.ui_save_route("street", shop["id"], 12)
+    plugin.spatial.delete_place(bridge["id"])

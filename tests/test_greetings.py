@@ -218,3 +218,13 @@ async def test_morning_before_commute(plugin):
     assert "抓紧洗漱" in await plugin.living.choose_activity(now)
     routine = next(p for p in plugin.store.all("plan") if p["kind"] == "leisure")
     assert plugin.engine.time(routine["end"]) <= trip
+
+
+async def test_morning_with_missing_temperature(plugin, monkeypatch):
+    now = await prepare(plugin, "早安")
+    weather = {"stale":False, "current":{"temperature_2m":None, "apparent_temperature":0}}
+    monkeypatch.setattr(plugin.living.world, "context", lambda at: {"weather":weather})
+    state = {**plugin.engine.state(), "hunger":20, "sleep_debt":0, "mood":0}
+    assert plugin.living.morning_routine(now, plugin.store.all("plan"), state, 60)[1] == 15
+    weather["current"]["apparent_temperature"] = None
+    assert plugin.living.morning_routine(now, plugin.store.all("plan"), state, 60)[1] == 10

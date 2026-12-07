@@ -112,8 +112,12 @@ class Spatial:
             raise ValueError(f"「{name}」用于回家或连接新地点，可以在这里改名。")
         if self.engine.state()["location"] == name:
             raise ValueError(f"麦麦现在在「{name}」，等她离开后再删除。")
-        for rule in store.all("routine"):
-            if rule["status"] == "active" and rule["location"] == name:
+        rules = [r for r in store.all("routine") if r["status"] == "active" and r["location"]]
+        if rules:
+            reachable = {r["destination"] for r in self.routes_from("home")}
+            remaining = {r["destination"] for r in self.routes_from("home", exclude=place_id)}
+        for rule in rules:
+            if rule["location"] == name or rule["location"] in reachable - remaining:
                 raise ValueError(f"请先修改或取消使用这个地点的重复日程「{rule['title']}」。")
         for plan in store.all("plan"):
             if plan["status"] in ACTIVE | {"paused", "blocked"}:
@@ -127,7 +131,10 @@ class Spatial:
             for search in store.all("place_search"):
                 if place_id in search["place_ids"]:
                     search["place_ids"].remove(place_id)
-                    store.put("place_search", search)
+                    if search["place_ids"]:
+                        store.put("place_search", search)
+                    else:
+                        store.delete("place_search", search["id"])
             store.delete("place", place_id)
         return {"id": place_id, "name": name}
 
@@ -150,12 +157,14 @@ class Spatial:
             self.engine.store.put("route", record)
         return record
 
-    def routes_from(self, origin: str, *, budget: int | None = None):
+    def routes_from(self, origin: str, *, budget: int | None = None, exclude=None):
         """按用时从短到长列出可达路线，地图规划和单次寻路共用。"""
         start = self.place(origin)
         names = {p["id"]: p["name"] for p in self.engine.store.all("place")}
         graph = {}
         for edge in self.engine.store.all("route"):
+            if exclude in (edge["origin"], edge["destination"]):
+                continue
             for a, b in [(edge["origin"], edge["destination"]), (edge["destination"], edge["origin"])]:
                 graph.setdefault(a, []).append((b, edge["minutes"], edge["mode"], edge.get("fare", 0)))
         serial = count()

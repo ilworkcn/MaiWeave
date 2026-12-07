@@ -322,19 +322,24 @@ class LifeImages:
         return self.engine.record_experience(ExperienceInput(summary=f"在{location}应邀准备自拍",
             occurred_at=now.isoformat(), source="observed", details=details, evidence="收到当前聊天的自拍请求"), session, now)
 
-    def promised_subject(self, session, subject, due, now):
-        """按约定当天已发生的生活经历挑选照片主体。"""
+    def promised_subject(self, session, subject, due, now, *, context="", created=None):
+        """按约定所指的日期挑选已经发生的经历。"""
         if not self.config.diary.chat_images_enabled:
             return None
         matches = []
         name = photo_topic(subject)
-        words = {"早饭", "早餐"} if name in {"早餐", "早饭"} else {name}
+        meals = {"早餐": "早饭", "午餐": "午饭", "晚餐": "晚饭"}
+        words = {name, meals.get(name, name)}
+        day = due.astimezone(now.tzinfo).date()
+        past = re.search(r"(今天|今晚|今早|今晨|今中午|昨晚|昨天)(?:早上|晚上|中午|下午|上午|刚刚?|已经|自己|亲手|才|新|我|你|麦麦|在家){0,3}(?:做|拍|吃|画|织|完成|收|买|折|煮|烤)", context)
+        if created and past:
+            day = created.astimezone(now.tzinfo).date() - timedelta(days=int(past[1].startswith("昨")))
         for event in self.store.all("experience"):
             at = self.engine.time(event["occurred_at"])
-            if at.date() != due.date() or at > now or not self.engine.visible(event, session) or event["source"] not in {"simulated", "observed"}:
+            if at.astimezone(now.tzinfo).date() != day or at > now or not self.engine.visible(event, session) or event["source"] not in {"simulated", "observed"}:
                 continue
             plan = self.store.find("plan", event.get("plan_id", "")) or {}
-            if plan.get("kind") == "travel" or (plan and name in {"早餐", "早饭"} and plan["kind"] not in {"cook", "meal"}):
+            if plan.get("kind") == "travel" or (plan and name in meals and plan["kind"] not in {"cook", "meal"}):
                 continue
             text = event["summary"] + " " + str(event["details"])
             named = any(word in event["summary"] for word in words)

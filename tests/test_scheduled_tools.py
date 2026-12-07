@@ -59,3 +59,77 @@ async def test_paused_tool_occurrence_expires_without_confirmation(plugin):
     row = plugin.store.get("plan", plan["id"])
     assert row["status"] == "blocked"
     assert "未执行" in row["blocking_reason"]
+
+
+def tool_at(p, now, title="用 MCP 查健康"):
+    p.config.proactive.enabled = True
+    p.config.proactive.session_ids = ["a"]
+    return p.engine.create_plan(PlanInput(title=title, participants=["同伴"], start=now.isoformat(),
+        end=(now + timedelta(minutes=15)).isoformat()), "a", now)
+
+
+@pytest.mark.parametrize("content", ["", None, "  ", "走了三千步"])
+@pytest.mark.parametrize("delivered", [True, False])
+async def test_stop_waits_for_result_and_only_retries_delivery(plugin, content, delivered):
+    p = plugin
+    now = p.now()
+    plan = tool_at(p, now)
+    await p.scheduled_tools.tick(now)
+    row, = p.store.all("share_receipt")
+    row["calls"] = {"read": "read_health", "done": "stop"}
+    p.store.put("share_receipt", row)
+    p.ctx.db.get.side_effect = [None, {"tool_name":"read_health", "tool_data":json.dumps(
+        {"success":True, "provider_type":"mcp", "content":content})}]
+    p.ctx.maisaka.reply = SimpleNamespace(generate=AsyncMock(return_value={"success":True,"text":"走了三千步"}))
+    p.ctx.send.text.side_effect = [{"sent":False}, {"sent":delivered,"message_id":"success"}]
+    await p.scheduled_tools.tick(now)
+    p.ctx.send.text.assert_not_awaited()
+    await p.scheduled_tools.tick(now + timedelta(minutes=1))
+    assert p.store.get("plan", plan["id"])["status"] != "completed"
+    await p.scheduled_tools.tick(now + timedelta(minutes=2))
+    await p.scheduled_tools.tick(now + timedelta(minutes=3))
+    assert p.ctx.send.text.await_count == 2
+    assert p.ctx.send.text.await_args_list[0] == p.ctx.send.text.await_args_list[1]
+    ok = bool(content and content.strip())
+    assert p.store.get("plan", plan["id"])["status"] == ("completed" if ok and delivered else "blocked")
+    assert p.ctx.maisaka.reply.generate.await_count == int(ok)
+    assert p.ctx.db.get.await_count == 2
+    p.ctx.maisaka.proactive.trigger.assert_awaited_once()
+
+
+async def test_one_failed_trigger_keeps_other_tasks_running(plugin):
+    now = plugin.now()
+    tool_at(plugin, now)
+    tool_at(plugin, now, "用 MCP 查天气")
+    plugin.ctx.maisaka.proactive.trigger.side_effect = [RuntimeError("本次未受理"), {"success":True,"task_id":"next"}]
+    await plugin.scheduled_tools.tick(now)
+    assert plugin.store.get("share_receipt","next")["outcome"] == "MaiBot 已受理"
+
+
+async def test_same_chat_waits_for_planner_and_recovers_local_id(plugin):
+    p = plugin
+    now = p.now()
+    first = tool_at(p, now)
+    tool_at(p, now + timedelta(seconds=1), "用 MCP 查天气")
+    p.ctx.maisaka.proactive.trigger.side_effect = [{"success": True, "task_id": key} for key in ("one", "two")]
+    await p.scheduled_tools.tick(now + timedelta(seconds=2))
+    row = p.store.get("share_receipt", "one")
+    row["calls"] = {"search": "tool_search", "read": "read_health"}
+    p.store.put("share_receipt", row)
+    await p.scheduled_tools.tick(now + timedelta(seconds=4))
+    p.ctx.send.text.assert_not_awaited()
+    row["calls"]["done"] = "stop"
+    p.store.put("share_receipt", row)
+    p.ctx.db.get.return_value = {"tool_name": "read_health", "tool_data": json.dumps(
+        {"success": True, "provider_type": "mcp", "content": "走了三千步"})}
+    p.ctx.maisaka.reply = SimpleNamespace(generate=AsyncMock(return_value={"success": True, "text": "走了三千步"}))
+    p.ctx.send.text.return_value = {"sent": True, "message_id": None}
+    p.ctx.message = SimpleNamespace(get_by_time_in_chat=AsyncMock(return_value=[{
+        "platform": "internal", "account_id": "bot", "message_info": {"user_info": {"user_id": "bot"}},
+        "processed_plain_text": "走了三千步", "message_id": "local-result"}]))
+    await p.scheduled_tools.tick(now + timedelta(seconds=6))
+    assert p.store.get("plan", first["id"])["status"] == "completed"
+    assert p.store.get("share_receipt", "one")["message_id"] == "local-result"
+    p.ctx.maisaka.proactive.trigger.assert_awaited_once()
+    await p.scheduled_tools.tick(now + timedelta(seconds=8))
+    assert p.store.get("share_receipt", "two")["outcome"] == "MaiBot 已受理"

@@ -17,7 +17,7 @@ SHARE_ACKNOWLEDGEMENT = re.compile(r"(嗯+|哦+|噢+|啊+|这样|原来如此|�
 def photo_topic(subject: str) -> str:
     name = re.sub(r"^(?:麦麦|我|你|自己|亲手|刚刚|刚|做好的|做的|煮的|的)+", "", subject.strip())
     name = re.sub(r"(?:的照片|照片|的配图)$", "", name) or subject.strip()
-    return "早餐" if name == "早饭" else name
+    return {"早饭": "早餐", "午饭": "午餐", "晚饭": "晚餐"}.get(name, name)
 
 
 def local_time(value: str, timezone: str) -> datetime:

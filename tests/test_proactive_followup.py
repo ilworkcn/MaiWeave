@@ -3,6 +3,8 @@ from datetime import datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import pytest
+
 from test_plugin import plugin
 
 
@@ -78,7 +80,6 @@ async def test_failure_waits_and_expiry_stops_retry(plugin, monkeypatch):
     p.config.proactive.mode = "主动表达"
     item = p.continuity.save_thread("问候", "今天聊聊", "private", now.isoformat(), now, expires_at=(now + timedelta(minutes=45)).isoformat())
     p.ctx.maisaka.reply.generate.return_value = {"success": False, "error": "模型请求失败"}
-    import pytest
     with pytest.raises(RuntimeError):
         await p.living.share(now)
     await p.living.share(now + timedelta(minutes=10))
@@ -116,7 +117,6 @@ async def test_retry_interval_starts_after_result_and_survives_cleanup(plugin):
 
 async def test_reload_interrupts_generation_and_recovers_old_running_receipt(plugin):
     import asyncio
-    import pytest
     from maiweave.integrations.share_receipts import ShareReceipts
     p = plugin
     now = setup(p)
@@ -213,10 +213,14 @@ async def test_promised_photo_waits_for_breakfast_then_recovers_from_silence(plu
     await p.living.share(now)
     receipt, = p.store.all("share_receipt")
     assert receipt["photo_intro"]
+    assert "早餐做好了" in receipt["photo_caption"]
+    p.chat_context.proactive_turns.add("private")
+    reply = await p.reply_context(session_id="private", extra_prompt="", request_type="maisaka.replyer")
+    assert reply["modified_kwargs"]["extra_prompt"].endswith(receipt["photo_caption"])
     p.store.put("share_receipt", {**receipt, "outcome":"Planner 选择沉默", "finished_at":now.isoformat()})
     p.life_images.send = AsyncMock(return_value={"message_id":"photo-local", "sent_at":now.isoformat()})
     await p.living.share(now + timedelta(seconds=1))
-    p.life_images.send.assert_not_awaited()
+    p.life_images.send.assert_awaited_once()
     retry = now + timedelta(minutes=p.config.proactive.retry_minutes)
     await p.living.share(retry)
     await p.living.share(retry + timedelta(minutes=1))
@@ -224,3 +228,67 @@ async def test_promised_photo_waits_for_breakfast_then_recovers_from_silence(plu
     assert p.store.get("thread", item["id"])["status"] == "resolved"
     sent = next(r for r in p.store.all("share_receipt") if r.get("image_message_id"))
     assert sent["record_id"] == p.living.thread_key(item) and sent["image_message_id"] == "photo-local"
+
+
+async def test_missing_photo_leaves_other_threads_available(plugin):
+    now = setup(plugin)
+    plugin.config.proactive.mode = "主动表达"
+    missing = plugin.continuity.save_thread("拍照", "发早餐照片", "private", now.isoformat(), now, photo_subject="早餐")
+    other = plugin.continuity.save_thread("提醒", "别忘带伞", "private", now.isoformat(), now, agreed_time=True)
+    await plugin.living.share(now)
+    receipt, = plugin.store.all("share_receipt")
+    assert receipt["thread_id"] == other["id"]
+    assert not plugin.store.get("thread", missing["id"])["requested_at"]
+
+
+@pytest.mark.parametrize("silent", [False, True])
+async def test_photo_after_intro_in_same_cycle(plugin, monkeypatch, silent):
+    from maiweave.core.models import ExperienceInput
+    now = setup(plugin)
+    plugin.now = lambda: now
+    plugin.config.diary.chat_images_enabled = plugin.config.diary.image_service_enabled = True
+    created = now - timedelta(hours=16)
+    item = plugin.continuity.save_thread("发手工照片", "明早发今晚做好的手工照片", "private", now.isoformat(), created, photo_subject="手工")
+    event = plugin.engine.record_experience(ExperienceInput(summary="做完手工小兔", source="simulated",
+        occurred_at=created.isoformat(), evidence="做完了"), "private", now)
+    plugin.life_images.send = AsyncMock(return_value={"message_id":"picture","sent_at":now.isoformat()})
+    async def planner_done(seconds):
+        row, = plugin.store.all("share_receipt")
+        result = {"outcome": "Planner 选择沉默", "finished_at": now.isoformat()} if silent else {
+            "outcome": "实际已发送", "sent_at": now.isoformat()}
+        plugin.store.put("share_receipt", {**row, **result})
+    monkeypatch.setattr("maiweave.plugin.asyncio.sleep", planner_done)
+    await plugin.share_cycle(now)
+    assert plugin.life_images.send.await_args.args[0] == event["id"]
+    assert plugin.store.get("thread", item["id"])["status"] == "resolved"
+    await plugin.living.share(now + timedelta(minutes=10))
+    plugin.life_images.send.assert_awaited_once()
+
+
+@pytest.mark.parametrize("request_name, meal", [("午饭", "午餐"), ("晚餐", "晚饭"), ("早餐", "早饭")])
+def test_meal_photo_matches_the_requested_day(plugin, request_name, meal):
+    from maiweave.core.models import ExperienceInput
+    now = setup(plugin)
+    plugin.config.diary.chat_images_enabled = plugin.config.diary.image_service_enabled = True
+    yesterday = now - timedelta(days=1)
+    for at in (yesterday, now):
+        event = plugin.engine.record_experience(ExperienceInput(summary=f"吃了{meal}", source="simulated",
+            occurred_at=at.isoformat(), evidence="用餐结束"), "private", now)
+        photo = plugin.life_images.promised_subject("private", request_name, now, now,
+            context=f"今晚约好明天拍{request_name}", created=yesterday)
+        assert photo == (event if at == now else None)
+
+
+async def test_caption_cannot_close_the_photo_thread(plugin):
+    now = setup(plugin)
+    task = "proactive:ilworkcn.maiweave:1234"
+    plugin.living.receipts.accept(task, {"session": "private", "photo_intro": True}, now)
+    trigger = {"item_type": "UserMessageItem", "parts": [{"type": "text", "text":
+        f'<plugin_proactive_task id="{task}" plugin_id="ilworkcn.maiweave">'}]}
+    tools = [{"function": {"name": name}} for name in ("reply", "stop", "maiweave_continuity", "maiweave_show_life")]
+    result = await plugin.planner_context(session_id="private", items=[trigger], tool_definitions=tools)
+    assert [t["function"]["name"] for t in result["modified_kwargs"]["tool_definitions"]] == ["reply", "stop"]
+    result = await plugin.planner_receipt("private", [{"item_type": "FunctionCallItem",
+        "tool_call": {"func_name": "maiweave_continuity", "call_id": "close", "args": {"action": "close"}}}])
+    assert result["modified_kwargs"]["output_items"] == []
+    assert plugin.living.intro_finished(plugin.store.get("share_receipt", task))

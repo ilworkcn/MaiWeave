@@ -251,7 +251,7 @@ class World:
                   "observed_at": observation["last_update"], "retrieved_at": now.isoformat(),
                   "source": "心知天气", "url": base + "now.json",
                   "outdoor_suitable": code in {0, 1, 2, 3, 4, 5, 6, 7, 8, 9} and
-                      -5 < (feels if feels is not None else temperature) < 35 and (wind is None or wind < 40)}
+                      (feels is not None or temperature is not None) and -5 < (feels if feels is not None else temperature) < 35 and (wind is None or wind < 40)}
         # 实况已成功时先保存，预报失败仍可使用本次气温与天气。
         with self.engine.store.db:
             self.engine.store.put("world", result)

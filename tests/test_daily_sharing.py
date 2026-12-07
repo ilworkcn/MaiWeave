@@ -220,7 +220,7 @@ def test_repeated_unanswered_topic_yields_to_another_activity(plugin):
     for i in (2, 4):
         with plugin.store.db:
             plugin.store.put("share_receipt", {"id": str(i), "session": "a", "share_activity": "阅读",
-                "sent_at": (now - timedelta(hours=i)).isoformat(), "outcome": "实际已发送"})
+                "observed_at": now.isoformat(), "sent_at": (now - timedelta(hours=i)).isoformat(), "outcome": "实际已发送"})
     select = plugin.living.select_share
     assert select([book, meal], "a", now)[0] == meal
     assert select([book], "a", now)[0] == book

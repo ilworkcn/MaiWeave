@@ -331,7 +331,7 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
         for name, job in [("到点办事", self.scheduled_tools.tick), ("外部世界", self.world.refresh), ("自主见闻", self.world.process),
                           ("梦境生成", self.dreams.process), ("生活接续", self.continuity.process),
                           ("日记安排", self.arrange_diary), ("自主生活", self.plan_life),
-                          ("主动交流", self.living.share), ("生活日记", self.diary.process), ("日记发空间", self.diary_publisher.process), ("书籍阅读", self.books.process)]:
+                          ("主动交流", self.share_cycle), ("生活日记", self.diary.process), ("日记发空间", self.diary_publisher.process), ("书籍阅读", self.books.process)]:
             if name not in self.background or self.background[name].done():
                 if name == "主动交流":
                     if not self.config.proactive.enabled or (self.next_share_check and now < self.next_share_check):
@@ -363,6 +363,24 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
                     self.store.put("runtime", {"id": "planning_failure", "message": self.planning_status})
             self.ctx.logger.exception("%s失败", name)
         self.last_error = "；".join(f"{label}：{error}" for label, error in self.last_errors.items())
+
+    async def share_cycle(self, now):
+        pending = await self.living.share(now)
+        # 配文和照片属于同一次分享，收到配文或静默回执就接着发图。
+        for _ in range(30):
+            if not pending or not self.config.proactive.enabled:
+                return
+            await asyncio.sleep(2)
+            ready = {}
+            for session, task in list(pending.items()):
+                await self.living.receipts.refresh(self.now(), session)
+                row = self.store.find("share_receipt", task)
+                if not row or row["outcome"] != "MaiBot 已受理":
+                    pending.pop(session)
+                    if row and self.living.intro_finished(row):
+                        ready[session] = row["record_id"]
+            if ready:
+                await self.living.share(self.now(), photo_keys=ready)
 
     async def arrange_diary(self, now):
         if self.config.life.autonomous:
@@ -473,6 +491,10 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
                                           if t.get("function", {}).get("name") != "maiweave_show_life"]
         self.living.receipts.turn[session] = task
         receipt = self.store.find("share_receipt", task) if task else None
+        if receipt and receipt.get("photo_intro"):
+            kwargs["tool_definitions"] = [t for t in kwargs.get("tool_definitions", [])
+                                          if t.get("function", {}).get("name") in {"reply", "stop", "wait"}]
+            return {"action": "continue", "modified_kwargs": kwargs}
         if receipt and receipt.get("execution_plan"):
             used = set(receipt["calls"].values()) - {"tool_search", "stop", "wait"}
             plan = self.store.find("plan", receipt["execution_plan"])
@@ -582,6 +604,10 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
         original_items = output_items
         task = self.living.receipts.turn.get(session_id)
         execution = self.store.find("share_receipt", task) if task else None
+        if execution and execution.get("photo_intro"):
+            # 这一轮只选配文，照片送达后由麦织完成约定。
+            output_items = [i for i in output_items if i.get("item_type") != "FunctionCallItem"
+                            or i["tool_call"]["func_name"] in {"reply", "wait", "stop"}]
         if execution and execution.get("execution_plan"):
             calls = [i for i in output_items if i.get("item_type") == "FunctionCallItem"]
             allowed, direct, term = self.scheduled_tools.offered.pop(task, ({"stop"}, "", ""))
@@ -629,6 +655,11 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
         await self.chat_context.identify(session)
         text = self.chat_context.topics.get(session, "") + " " + kwargs.get("reply_reason", "")
         closing = ""
+        if session in self.chat_context.proactive_turns:
+            caption = next((r["photo_caption"] for r in self.store.all("share_receipt")
+                            if r["session"] == session and r.get("photo_caption") and r["outcome"] == "MaiBot 已受理"), "")
+            if caption:
+                closing = "\n" + caption
         incoming = self.chat_context.messages.get(session, "")
         if (kwargs.get("request_type") == "maisaka.replyer" and self.chat_context.kinds.get(session) == "private"
                 and session not in self.chat_context.proactive_turns and incoming
