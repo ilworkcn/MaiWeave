@@ -205,12 +205,13 @@ async def test_private_loan_to_wages_and_repayment(plugin, monkeypatch, mode):
     p.engine.wallet.set_opening(2)
     wallet = p.engine.wallet
     wallet.need("买毛线", 10, "", now)
+    p.ctx.maisaka.reply.generate.return_value = {"success": True, "text": "买毛线还差8虚拟元，借我救个急嘛？"}
     await p.living.share(now)
     row, = p.store.all("money_request")
     assert row["session"] == "chat-a" and row["amount"] == 8
     if mode == "主动表达":
-        p.ctx.maisaka.reply.generate.assert_not_awaited()
-        assert p.ctx.send.text.await_args.args == ("买毛线还差8虚拟元，能借我一下吗？下次领了工钱就还你。", "chat-a")
+        p.ctx.maisaka.reply.generate.assert_awaited_once()
+        assert p.ctx.send.text.await_args.args == ("买毛线还差8虚拟元，借我救个急嘛？", "chat-a")
         assert p.wallet_summary()["loans"][0]["status"] == "等对方回复"
         assert p.store.get("money_request", row["id"])["status"] == "待询问"
     assert [r["session"] for r in p.store.all("share_receipt") if r.get("record_id") == "wallet:"+row["id"]] == ["chat-a"]
@@ -238,6 +239,8 @@ async def test_private_loan_to_wages_and_repayment(plugin, monkeypatch, mode):
     await p.living.share(now + timedelta(hours=4))
     returned, = [r for r in p.store.all("share_receipt") if r.get("record_id") == "repayment:" + key]
     assert returned["session"] == "chat-a" and "还清" in returned["topic"]
+    if mode == "主动表达":
+        assert "还清" in returned["sent_text"] and "8虚拟元" in returned["sent_text"]
 
 
 async def test_two_lenders_repaid_in_deposit_order(plugin):

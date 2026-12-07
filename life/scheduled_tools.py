@@ -5,6 +5,7 @@ import re
 from datetime import datetime, timedelta
 
 from ..core.models import ExperienceInput, tool_plan
+from ..integrations.share_receipts import failure_reply, short_reply
 
 
 def search_term(title):
@@ -76,12 +77,14 @@ class ScheduledTools:
             if result is None:
                 return
             success, detail, call_id = result
-            text = f"约好的「{plan['title']}」这次没办成：{detail}。"
             if success:
-                reply = await p.ctx.maisaka.reply.generate(session,
-                    f"约好的事：{plan['title']}。工具实际返回：{detail}。只说约定要查的那一项和明确要求的提醒。麦织生活状态属于你自己，用第一人称说。",
-                    format_instruction="用一两句家常话直接说结果，省去日程信息和查询过程。", timeout_ms=95000)
-                text = (reply.get("text") if reply.get("success") else "") or detail
+                text = await short_reply(p.ctx, session,
+                    f"约好的事：{plan['title']}。实际结果：{detail}。只说约定要查的那一项和明确要求的提醒。麦织生活状态属于你自己，用第一人称说。省去日程信息和查询过程。", timeout_ms=95000)
+                if not text or text.startswith(("{", "[")):
+                    success, detail = False, "工具执行成功，结果未能整理成回复"
+                    text = "刚才那件事我查过了，结果还没整理好。"
+            else:
+                text = await failure_reply(p.ctx, session, "刚才答应你的事，我这次没拿到结果。")
         latest = p.store.get("plan", plan["id"])
         if (latest.get("tool_task") != task or latest["status"] not in {"scheduled", "active", "awaiting_confirmation"}
                 or not cfg.enabled or not cfg.daily_limit):

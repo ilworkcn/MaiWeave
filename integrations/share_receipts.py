@@ -43,6 +43,27 @@ def output_summary(items):
     return f"正文 {body} 字；可见推理 {reasoning} 字；工具调用：{'、'.join(calls) if calls else '无'}"
 
 
+async def short_reply(ctx, session, situation, fallback="", *, timeout_ms=12000):
+    """短消息沿用当前聊天的人设和说话方式。"""
+    try:
+        result = await ctx.maisaka.reply.generate(session, situation,
+            format_instruction="按你平时和对方聊天的口吻说一句短话，直接给出要发的原话。", timeout_ms=timeout_ms)
+        if result.get("success") and result.get("text", "").strip():
+            return result["text"].strip()
+    except Exception as error:
+        ctx.logger.warning("生成聊天短句失败：%s", error)
+    return fallback
+
+
+async def failure_reply(ctx, session, fallback):
+    """任务已结束，报信只说明自己的执行结果。"""
+    text = await short_reply(ctx, session,
+        f"你是办事的一方。把这句改成自己的口吻发给对方，保留原意和人称，只说本次结果：{fallback}", fallback)
+    if re.search(r"稍后|过会|晚点|回头|等我|再.{0,8}(?:告诉|跟你|和你|试|查|发|传|回你)|我知道了|收到[啦了]|我明白了", text):
+        return fallback
+    return text
+
+
 class ShareReceipts:
     def __init__(self, store, ctx, engine=None, config=None):
         self.store = store
@@ -121,7 +142,15 @@ class ShareReceipts:
         try:
             thread = self.store.find("thread", row["thread_id"]) if row.get("thread_id") else None
             if row["record_id"].startswith(("wallet:", "repayment:", "installment:")):
-                text = row["topic"]
+                facts = row["topic"]
+                text = await short_reply(self.ctx, session,
+                    f"用自己的口吻说这件事：{facts} 保留借还方向、每笔阿拉伯数字和货币名称。", facts)
+                action = row["record_id"].split(":")[0]
+                meaning = {"wallet": r"借我|借给我|向你借|跟你借|能借|可以借",
+                           "repayment": r"还清|还完|都还给|全还给", "installment": r"还欠|还差|剩下|还剩"}[action]
+                if (re.findall(r"\d+", text) != re.findall(r"\d+", facts)
+                        or self.engine.wallet.currency_name not in text or not re.search(meaning, text)):
+                    text = facts
             else:
                 reference = intent
                 style = "写一条可以直接发给聊天对象的即时消息。全文一到两句话，一段纯文本。用我和你来称呼双方，按角色平时的口吻说。约好的回信直接给答案，生活分享挑一个细节；最近聊天只用来接话。"
@@ -153,6 +182,7 @@ class ShareReceipts:
             if row["record_id"].startswith(("wallet:", "repayment:", "installment:")):
                 previous = await self.ctx.db.get("Messages", filters={"session_id": session},
                                                  order_by="-id", limit=1)
+                row["notice_text"] = text
                 row["history_after"] = previous[0]["id"] if previous else 0
                 with self.store.db:
                     self.store.put("share_receipt", row)
@@ -209,12 +239,12 @@ class ShareReceipts:
                 continue
             if row["outcome"] == "待核对":
                 messages = await self.ctx.db.get("Messages", filters={"session_id": row["session"],
-                    "processed_plain_text": row["topic"]}, order_by="-id")
+                    "processed_plain_text": row.get("notice_text", row["topic"])}, order_by="-id")
                 match = next((m for m in messages or [] if m["id"] > row["history_after"]
                               and m.get("account_id") and m["user_id"] == m["account_id"]), None)
                 if match:
                     row.update(outcome="实际已发送", delivery="已从聊天记录确认投递", sent_at=match["timestamp"],
-                               sent_text=row["topic"], message_id=match["message_id"])
+                               sent_text=row.get("notice_text", row["topic"]), message_id=match["message_id"])
                 else:
                     row.update(outcome="已中断", delivery="聊天记录中未找到这次钱包报信")
                 row["finished_at"] = datetime.now(now.tzinfo).isoformat()

@@ -191,7 +191,7 @@ async def test_auto_image_uses_only_matching_deliveries(plugin, monkeypatch):
 
 async def test_accepted_selfie_finishes_current_request(plugin):
     p = plugin
-    p.life_images.turn_notes["chat-a"] = ("msg-a", "我想看看你", "已接单", "发送")
+    p.life_images.turn_notes["chat-a"] = ("msg-a", "我想看看你", "正在准备这张图", "发送")
     p.chat_context.messages["chat-a"] = "我想看看你"
     reply = [{"item_type": "FunctionCallItem", "tool_call": {"call_id": "reply1", "func_name": "reply", "args": {}}}]
     done = await p.planner_receipt("chat-a", reply)
@@ -421,11 +421,11 @@ async def test_reply_knows_which_chat_is_waiting_for_a_photo(plugin):
     for session, waiting in [("private-a", True), ("private-b", False)]:
         plugin.chat_context.messages[session] = "照片好了吗？"
         result = await plugin.reply_context(session_id=session, reply_reason="聊聊刚做好的菜", extra_prompt="")
-        assert ("尚未送达" in result["modified_kwargs"]["extra_prompt"]) == waiting
+        assert ("照片还在准备" in result["modified_kwargs"]["extra_prompt"]) == waiting
 
     plugin.chat_context.messages["private-a"] = "书签选薄荷绿还是栗子棕？"
     result = await plugin.reply_context(session_id="private-a", reply_reason="图片仍在生成", extra_prompt="")
-    assert "尚未送达" not in result["modified_kwargs"]["extra_prompt"]
+    assert "照片还在准备" not in result["modified_kwargs"]["extra_prompt"]
 
 
 async def test_short_progress_question_gets_one_delivery_receipt(plugin):
@@ -451,6 +451,9 @@ async def test_reconstruct_finished_shift_once(plugin, monkeypatch):
     text = "按昨天上午上班的经历给我配一张工位图"
     assert images.history_request("chat-a", text, now)[0] == event["id"]
     assert images.history_request("chat-b", text, now)[0] == ""
+    evening = p.engine.record_experience(ExperienceInput(summary="折了一只纸船", source="simulated",
+        occurred_at=at.replace(hour=20).isoformat(), evidence="手工完成"), "chat-a", now)
+    assert images.history_request("chat-a", "按昨晚那事补画一张", now)[0] == evening["id"]
     assert images.history_request("chat-a", "明天上午再配一张工位图", now) is None
     assert images.history_request("chat-a", "昨天上午不用配一张图了", now) is None
     assert images.history_request("chat-a", "昨天我画了一张工位图", now) is None
@@ -460,7 +463,7 @@ async def test_reconstruct_finished_shift_once(plugin, monkeypatch):
     for _ in range(3):
         items = [{"item_type":"UserMessageItem", "parts":[{"type":"text","text":'<message msg_id="qa-one">'+text}]}]
         result = await p.planner_context(session_id="chat-a",items=items,tool_definitions=[])
-        assert "已接单" in str(result)
+        assert "正在准备这张图" in str(result)
         await asyncio.gather(*list(p.jobs))
     p.ctx.send.image.assert_awaited_once()
     assert "生成于" in images.history_request("chat-a", "这张是昨天上午拍的吗", now)[1]
@@ -489,3 +492,21 @@ async def test_noon_shift_has_ended_before_afternoon_photo(plugin, monkeypatch):
     images = p.life_images
     assert images.history_request("chat-a", "按昨天上班经历配一张工位图", now)[0] == ""
     assert images.history_request("chat-a", "按昨天下午上班经历配一张工位图", now)[0] == ids[1]
+
+
+async def test_selfie_acknowledges_only_while_waiting(plugin, monkeypatch):
+    from types import SimpleNamespace
+    p = plugin
+    p.ctx.maisaka.reply = SimpleNamespace(generate=AsyncMock(return_value={"success":True,"text":"等我理理头发呀。"}))
+    monkeypatch.setattr("maiweave.integrations.life_images.asyncio.sleep", AsyncMock())
+    p.life_images.turn_notes["private"] = ("one", "我想看看你", "准备自拍", "发送")
+    await p.life_images.acknowledge("private", "one", True)
+    await p.life_images.acknowledge("private", "old", True)
+    p.ctx.send.text.assert_awaited_once_with("等我理理头发呀。", "private", storage_message=True, sync_to_maisaka_history=True)
+
+
+def test_repeat_selfie_picture_only():
+    from maiweave.integrations.life_images import asks_selfie, only_picture
+    for line in ("再给我发张自拍，只要图", "给我再发一张自拍，别配文"):
+        assert asks_selfie(line) and only_picture(line)
+    assert not asks_selfie("别再给我发张自拍")

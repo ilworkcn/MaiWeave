@@ -145,7 +145,7 @@ async def test_wallet_notice_recovers_only_new_outgoing_message(plugin):
     p = plugin
     now = setup(p)
     row = {"id": "express:借款", "record_id": "repayment:画布", "session": "private",
-           "topic": "画布的钱还清了", "outcome": "生成中", "history_after": 30, "created": now.isoformat()}
+           "topic": "画布的钱还清了", "notice_text": "买画布借的钱都还给你啦", "outcome": "生成中", "history_after": 30, "created": now.isoformat()}
     old = {"id": 30, "user_id": "麦麦", "account_id": "麦麦", "message_id": "旧消息", "timestamp": now.isoformat()}
     echo = {**old, "id": 31, "user_id": "聊天对象"}
     for matching in (False, True):
@@ -157,7 +157,7 @@ async def test_wallet_notice_recovers_only_new_outgoing_message(plugin):
             p.ctx.db.get.return_value.insert(0, {**old, "id": 32, "message_id": "本次消息"})
         await receipts.refresh(now)
         p.ctx.db.get.assert_called_with("Messages", filters={"session_id": "private",
-                                        "processed_plain_text": row["topic"]}, order_by="-id")
+                                        "processed_plain_text": row["notice_text"]}, order_by="-id")
         await receipts.refresh(now)
         recovered = p.store.get("share_receipt", row["id"])
         if matching:
@@ -307,3 +307,40 @@ def test_recent_craft_photo_uses_work_finished_before_promise(plugin):
     photo = plugin.life_images.promised_subject("private", "刚做的毛线兔", now, now,
         context="明早把刚做的毛线兔发我", created=created)
     assert photo["id"] == first["id"]
+
+
+@pytest.mark.parametrize("status", ["忙碌", "外出"])
+async def test_busy_still_receives_explicit_appointment(plugin, status):
+    now = setup(plugin)
+    plugin.config.proactive.mode = "主动表达"
+    await plugin.identify_person("private", "u", "qq")
+    plugin.store.put("profile", {"id":"p","person_id":"qq:u","session_id":"private","user_id":"u"})
+    item = plugin.continuity.save_thread("带伞", "三点提醒我带伞", "private", now.isoformat(), now, agreed_time=True)
+    plugin.presence.declare("private", "u", status, now, (now + timedelta(hours=1)).isoformat())
+    await plugin.living.share(now)
+    plugin.ctx.send.text.assert_not_awaited()
+    plugin.presence.declare("private", "u", status, now)
+    await plugin.living.share(now)
+    await plugin.living.share(now + timedelta(minutes=1))
+    plugin.ctx.send.text.assert_awaited_once()
+    assert plugin.store.get("thread", item["id"])["requested_at"]
+
+
+@pytest.mark.parametrize("bare", [False, True])
+async def test_express_caption_belongs_to_delivered_photo(plugin, bare):
+    from maiweave.core.models import ExperienceInput
+    now = setup(plugin)
+    plugin.config.proactive.mode = "主动表达"
+    plugin.config.diary.chat_images_enabled = plugin.config.diary.image_service_enabled = True
+    plugin.ctx.maisaka.reply.generate.return_value = {"success":True,"text":"兔耳朵有点歪，嘿嘿。"}
+    plugin.continuity.save_thread("拍手工", "给我看毛线兔" + ("，只要照片" if bare else ""),
+        "private", now.isoformat(), now, agreed_time=True, photo_subject="毛线兔")
+    plugin.engine.record_experience(ExperienceInput(summary="做了只毛线兔", source="simulated",
+        occurred_at=now.isoformat(), evidence="手工完成"), "private", now)
+    plugin.life_images.send = AsyncMock(return_value={"message_id":"pic","sent_at":now.isoformat()})
+    await plugin.living.share(now)
+    await plugin.living.share(now + timedelta(minutes=1))
+    plugin.life_images.send.assert_awaited_once()
+    assert plugin.ctx.send.text.await_count == int(not bare)
+    receipt, = plugin.store.all("share_receipt")
+    assert receipt.get("sent_text") == (None if bare else "兔耳朵有点歪，嘿嘿。")

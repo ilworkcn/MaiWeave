@@ -132,3 +132,11 @@ async def test_sleep_starts_while_reply_is_being_generated(plugin, stream):
     assert not snapshot["sleep_policy"]["sleeping"]
     now += timedelta(minutes=2)
     assert await plugin.sleep_before_send({"session_id": stream}) == {"action": "abort"}
+
+
+@pytest.mark.parametrize("line,status", [("好累，我洗个澡就睡了","准备睡觉"), ("我先开个会晚点回","忙碌"),
+                                         ("我出门了，晚点回你","外出")])
+async def test_conversation_presence(plugin, line, status):
+    await plugin.identify_person("private", "u", "qq")
+    plugin.presence.receive("private", "u", line, plugin.now())
+    assert plugin.presence.context("private", plugin.now())[0]["statement"] == status

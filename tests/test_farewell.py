@@ -180,3 +180,23 @@ async def test_expression_selection_during_reply_keeps_farewell_awake(plugin):
     plugin.ctx.db.get.return_value = {"tool_name":"reply", "tool_data":'{"success":true}'}
     await plugin.living.refresh_farewell(now)
     assert plugin.living.quiet_sleep(now)
+
+
+async def test_quoted_goodnight_keeps_conversation_open(plugin):
+    now = plugin.now().replace(hour=23, minute=30)
+    plugin.now = lambda: now
+    plugin.engine.create_plan(PlanInput(title="睡觉", kind="sleep", start=now.isoformat(),
+        end=(now + timedelta(hours=5)).isoformat(), location="住处"), "", now)
+    plugin.engine.advance(now)
+    assert plugin.living.wake("private", now, "陪伴", "u", require_intimacy=False)
+    assert plugin.living.wake_for_message("刚才还没来得及跟朋友说晚安", "private", now, "u")
+    assert not plugin.living.farewell(now)
+    plugin.chat_context.kinds["private"] = "private"
+    plugin.chat_context.messages["private"] = "今天怎么样"
+    reply = await plugin.reply_context(session_id="private", request_type="maisaka.replyer", extra_prompt="")
+    text = reply["modified_kwargs"]["extra_prompt"]
+    assert "刚醒来" in text
+    for term in ("maiweave_wake", "after_reply", "说完就收住", '"energy":', '"mood":'):
+        assert term not in text
+    assert plugin.living.wake_for_message("晚安，去睡吧", "private", now, "u")
+    assert plugin.living.farewell(now)

@@ -24,7 +24,7 @@ from .core.store import Store
 from .integrations.chat_context import ChatContext, discovered_tools, without_sleep_tail
 from .integrations.chat_schedule import ChatSchedule
 from .core.retention import Retention
-from .integrations.share_receipts import planner_task, output_summary
+from .integrations.share_receipts import planner_task, output_summary, short_reply
 from .integrations.world import World
 from .life.spatial import Spatial
 from .life.rhythm import Rhythm
@@ -557,12 +557,14 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
             pending = self.life_images.pending_requests
             if (not mode and asks_progress(photo_text) and asks_progress(photo_text, standalone=True)
                     and any(stream == session for stream, _ in pending)):
-                note = "还在出图，好了发你。"
-                self.life_images.turn_notes[session] = (message_id, photo_text, note, "进度")
-                delivery = await self.ctx.send.text(note, session, return_details=True,
-                    storage_message=True, sync_to_maisaka_history=True)
-                mode = "进度" if delivery["sent"] else "查询"
-                self.life_images.turn_notes[session] = (message_id, photo_text, note, mode)
+                mode = "进度"
+                self.life_images.turn_notes[session] = (message_id, photo_text, "正在准备照片。", mode)
+                note = await short_reply(self.ctx, session, "对方问照片好了没，你还在准备，跟对方说一声。", "再等我一下呀。")
+                if any(stream == session for stream, _ in pending):
+                    delivery = await self.ctx.send.text(note, session, return_details=True,
+                        storage_message=True, sync_to_maisaka_history=True)
+                    mode = "进度" if delivery["sent"] else "查询"
+                    self.life_images.turn_notes[session] = (message_id, photo_text, note, mode)
             if mode in {"发送", "进度"}:
                 kwargs["tool_definitions"] = [t for t in kwargs.get("tool_definitions", [])
                                               if t.get("function", {}).get("name") in {"wait", "stop"}]
@@ -666,7 +668,6 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
                 and not re.search(r"睡|困|晚安|熬夜|休息|累|晚了|早安|作息|道别|再见|明天见|晚点聊", incoming)
                 and not self.living.farewell(self.now())):
             topic = incoming.strip()[:120]
-            closing = f"\n本轮接话：对方说「{topic}」。直接给对方想要的答案，说完就收住。"
             kwargs["reply_tool_args"] = {**kwargs.get("reply_tool_args", {}), "maiweave_topic_reply": topic}
         kwargs["extra_prompt"] += self.chat_context.build(session, book_id, text, "回复", closing=closing)
         return {"action": "continue", "modified_kwargs": kwargs}
