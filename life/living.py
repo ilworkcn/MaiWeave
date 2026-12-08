@@ -14,7 +14,7 @@ from ..config import MaiWeaveConfig
 from ..core.engine import LifeEngine
 from ..core.models import SHARE_REPLY_PAUSE, ActivityChoice, PlanInput
 from .anniversaries import Anniversaries
-from .greetings import Greetings
+from .greetings import Greetings, says_goodnight
 from .presence import Presence
 from ..core.models import tool_plan
 from ..integrations.usage import generate
@@ -25,10 +25,6 @@ from ..integrations.life_images import only_picture
 
 def in_hours(hour: int, start: int, end: int) -> bool:
     return start <= hour < end if start < end else hour >= start or hour < end
-
-
-def says_goodnight(text):
-    return re.search(r"(?:^|[，,。！!\s])(?:那|好啦|嗯|麦麦|你|我也|我先|我)?(?:晚安|去睡吧|去睡了|先聊到这里|早点睡吧|睡觉了)(?:啦|了|呀|哦|吧|哈|安|麦麦)*[。！!～~，,\s]*$", text.strip())
 
 
 def next_bedtime(config, now):
@@ -206,6 +202,8 @@ class Living:
                  and (p.get("sleep_deadline") or p["motivation"] in {"按习惯休息，恢复精力", "回到住处后按作息休息"})]
         seen = set()
         with store.db:
+            if changed and not self.greetings.chats(now)["sessions"]:
+                store.delete("runtime", "sleep_chat")
             for plan in sorted(plans, key=lambda p: (p["status"] != "active", p["created_at"])):
                 start, end = self.sleep_window(engine.time(plan["created_at"]))
                 deadline = end if changed or not plan.get("sleep_deadline") else engine.time(plan["sleep_deadline"])
@@ -271,12 +269,14 @@ class Living:
             self.resume_sleep(now)
             return
         self.engine.advance(now)
+        self.greetings.replies.clear()
         for plan in self.engine.store.all("plan"):
             if plan["autonomous"] and plan["kind"] == "sleep" and plan["status"] in {"scheduled", "active", "paused", "blocked"}:
                 self.engine.transition(plan["id"], "cancel", plan["session_id"], now)
         with self.engine.store.db:
             self.engine.store.delete("runtime", "awakening")
             self.engine.store.delete("runtime", "sleep_skip")
+            self.engine.store.delete("runtime", "sleep_chat")
         self.spatial.reconcile(now)
 
     def wake(self, session, now, reason, user_id="", *, require_intimacy=True):
@@ -531,6 +531,8 @@ class Living:
                                   and engine.time(p["sleep_deadline"]) > now), None)
             if pending_sleep:
                 return "已有夜间睡眠安排，等待出行或前序活动结束"
+            if await self.greetings.defer_sleep(now):
+                return "还在聊天，聊完再睡"
         busy = engine.store.find("runtime", "busy")
         if busy and engine.time(busy["until"]) > now:
             return f"临时有事，预计 {engine.time(busy['until']):%H:%M} 结束"
@@ -824,6 +826,10 @@ class Living:
             minutes = free - travel_minutes
         sleep_deadline = ""
         if kind == "sleep":
+            if source == "日常作息" and (self.greetings.active(now) or self.greetings.replies):
+                with engine.store.db:
+                    engine.store.delete("runtime", "planning")
+                return "还在聊天，聊完再睡"
             wake = now.replace(hour=config.wake_hour, minute=0, second=0, microsecond=0)
             if wake <= now:
                 wake += timedelta(days=1)
@@ -1055,7 +1061,7 @@ class Living:
             raise RuntimeError(recalled.get("error") or "原生记忆检索失败")
         return [hit.get("content", "")[:400] for hit in recalled.get("hits", [])[:2]]
 
-    async def share(self, now: datetime, *, photo_keys=None):
+    async def share(self, now: datetime, *, photo_keys=None, bedtime_chat=None):
         pending_photos = {}
         config, engine = self.config.proactive, self.engine
         self.continuity.expire_threads(now)
@@ -1069,10 +1075,12 @@ class Living:
                                              "outcome": outcome, "reason": reason, "score": score, "mode": config.mode})
 
         private_sessions = None if config.group_enabled else await self.private_share_sessions()
-        if photo_keys is None:
+        if photo_keys is None and not bedtime_chat:
             await self.share_images(now, private_sessions)
         greeting_window = self.greetings.window(now)
-        ordinary_hours = in_hours(now.hour, config.start_hour, config.end_hour)
+        if bedtime_chat:
+            greeting_window = {"kind": "晚安", "reason": "刚才聊得晚了，现在准备去睡了", "until": now + timedelta(minutes=3)}
+        ordinary_hours = not bedtime_chat and in_hours(now.hour, config.start_hour, config.end_hour)
         if not ordinary_hours and not greeting_window:
             record("跳过", f"允许交流的时段为 {config.start_hour:02}:00 至 {config.end_hour:02}:00")
             return
@@ -1085,6 +1093,8 @@ class Living:
         if not sessions:
             record("跳过", "请在个人资料或额外接收列表中选择聊天流")
         for session in sessions:
+            if bedtime_chat and session != bedtime_chat:
+                continue
             if photo_keys is not None and session not in photo_keys:
                 continue
             if private_sessions is not None and session not in private_sessions:
@@ -1235,7 +1245,7 @@ class Living:
                 if times and now < (next_at := max(times) + timedelta(minutes=config.cooldown_minutes)):
                     record("跳过", f"上次实际发送在 {max(times):%H:%M}，下次可请求时间 {next_at:%m-%d %H:%M}", session)
                     continue
-            if not notices:
+            if not notices and not bedtime_chat:
                 if replies and now < max(replies) + SHARE_REPLY_PAUSE:
                     record("接着聊", "对方刚接上上次分享，先延续当前话题", session)
                     continue
@@ -1255,6 +1265,8 @@ class Living:
             if not ordinary_hours:
                 notices, event = [], None
                 shared_notice = False
+            if bedtime_chat:
+                thread, promised = None, False
             if greeting and self.share_ready("greeting:" + greeting["key"], session, now) and not notices and (not event or event["importance"] < 7):
                 notices.append(("greeting:" + greeting["key"], greeting["intent"], None))
             else:
@@ -1360,6 +1372,8 @@ class Living:
                 row["photo_intro"] = True
                 row["photo_caption"] = f"这次要发的「{subject}」照片拍的是：{event['summary'][:160]}。照片稍后送达，配文只说画面里的一个细节。"
                 intent = f"约定原话：{thread['context']}。{row['photo_caption']}对方只要照片时直接静默。"
+            if bedtime_chat and (self.greetings.active(now) or self.greetings.replies):
+                return
             if config.mode == "主动表达" or shared_notice:
                 await self.receipts.express(session, intent, row, now, can_report=self.continuity.can_report)
             else:
@@ -1391,7 +1405,7 @@ class Living:
                 if row.get("photo_intro"):
                     pending_photos[session] = result["task_id"]
             self.settle_shares()
-            if photo_keys is None:
+            if photo_keys is None and not bedtime_chat:
                 await self.share_images(now, private_sessions)
         return pending_photos
 

@@ -204,6 +204,8 @@ class ChatContext:
                     snapshot["睡意"] = "刚醒来，还有点迷糊，慢慢接上对方的话。"
                 else:
                     snapshot["睡意"] = "睡到一半醒来陪聊，声音还带着点睡意。"
+            elif p.living.greetings.chatting_late(session, now):
+                snapshot["睡意"] = "已经过了平时的睡点，渐渐有点困，顺着眼前的话聊，困的是你自己。"
         snapshot = brief(snapshot, 80, 3)
         pending = [{k: r[k] for k in ("id", "action", "conflicts")} for r in store.all("review")
                    if r["session_id"] == session and r["status"] == "待确认"]

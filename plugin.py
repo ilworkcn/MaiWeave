@@ -16,7 +16,8 @@ from maibot_sdk import API, HomeCard, HookHandler, MaiBotPlugin, Tool, ConfigWid
 
 from .config import MaiWeaveConfig
 from .core.engine import LifeEngine, public_plan, read_life_status
-from .life.living import Living, says_goodnight
+from .life.greetings import says_goodnight
+from .life.living import Living
 from .integrations.memory import NativeMemory
 from .integrations.life_images import LifeImages, asks_progress, asks_selfie, deferred_picture, incoming_photo_message, photo_turn, current_image_candidates, distinct_image_calls
 from .core.models import ExperienceInput, GoalInput, PlanInput, PlanPatch, RelationshipChange
@@ -118,6 +119,7 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
             ("life", "life", "生活开关", "控制生活推进与自主活动。", ["enabled", "autonomous"]),
             ("profile", "life", "角色设定", "设定麦麦的身份、生活背景和兴趣。", ["timezone", "occupation", "interests", "background"]),
             ("sleep", "life", "日常作息", "关闭作息可全天候交流；开启后按 24 小时制安排睡眠。", ["schedule_enabled", "nap_quiet", "sleep_skip_private_planner", "sleep_skip_group_planner", "sleep_hour", "wake_hour"]),
+            ("sleep_defer", "life", "睡前聊天", "聊得晚了，麦麦会慢慢犯困，起床时间照旧。", ["sleep_defer_enabled", "sleep_defer_minutes", "sleep_defer_decay_minutes", "sleep_defer_notify"]),
             ("wake", "life", "睡眠唤醒", "设置私聊唤醒概率、唤醒词语和醒来后留给聊天的时间。", ["wake_enabled", "private_wake_probability", "wake_minutes", "wake_keywords"]),
             ("economy", "life", "经济设置", "设置麦麦的存款、货币和每月账单。", ["opening_balance", "currency_name", "monthly_rent", "monthly_utilities", "rent_day"]),
             ("planning", "life", "更新与规划", "设置生活推进和自主规划的检查间隔。", ["tick_seconds", "planning_interval_minutes"]),
@@ -176,7 +178,7 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
                 "collapsed": False,
             }
         schema["layout"] = {"type": "tabs", "tabs": [
-            {"id": "life", "title": "角色与作息", "sections": ["life", "profile", "sleep", "wake", "dreams"], "order": 0},
+            {"id": "life", "title": "角色与作息", "sections": ["life", "profile", "sleep", "sleep_defer", "wake", "dreams"], "order": 0},
             {"id": "growth", "title": "日程与成长", "sections": ["rhythm", "economy", "continuity", "reading_rhythm", "diary"], "order": 1},
             {"id": "world", "title": "天气与见闻", "sections": ["weather", "explore", "news", "search"], "order": 2},
             {"id": "context", "title": "聊天上下文", "sections": ["context"], "order": 3},
@@ -440,7 +442,9 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
     async def schedule_after_send(self, message: dict, sent: bool, storage_message: bool = True, **kwargs):
         if self.config.life.enabled and sent and storage_message:
             user = message.get("message_info", {}).get("user_info", {}).get("user_id", "")
-            self.chat_schedule.mark(message["session_id"], self.now(), bot_id=user)
+            session = message["session_id"]
+            self.living.greetings.sent(session, message.get("processed_plain_text") or "", self.now())
+            self.chat_schedule.mark(session, self.now(), bot_id=user)
         return {"action": "continue"}
 
     @HookHandler("send_service.before_send")
@@ -651,6 +655,8 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
                 self.life_images.list_receipts[session_id] = (call["call_id"], None)
         self.living.receipts.observe(session_id, output_items)
         self.presence.observe_planner(session_id, output_items, self.now())
+        if not task:
+            self.living.greetings.planned(session_id, output_items, self.now(), self.chat_context.kinds.get(session_id) == "group")
         self.living.observe_farewell(session_id, output_items, self.now())
         if not any(item.get("item_type") == "FunctionCallItem" for item in output_items):
             self.ctx.logger.info("MaiWeave Planner 响应 [%s]：%s；睡眠静默=%s",
@@ -938,6 +944,9 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
         self.chat_context.kinds[message["session_id"]] = "group" if message.get("message_info", {}).get("group_info") else "private"
         self.chat_context.speakers[message["session_id"]] = message.get("message_info", {}).get("user_info", {}).get("user_id", "")
         if not re.fullmatch(r"/(?:maiweave|织生活)(?:\s+状态)?", (message.get("processed_plain_text") or "").strip()):
+            incoming = (message.get("processed_plain_text") or "").strip()
+            if incoming and not incoming.startswith("/") and self.chat_context.kinds[message["session_id"]] == "private":
+                self.living.greetings.received(message["session_id"], incoming, self.now())
             await self.identify_person(message["session_id"], message.get("message_info", {}).get("user_info", {}).get("user_id", ""), message.get("platform", ""))
             self.chat_context.wake_candidates.pop(message["session_id"], None)
             handled_wake = self.living.wake_for_message(message.get("processed_plain_text") or "", message["session_id"], self.now(),
