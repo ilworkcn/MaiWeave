@@ -35,3 +35,18 @@ async def test_dashboard_book_note_is_from_current_book(plugin):
     result=await plugin.ui_dashboard()
     assert result['book']['thoughts']=='a感想' and result['book']['question']=='a疑问'
     assert result['book']['progress']==50
+
+async def test_dashboard_activity_band_follows_trend_not_selected_day(plugin):
+    now = plugin.now()
+    plan = plugin.engine.create_plan(PlanInput(title="午后散步", kind="leisure",
+        start=(now - timedelta(hours=2)).isoformat(), end=(now - timedelta(hours=1)).isoformat()), "", now - timedelta(days=1))
+    plan["status"] = "completed"
+    with plugin.store.db:
+        plugin.store.put("plan", plan)
+    bands = (await plugin.ui_dashboard(1))["activity_bands"]
+    assert bands == (await plugin.ui_dashboard(-1))["activity_bands"]
+    assert len(bands) == 1 and bands[0]["start"] == plan["start"]
+    plan["status"] = "cancelled"
+    with plugin.store.db:
+        plugin.store.put("plan", plan)
+    assert not (await plugin.ui_dashboard())["activity_bands"]

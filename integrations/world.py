@@ -81,8 +81,11 @@ class World:
         self.engine, self.ctx, self.config = engine, context, config
         with engine.store.db:
             for task in engine.store.all("research_task"):
-                if task["status"] in {"检索中", "阅读网页"}:
-                    task.update(status="失败", error="上次检索随插件停止中断", retry_at="")
+                if task["status"] == "失败" and task.get("attempts", 0) >= 3:
+                    task.update(status="无资料", retry_at="")
+                    engine.store.put("research_task", task)
+                elif task["status"] in {"检索中", "阅读网页"}:
+                    task.update(status="无资料" if task["attempts"] >= 3 else "失败", error="上次检索随插件停止中断", retry_at="")
                     engine.store.put("research_task", task)
         self.host_config_path = Path.cwd() / "config" / "model_config.toml"
 
@@ -394,7 +397,7 @@ class World:
 
     async def exploration_status(self, now):
         cfg = self.config.world
-        tasks = [r for r in self.engine.store.all("research_task") if r.get("autonomous")]
+        tasks = [r for r in self.engine.store.all("research_task") if r.get("autonomous") and r.get("attempts", 1)]
         today = [r for r in tasks if self.engine.time(r["at"]).date() == now.date()]
         recent = max((self.engine.time(r["at"]) for r in tasks), default=None)
         ready = False
@@ -421,8 +424,15 @@ class World:
             if old and (old["status"] != "失败" or old["attempts"] >= 3 or
                         old.get("retry_at") and self.engine.time(old["retry_at"]) > now):
                 continue
-            if not old and plan["autonomous"] and not (await self.exploration_status(now))["ready"]:
-                continue
+            if not old and plan["autonomous"]:
+                status = await self.exploration_status(now)
+                if not status["ready"]:
+                    if plan["status"] == "completed":
+                        with store.db:
+                            store.put("research_task", {"id": plan["id"], "query": plan["research_query"],
+                                "session_id": plan["session_id"], "autonomous": True, "at": now.isoformat(),
+                                "attempts": 0, "status": "无资料", "error": status["reason"], "sources": []})
+                    continue
             await self.collect(plan, now, old)
             break
 
@@ -459,7 +469,7 @@ class World:
             current = store.get("plan", plan["id"])
             task["status"] = "已取消" if current["status"] == "cancelled" else "资料就绪"
         except (Exception, asyncio.CancelledError) as error:
-            task.update(status="失败", error=str(error) or "检索中断", retry_at=(now + timedelta(minutes=5)).isoformat())
+            task.update(status="无资料" if task["attempts"] >= 3 else "失败", error=str(error) or "检索中断", retry_at=(now + timedelta(minutes=5)).isoformat())
             raise
         finally:
             with store.db:

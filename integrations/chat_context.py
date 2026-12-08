@@ -144,7 +144,7 @@ class ChatContext:
         group = self.kinds.get(session) == "group"
         mode = {1: "精简", 2: "均衡", 3: "丰富"}[cfg.group_mode if group else cfg.private_mode]
         reply = stage == "回复"
-        guide = "\n【此刻的生活】这是你的经历和感受，顺着对方的话聊。计划用将来时，梦境说梦见。\n" if reply else GUIDE
+        guide = "\n【此刻的生活】这是你的经历和感受，顺着对方的话聊。计划用将来时，梦境说梦见。聊到作品时，具体情节和引文以读过的原文或查到的资料为准。\n" if reply else GUIDE
         budget = (cfg.group_chars if group else cfg.private_chars) - len(closing)
         count, chars = {"精简": (1, 180), "均衡": (3, 300), "丰富": (6, 600)}[mode]
         engine, store = p.engine, p.store
@@ -204,6 +204,8 @@ class ChatContext:
                     snapshot["睡意"] = "刚醒来，还有点迷糊，慢慢接上对方的话。"
                 else:
                     snapshot["睡意"] = "睡到一半醒来陪聊，声音还带着点睡意。"
+            elif p.living.greetings.chatting_late(session, now):
+                snapshot["睡意"] = "已经过了平时的睡点，渐渐有点困，顺着眼前的话聊，困的是你自己。"
         snapshot = brief(snapshot, 80, 3)
         pending = [{k: r[k] for k in ("id", "action", "conflicts")} for r in store.all("review")
                    if r["session_id"] == session and r["status"] == "待确认"]

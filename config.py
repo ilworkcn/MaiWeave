@@ -26,7 +26,7 @@ def setting(label: str, **kwargs):
 
 class PluginSection(PluginConfigBase):
     __ui_label__ = "插件信息"
-    config_version: str = setting("配置版本", default="0.13.5", description="配置结构变更时更新。当前安装的插件版本见页面顶部。", json_schema_extra={"disabled": True})
+    config_version: str = setting("配置版本", default="0.13.6", description="配置结构变更时更新。当前安装的插件版本见页面顶部。", json_schema_extra={"disabled": True})
 
 
 class LifeConfig(PluginConfigBase):
@@ -44,6 +44,10 @@ class LifeConfig(PluginConfigBase):
     timezone: str = setting("生活时区（必填）", default="Asia/Shanghai", description="已填中国标准时间，可直接使用；其他地区例如 Asia/Tokyo。")
     model_task: str = setting("默认生活模型（必填）", default="utils", description="从 MaiBot 已配置的模型任务中选择，默认 utils；任务选项在插件加载时更新。")
     schedule_enabled: bool = setting("遵循日常作息", default=True, description="关闭后切换为全天候模式，已有约定继续执行。")
+    sleep_defer_enabled: bool = setting("聊天时推迟入睡", default=True, description="到睡点还在私聊，或麦麦正在群里接话，就聊完再睡。")
+    sleep_defer_minutes: int = setting("聊天活跃时间（分钟）", default=10, ge=1, le=120, description="刚到睡点时，最近这段时间的聊天会让麦麦多醒一会儿。")
+    sleep_defer_decay_minutes: int = setting("推迟入睡衰减时间（分钟）", default=120, ge=1, le=720, description="过了睡点，等下一句话的时间逐渐缩短，最后只等 1 分钟。")
+    sleep_defer_notify: bool = setting("睡前主动道别", default=True, description="推迟入睡后，按主动交流的作息问候、关系和额度设置，向最近聊天的人道一次晚安。")
     nap_quiet: bool = setting("午睡期间保持安静", default=True, description="日间睡眠时保持安静，醒来后接上当前话题。日间按入睡与起床时间之外判断；关闭后可在日间睡眠时回复，唤醒沿用现有设置。")
     sleep_skip_group_planner: bool = setting("睡眠时普通群聊跳过 Planner", default=False, description="睡眠静默期间跳过普通群消息和宿主聊天历史。关键词唤醒后正常接话。")
     sleep_skip_private_planner: bool = setting("睡眠时普通私聊跳过 Planner", default=False, description="收到普通私聊时先检查唤醒条件。仍在睡眠静默时，本条消息跳过模型判断，也不进入 MaiBot 聊天历史。")

@@ -164,6 +164,7 @@ async def test_editor_reads_saved_form_values(plugin):
     person = await plugin.ui_save_profile("小明", "a", notes="喜欢散步")
     result = await plugin.ui_editor_records("profile", "小明")
     assert result["records"][0]["notes"] == "喜欢散步"
+    assert result["records"][0]["interaction"] == {"familiarity": 0, "trust": 50, "closeness": 0}
     await plugin.ui_save_profile("小明", "a", notes="喜欢读书", profile_id=person["id"])
     assert (await plugin.ui_editor_records("profile"))["records"][0]["notes"] == "喜欢读书"
 

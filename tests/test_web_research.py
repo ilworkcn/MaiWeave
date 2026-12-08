@@ -30,7 +30,7 @@ def plan(p, now, autonomous=False):
 async def test_research_plan_to_sources_reflection_share_and_continuation(plugin):
     p=plugin;now=prepare(p)
     p.config.life.autonomous=True
-    p.ctx.llm.generate.return_value={'success':True,'response':json.dumps({'title':'查土豆饼做法','kind':'study','minutes':20,
+    p.ctx.llm.generate.return_value={'success':True,'response':json.dumps({'title':'学习做土豆饼','kind':'study','minutes':20,
         'location':'住处','motivation':'想试试昨天想到的菜','research_query':'土豆饼做法','research_freshness':'knowledge'})}
     await p.living.choose_activity(now)
     item=p.store.all('plan')[0]
@@ -49,6 +49,7 @@ async def test_research_plan_to_sources_reflection_share_and_continuation(plugin
         'enjoyment':3,'importance':5,'score_reason':'找到想尝试的做法','next_action':'下次做饭试试土豆饼','completed':True})}
     await p.continuity.process(now+timedelta(minutes=21))
     event=p.store.get('experience',event['id'])
+    assert p.store.get('plan',item['id'])['activity_label']=='学习'
     assert 'https://example.com/potato' in event['details']['资料来源']
     assert event['importance']==5 and not p.living.pending_share_result(event)
     assert p.living.select_share([event],'a',now)[0]['id']==event['id']
@@ -178,7 +179,7 @@ async def test_upgrade_preserves_settings_and_adds_world_defaults(plugin):
         old['retention'].pop(key)
     from maibot_sdk.config import rebuild_plugin_config_data
     upgraded=rebuild_plugin_config_data(plugin.get_default_config(),old)
-    assert upgraded['plugin']['config_version']=='0.13.5'
+    assert upgraded['plugin']['config_version']=='0.13.6'
     assert upgraded['world']['search_enabled'] and upgraded['life']['interests']==['画画']
     assert upgraded['world']['explore_daily_limit']==3
     assert upgraded['world']['explore_interval_minutes']==180

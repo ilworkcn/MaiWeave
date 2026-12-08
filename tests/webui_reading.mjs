@@ -23,3 +23,23 @@ await vm.runInContext('showChapters()',context);assert.equal(calls.at(-1).page,2
 assert.equal($('nextChapter').disabled,true);
 await $('prevChapter').onclick();assert.equal(calls.at(-1).page,1);
 console.log('章节选择经轮询保留，切书定位当前章，翻页范围与按钮状态通过');
+
+// 从书架卡片切书时，沿用下拉框的换书与笔记刷新流程。
+const cards=[];
+const shelfUI={
+ document:{createElement:()=>({children:[],append(...args){this.children.push(...args)},setAttribute(k,v){this[k]=v},get position(){return this.value/this.max}})},
+ $,Option:class{constructor(label,value){this.value=value}},notePage:0,renderBook(){},renderUploads(){},showChapters(){},
+ maibot:{query:async()=>({places:[],books:[{id:'a',title:'甲',status:'阅读中',characters:100,read_characters:25},{id:'b',title:'乙',archived:true,characters:100,read_characters:0}]})}
+};
+$('shelfCards').append=card=>cards.push(card);
+$('bookFilter').value='all';
+$('bookChoice').value='a';
+let selected;
+$('bookChoice').onchange=()=>{selected=$('bookChoice').value};
+const source=html.slice(html.indexOf('async function showBooks('),html.indexOf('\n}\n',html.indexOf('async function showBooks('))+3);
+await vm.runInNewContext('let shelf;'+source+';showBooks()',shelfUI);
+assert.equal(cards.length,2);
+assert.equal(cards[0]['aria-pressed'],true);
+assert.equal(cards[0].children[0].textContent,'阅读中 · 25%');
+assert.equal(cards[1].children[0].textContent,'已归档 · 0%');
+cards[1].onclick();assert.equal(selected,'b');

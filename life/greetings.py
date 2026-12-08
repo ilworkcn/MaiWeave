@@ -5,11 +5,151 @@ import re
 from datetime import timedelta
 
 
+def says_goodnight(text):
+    return re.search(r"(?:^|[，,。！!\s])(?:那|好啦|嗯|麦麦|你|我也|我先|我)?(?:晚安|去睡吧|去睡了|先聊到这里|早点睡吧|睡觉了)(?:啦|了|呀|哦|吧|哈|安|麦麦)*[。！!～~，,\s]*$", text.strip())
+
+
 class Greetings:
     def __init__(self, living):
         self.living = living
         self.engine = living.engine
         self.store = self.engine.store
+        self.replies = {}
+
+    def night(self, now):
+        cfg = self.living.config.life
+        if not (cfg.enabled and cfg.autonomous and cfg.schedule_enabled and cfg.sleep_defer_enabled):
+            return None
+        start, _ = self.living.sleep_window(now)
+        if now < start - timedelta(minutes=max(3, cfg.sleep_defer_minutes)):
+            return None
+        return start.isoformat()
+
+    def chats(self, now):
+        night = self.night(now)
+        row = self.store.find("runtime", "sleep_chat") if night else None
+        return row if row and row["night"] == night else {"id": "sleep_chat", "night": night, "sessions": {}}
+
+    def received(self, session, text, now):
+        if not self.night(now) or self.living.sleeping(now) or self.living.awake_until(now):
+            return
+        row = self.chats(now)
+        sessions = row["sessions"]
+        sessions.pop(session, None)
+        sessions[session] = {"at": now.isoformat(), "bye": bool(says_goodnight(text))}
+        if len(sessions) > 16:
+            del sessions[next(iter(sessions))]
+        if now >= self.engine.time(row["night"]):
+            row["deferred"] = session
+        else:
+            row.pop("deferred", None)
+        with self.store.db:
+            self.store.put("runtime", row)
+            # 回家路上已经排好自动睡眠，保留原行程，到家先放下东西再判断是否入睡。
+            current = self.engine.current(now)
+            if current and current.get("activity_id"):
+                plan = self.store.find("plan", current["activity_id"])
+                if (plan and plan.get("sleep_deadline") and plan["autonomous"] and plan["status"] == "scheduled"
+                        and plan["kind"] == "sleep" and self.active(self.engine.time(plan["start"]))):
+                    plan.pop("sleep_deadline")
+                    end = min(self.engine.time(plan["end"]), self.engine.time(plan["start"]) + timedelta(minutes=1))
+                    plan.update(kind="rest", title="回家准备休息", motivation="放下东西，准备休息", end=end.isoformat())
+                    if plan.get("decision"):
+                        plan["decision"].update(title=plan["title"], minutes=1, reason=plan["motivation"])
+                    self.store.put("plan", plan)
+
+    def planned(self, session, items, now, group):
+        if not self.night(now) or self.living.sleeping(now) or self.living.awake_until(now):
+            return
+        calls = [i["tool_call"] for i in items if i.get("item_type") == "FunctionCallItem"]
+        self.replies = {key: value for key, value in self.replies.items() if now - value[1] < timedelta(minutes=3)}
+        for call in calls:
+            if call["func_name"] == "reply" and call.get("call_id"):
+                self.replies[session] = (call["call_id"], now, group)
+        if any(c["func_name"] in {"wait", "stop"} for c in calls) and session not in self.replies:
+            self.close_chat(session, now)
+
+    def close_chat(self, session, now):
+        row = self.chats(now)
+        chat = row["sessions"].get(session)
+        if chat and chat["bye"]:
+            del row["sessions"][session]
+            with self.store.db:
+                self.store.put("runtime", row)
+
+    def sent(self, session, text, now):
+        reply = self.replies.get(session)
+        if not reply or now - reply[1] >= timedelta(minutes=3) or self.living.receipts.turn.get(session):
+            return
+        if reply[2]:
+            self.received(session, text, now)
+        elif says_goodnight(text):
+            row = self.chats(now)
+            chat = row["sessions"].get(session)
+            if chat and self.engine.time(chat["at"]) <= reply[1]:
+                chat["bye"] = True
+                with self.store.db:
+                    self.store.put("runtime", row)
+
+    def active(self, now):
+        cfg = self.living.config.life
+        row = self.chats(now)
+        if not row["night"]:
+            return None
+        elapsed = (now - self.engine.time(row["night"])).total_seconds() / 60
+        minutes = max(1, cfg.sleep_defer_minutes * (1 - max(0, elapsed) / cfg.sleep_defer_decay_minutes))
+        for session, chat in reversed(row["sessions"].items()):
+            if timedelta() <= now - self.engine.time(chat["at"]) < timedelta(minutes=minutes):
+                return session
+        return None
+
+    def chatting_late(self, session, now):
+        return self.living.sleep_window(now)[0] <= now and self.active(now) == session
+
+    async def defer_sleep(self, now):
+        """整轮回复落库后再睡，分段之间继续等待。"""
+        if not self.night(now):
+            self.replies.clear()
+            return False
+        for session, reply in list(self.replies.items()):
+            call_id, at, _ = reply
+            if now - at < timedelta(minutes=3):
+                result = await self.living.ctx.db.get("ToolRecord", filters={"session_id": session, "tool_id": call_id}, single_result=True)
+                if not result or result.get("tool_name") != "reply":
+                    return True
+                if self.replies.get(session) != reply:
+                    return True
+                chat = self.chats(now)["sessions"].get(session)
+                if chat and (self.engine.time(chat["at"]) <= at or reply[2]):
+                    self.close_chat(session, now)
+            self.replies.pop(session, None)
+        row = self.chats(now)
+        active = self.active(now)
+        if active:
+            if row.get("deferred") != active:
+                row["deferred"] = active
+                with self.store.db:
+                    self.store.put("runtime", row)
+            return True
+        session = row.get("deferred")
+        cfg = self.living.config
+        if not (session in row["sessions"] and cfg.life.sleep_defer_notify and cfg.proactive.enabled
+                and cfg.proactive.natural_greetings and not row["sessions"][session]["bye"]):
+            return False
+        if now - self.engine.time(row["sessions"][session]["at"]) > timedelta(minutes=cfg.life.sleep_defer_minutes + 3):
+            return False
+        if not row.get("notified"):
+            row["notified"] = now.isoformat()
+            with self.store.db:
+                self.store.put("runtime", row)
+            await self.living.share(now, bedtime_chat=session)
+        elif now - self.engine.time(row["notified"]) >= timedelta(minutes=3):
+            return False
+        else:
+            await self.living.receipts.refresh(now, session)
+        return bool(self.active(now)) or any(
+            r["session"] == session and r.get("greeting_kind") == "晚安" and r["outcome"] == "MaiBot 已受理"
+            for r in self.store.all("share_receipt"))
 
     def long_sleep(self, plan):
         """把临时醒来前后、同一时刻结束的睡眠算在一起。"""
@@ -33,7 +173,7 @@ class Greetings:
                   and p["status"] == "scheduled" and now < self.engine.time(p["start"]) <= now + timedelta(hours=24)
                   and self.engine.time(p["end"]) - self.engine.time(p["start"]) >= timedelta(hours=3)]
         bedtime = min(starts) if starts else self.living.bedtime(now) if life.autonomous else None
-        if bedtime and timedelta() < bedtime - now <= timedelta(minutes=20):
+        if bedtime and timedelta() < bedtime - now <= timedelta(minutes=20) and not self.active(now):
             crossing = any(p["status"] in {"scheduled", "active"} and p["kind"] != "sleep"
                            and self.engine.time(p["start"]) <= bedtime < self.engine.time(p["end"]) for p in plans)
             if not crossing:
@@ -68,6 +208,10 @@ class Greetings:
         key = f"{target}:{now.date().isoformat()}:{window['kind']}"
         receipts = self.store.all("share_receipt")
         if any(row.get("greeting_key") == key and (row.get("sent_at") or row["outcome"] in {"MaiBot 已受理", "生成中"}) for row in receipts):
+            return None
+        if window["kind"] == "晚安" and any(r["session"] == session and r.get("greeting_kind") == "晚安"
+                                           and r.get("sent_at") and now - self.engine.time(r["sent_at"]) < timedelta(hours=3)
+                                           for r in receipts):
             return None
         words = "早安|早上好" if window["kind"] == "早安" else "晚安"
         if any(now - self.engine.time(m["timestamp"]) < timedelta(hours=3)

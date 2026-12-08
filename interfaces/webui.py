@@ -364,7 +364,11 @@ class WebUI:
             raise ValueError("请选择资料、纪念日、日程、重复规则、地点、路线、经历或跟进事项")
         rows = self.anniversaries.upcoming(self.now().date()) if category == "anniversary" else self.store.all(category, omit=("history", "changes", "material"))
         if category == "profile":
-            rows = [{**row, "effective_intimacy": self.living.intimacy(row["session_id"], row["user_id"])} for row in rows]
+            for row in rows:
+                session, user = row["session_id"], row["user_id"]
+                row["effective_intimacy"] = self.living.intimacy(session, user)
+                relation = self.engine.relationship(session, user)
+                row["interaction"] = {k: relation[k] for k in ("familiarity", "trust", "closeness")}
         if category == "plan":
             rows = [row for row in rows if not row.get("activity_id") and row["status"] in {"scheduled", "active", "paused", "blocked", "awaiting_confirmation", "cancelled"}]
         if query.strip():
@@ -449,6 +453,21 @@ class WebUI:
     async def ui_delete_anniversary(self, anniversary_id: str) -> dict:
         return self.anniversaries.delete("anniversary", anniversary_id)
 
+    def mood_reasons(self, now):
+        """持续影响与当天心情变化共用事件编号，分享反馈也由 affect 登记。"""
+        effects = {r["id"]: r for r in self.store.all("effect") if r["status"] == "active"
+                   and self.engine.time(r["started_at"]) <= now < self.engine.time(r["expires_at"])}
+        items = []
+        for row in [*effects.values(), *self.store.all("emotion")]:
+            active = "started_at" in row
+            at = self.engine.time(row["started_at"] if active else row["at"])
+            if not active and (row["id"] in effects or not timedelta() <= now - at < timedelta(days=1)):
+                continue
+            direction = row["mood"] or -row["stress"]
+            if direction:
+                items.append((at, {"reason": row["reason"][:90], "positive": direction > 0, "active": active}))
+        return [item for _, item in sorted(items, key=lambda pair: pair[0], reverse=True)[:4]]
+
     @API("ui_overview", description="生活状态和趋势")
     async def ui_overview(self) -> dict:
         await self.living.receipts.refresh(self.now())
@@ -500,8 +519,8 @@ class WebUI:
         history = sorted(self.store.all("state_history"), key=lambda r: r["at"])[-144:]
         since = now - timedelta(hours=24)
         trend = [r for r in history if since <= self.engine.time(r["at"]) <= now]
-        if len(trend) > 13:
-            trend = [trend[round(i * (len(trend) - 1) / 12)] for i in range(13)]
+        if len(trend) > 48:
+            trend = [trend[round(i * (len(trend) - 1) / 47)] for i in range(48)]
         return {"state": state, "activity": current["title"] if current else "空闲", "travel": travel,
                 "planning_latest": (f"{latest['at']} · {latest['title']} · {latest['source']} · "
                                     f"{latest['place']} · {latest['minutes']} 分钟" if latest else "暂无自主安排"),
@@ -516,13 +535,15 @@ class WebUI:
                 "location": state["location"] or "未登记", "sleep": "睡眠中" if (current and current["kind"] == "sleep") or self.living.sleeping(now) else "清醒",
                 "schedule_mode": "按日常作息" if self.config.life.schedule_enabled else "全天候交流",
                 "awake_until": display_time(self.living.awake_until(now).isoformat()) if self.living.awake_until(now) and self.config.life.schedule_enabled else "当前没有陪伴时段",
+                "mood_reasons": self.mood_reasons(now),
                 "mood_label": "心情不错" if state["mood"] > 10 else ("有些低落" if state["mood"] < -10 else "平静"),
                 "updated_at": display_time(state["updated_at"]), "enabled": "已启用" if self.config.life.enabled else "已停用",
                 "pending_count": sum(p["status"] in {"scheduled", "active"} for p in plans),
                 "experience_count": len(self.store.all("experience", omit=('history',))), "dream_count": len(self.store.all("dream")),
                 "habit_count": sum(h["active"] for h in self.store.all("habit")), "history": history,
-                "energy_trend": [{"time": self.engine.time(r["at"]).strftime("%H:%M"),
-                                  "energy": r["energy"], "mood": r["mood"]} for r in trend],
+                "energy_trend": [{"at": r["at"], "time": self.engine.time(r["at"]).strftime("%H:%M"),
+                                  "energy": r["energy"], "mood": r["mood"],
+                                  "stress": r.get("stress"), "hunger": r.get("hunger")} for r in trend],
                 "next_plans": [plan_row(p) for p in sorted(plans, key=lambda p: p["start"]) if p["status"] in {"scheduled", "active"}][:12],
                 "errors": "\n".join(f"{name}：{error}" for name, error in self.last_errors.items()) or "无运行错误",
                 "jobs": self.store.all("job")[-10:]}
@@ -580,6 +601,12 @@ class WebUI:
         start = now.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=day_offset)
         end = start + timedelta(days=1)
         plans = self.store.all("plan", omit=("changes",))
+        since = now - timedelta(hours=24)
+        data["activity_bands"] = [
+            {"start": p["start"], "end": p["end"], "kind": p["kind"], "label": KIND[p["kind"]]}
+            for p in plans if p["status"] in {"active", "completed"}
+            and self.engine.time(p["end"]) > since and self.engine.time(p["start"]) < now
+        ]
         data.update(self.wallet_summary())
         unnamed = [loan for loan in data["loans"] if loan.get("user") and not loan["lender"]]
         if unnamed:
@@ -607,6 +634,7 @@ class WebUI:
         book = self.store.find("book", pointer["book_id"]) if pointer else None
         notes = self.books.notes(book["id"])["items"] if book else []
         shelf = None if not book else {**{key: book[key] for key in ("title", "author", "status", "read_characters", "characters")},
+            "chapter": min(book.get("chapter", 0) + 1, book.get("chapter_count", 0)), "chapter_count": book.get("chapter_count", 0),
             "progress": round(book["read_characters"] / book["characters"] * 100),
             "thoughts": notes[0]["thoughts"][:300] if notes else "", "question": notes[0]["question"][:200] if notes else ""}
         diaries = sorted(self.store.all("diary", omit=("material",)), key=lambda r: r["day"], reverse=True)

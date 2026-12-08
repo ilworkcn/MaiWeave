@@ -8,7 +8,10 @@ def test_upload_browser_flow():
     script = r'''
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
 const html=fs.readFileSync(process.argv[1],'utf8');
-const source=html.slice(html.indexOf('async function uploadBook(){'),html.indexOf("$('bookChoice').onchange"));
+const start=html.indexOf('async function uploadBook(){');
+const end=html.indexOf("$('bookChoice').onchange=",start);
+assert.ok(start>=0&&end>start);
+const source=html.slice(start,end);
 async function scenario(failAppend=false,failCleanup=false){
  const fields=Object.fromEntries(['bookFile','uploadBook','cancelUpload','bookTitle','bookAuthor','bookFilter','bookSearch','bookStatus'].map(k=>[k,{value:'',textContent:''}]));
  const file=new Blob([Buffer.alloc(6000015,65)]);file.name='大文件.txt';fields.bookFile.files=[file];

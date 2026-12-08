@@ -228,3 +228,14 @@ async def test_morning_with_missing_temperature(plugin, monkeypatch):
     assert plugin.living.morning_routine(now, plugin.store.all("plan"), state, 60)[1] == 15
     weather["current"]["apparent_temperature"] = None
     assert plugin.living.morning_routine(now, plugin.store.all("plan"), state, 60)[1] == 10
+
+
+@pytest.mark.parametrize("kind", ["早安", "晚安"])
+async def test_wait_for_reply_pauses_routine_greetings(plugin, kind):
+    now = await prepare(plugin, kind)
+    with plugin.store.db:
+        plugin.store.put("sharing", {"id": "a", "experience_ids": [], "waiting_for_reply": "waiting"})
+    await plugin.living.share(now)
+    plugin.ctx.maisaka.proactive.trigger.assert_not_awaited()
+    plugin.living.receipts.receive("a", "u", "我回来啦", now)
+    assert not plugin.store.get("sharing", "a").get("waiting_for_reply")
