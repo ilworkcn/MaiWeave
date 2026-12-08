@@ -449,6 +449,21 @@ class WebUI:
     async def ui_delete_anniversary(self, anniversary_id: str) -> dict:
         return self.anniversaries.delete("anniversary", anniversary_id)
 
+    def mood_reasons(self, now):
+        """持续影响与当天心情变化共用事件编号，分享反馈也由 affect 登记。"""
+        effects = {r["id"]: r for r in self.store.all("effect") if r["status"] == "active"
+                   and self.engine.time(r["started_at"]) <= now < self.engine.time(r["expires_at"])}
+        items = []
+        for row in [*effects.values(), *self.store.all("emotion")]:
+            active = "started_at" in row
+            at = self.engine.time(row["started_at"] if active else row["at"])
+            if not active and (row["id"] in effects or not timedelta() <= now - at < timedelta(days=1)):
+                continue
+            direction = row["mood"] or -row["stress"]
+            if direction:
+                items.append((at, {"reason": row["reason"][:90], "positive": direction > 0, "active": active}))
+        return [item for _, item in sorted(items, key=lambda pair: pair[0], reverse=True)[:4]]
+
     @API("ui_overview", description="生活状态和趋势")
     async def ui_overview(self) -> dict:
         await self.living.receipts.refresh(self.now())
@@ -516,6 +531,7 @@ class WebUI:
                 "location": state["location"] or "未登记", "sleep": "睡眠中" if (current and current["kind"] == "sleep") or self.living.sleeping(now) else "清醒",
                 "schedule_mode": "按日常作息" if self.config.life.schedule_enabled else "全天候交流",
                 "awake_until": display_time(self.living.awake_until(now).isoformat()) if self.living.awake_until(now) and self.config.life.schedule_enabled else "当前没有陪伴时段",
+                "mood_reasons": self.mood_reasons(now),
                 "mood_label": "心情不错" if state["mood"] > 10 else ("有些低落" if state["mood"] < -10 else "平静"),
                 "updated_at": display_time(state["updated_at"]), "enabled": "已启用" if self.config.life.enabled else "已停用",
                 "pending_count": sum(p["status"] in {"scheduled", "active"} for p in plans),

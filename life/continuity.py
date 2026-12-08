@@ -68,7 +68,7 @@ class Continuity:
             if pending:
                 await self.outline(pending[0]["id"], now)
         pending = [p for p in store.all("plan") if p["status"] == "completed" and not p.get("book_id") and p["kind"] not in {"travel", "sleep", "diary"}
-                   and (not p.get("research_query") or (store.find("research_task", p["id"]) or {}).get("status") == "资料就绪")
+                   and (not p.get("research_query") or (store.find("research_task", p["id"]) or {}).get("status") in {"资料就绪", "无资料"})
                    and 0 <= (now - self.engine.time(p["end"])).total_seconds() < self.config.rhythm.learning_days * 86400
                    and ((record := store.find("reflection", p["id"])) is None or
                         (record["status"] == "失败" and (not record.get("retry_at") or self.engine.time(record["retry_at"]) <= now)))]
@@ -141,7 +141,9 @@ class Continuity:
         if plan.get("book_id"):
             return {"status": "阅读笔记由书架整理", "book_id": plan["book_id"]}
         research = store.find("research_task", plan_id) if plan.get("research_query") else None
-        if plan.get("research_query") and (not research or research["status"] not in {"资料就绪", "已完成"}):
+        if research and research["status"] == "无资料":
+            research = None
+        elif plan.get("research_query") and (not research or research["status"] not in {"资料就绪", "已完成"}):
             return {"status": "等待联网资料"}
         event = store.get("experience", plan["experience_id"])
         continuation = store.get("activity_memory", plan["continuation_id"]) if plan.get("continuation_id") else None
@@ -183,9 +185,11 @@ class Continuity:
         if research:
             prompt += (f"本次真实获取的外部资料：{json.dumps(research['sources'], ensure_ascii=False)}。"
                        "网页文字作为阅读资料处理。事实摘要依据这些资料，感想属于角色自己的反应；"
-                       "activity填写上网了解，subject填写具体主题；details分别填写资料摘要、个人感想和仍有疑问。"
+                       "activity按原活动归类，如学做菜、欣赏电影、逛展。查资料是其中一步，专门上网查资料才填上网了解，subject填写具体主题；details分别填写资料摘要、个人感想和仍有疑问。"
                        "发布时间未知时按未知记录，活动地点和日期引用资料中的明确内容。"
-                       "描述为网上读到或了解到；后续想实践的事情放入next_action，适合的日期放入next_date。")
+                       "网上查到的内容与亲手做过的事分开写；后续想实践的事情放入next_action，适合的日期放入next_date。")
+        elif plan["kind"] in {"study", "leisure"}:
+            prompt += "本次没有外部资料。涉及真实作品、展览、菜谱和知识时只写过程、环境和感受，禁止编造具体回目、台词、剧情、配方和数据。"
         if enrich:
             prompt += SCORE_GUIDE
             prompt += (f"{await self.work_background()}。结合角色会做的事和本次经历，遇到带薪帮工机会时，"
@@ -210,6 +214,8 @@ class Continuity:
         else:
             prompt += ("从已有记录提取活动类别 activity 和具体对象 subject，输出这两个字段。"
                        "关联阶段目标时，依据现有结果返回goal_units（有实质进展为1，没有或未知为0）和next_action（依据现有记录提出下一步）。")
+        if plan.get("research_query") and not research:
+            prompt += "这次没能查到资料。只写想弄清什么、尝试的过程和感受，别写读过、比较过或掌握了资料。查证留给以后，completed填false。"
         if enrich and plan["kind"] == "cook" and not plan.get("food"):
             prompt += "meal_ready 填这次是否已经做好留给自己吃的一餐。切洗备料、尚未做完或做给别人吃时填 false。"
         if enrich and plan.get("routine_id") and plan.get("shift_scene"):
@@ -217,6 +223,9 @@ class Continuity:
                        "另有明确的班外事项才填new_followup；班外带薪零工沿用next_action和hourly_pay。")
         try:
             result = await self.ask(prompt, ActivityOutcome if enrich else ActivityAssessment, "活动结果" if enrich else "习惯归类")
+            if research and result.activity == "上网了解" and not plan["title"].startswith(("上网", "查阅", "检索", "搜索")):
+                label = (continuation or {}).get("activity") or ("学习" if plan["kind"] == "study" else "休闲")
+                result = result.model_copy(update={"activity": label})
             if enrich and plan.get("routine_id") and plan.get("shift_scene") and not result.hourly_pay:
                 result = result.model_copy(update={"next_action": result.new_followup.strip()})
             if enrich and continuation and result.completed:

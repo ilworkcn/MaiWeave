@@ -322,7 +322,7 @@ class Retention:
                 for suffix in (store.get("book_upload", key)["suffix"], ".json"):
                     (self.book_dir / (key + suffix)).unlink(missing_ok=True)
             for row in self.sharing_updates.values():
-                if row["notice_ids"] or row["experience_ids"]:
+                if row["notice_ids"] or row["experience_ids"] or row.get("waiting_for_reply"):
                     store.put("sharing", row)
                 else:
                     store.delete("sharing", row["id"])

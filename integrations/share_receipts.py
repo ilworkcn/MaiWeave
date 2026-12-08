@@ -104,9 +104,14 @@ class ShareReceipts:
             "同类话题多次没接上时，优先换个对方聊得起劲的话题。一次未回只说明暂时没接话。连续多次主动联系都没回时留些空间。reason说明与本次对象有关的发送或等待缘由。"
             f"当前时间={now.isoformat()}。"
         )
-        if config.diary.chat_images_enabled and config.diary.image_service_enabled:
+        if recipient.get("闲聊"):
+            guide = ("对方是亲近的人（2亲近、3亲密）。间隔与未回复情况以本次候选为准，聊天摘录用于了解之前的话题。"
+                     "按人设决定想不想开口，有牵挂可以轻声表达；对方说过需要空间或自己想安静时选沉默。"
+                     "输出JSON，send表示是否开口，candidate填1，reason简述缘由。"
+                     f"当前时间={now.isoformat()}。")
+        elif config.diary.chat_images_enabled and config.diary.image_service_enabled:
             guide += "image 为是否配图，适合展示具体完成的手工、饭菜或眼前景物时可为true，问候、提醒和抽象感受为false。"
-        if recipient["场景"] == "私聊":
+        if recipient["场景"] == "私聊" and not recipient.get("闲聊"):
             guide += "私聊发送时写 expectation：通常是随手分享；真想听对方的意见、很期待对方看见作品时选想听回应；遇到委屈，想向这个人倾诉时选想被安慰。结合麦麦的人设和双方关系判断。"
         budget = config.context.group_chars if recipient["场景"] == "群聊" else config.context.private_chars
         labels = ("\n本次分享：", "\n接收对象：", "\n相关记忆：", "\n最近聊天：")
@@ -154,6 +159,8 @@ class ShareReceipts:
             else:
                 reference = intent
                 style = "写一条可以直接发给聊天对象的即时消息。全文一到两句话，一段纯文本。用我和你来称呼双方，按角色平时的口吻说。约好的回信直接给答案，生活分享挑一个细节；最近聊天只用来接话。"
+                if row.get("personal"):
+                    style = "用角色平时的口吻只说一句简短的私聊原话，给对方留空间。"
                 if thread and (thread.get("plan_id") or thread.get("agreed_time")):
                     style = "交付一条发给眼前这个人的聊天气泡，直接用第一人称和对方说话。问结果就一句话答出具体结果，到句号收住；问做法才简短讲步骤。"
                     if thread.get("agreed_time"):
@@ -174,6 +181,9 @@ class ShareReceipts:
             thread = self.store.find("thread", row["thread_id"]) if thread else None
             if thread and thread.get("plan_id") and can_report and not can_report(thread):
                 row.update(outcome="稍后再聊", delivery="日程或聊天已有更新，重新核对约定")
+                return
+            if row.get("personal") and not can_report():
+                row.update(outcome="稍后再聊", delivery="对方的近况或聊天有了变化")
                 return
             if not Wallet(self.store).current_notice(row, now):
                 row.update(outcome="稍后再聊", delivery="这笔生活费的情况已经更新")
@@ -220,7 +230,8 @@ class ShareReceipts:
             with self.store.db:
                 self.store.put("share_receipt", row)
             return
-        if len(calls) == 1 and calls[0]["func_name"] == "wait" and not (calls[0].get("args") or {}).get("seconds") and not row["calls"]:
+        if len(calls) == 1 and calls[0]["func_name"] == "wait" and not row["calls"] and (
+                row.get("personal") or not (calls[0].get("args") or {}).get("seconds")):
             row.update(outcome="Planner 选择沉默", delivery="Planner 选择结束本轮，未发送消息",
                        finished_at=datetime.now().astimezone().isoformat())
         if not any(item.get("item_type") == "FunctionCallItem" for item in items) and not row["calls"]:
@@ -355,6 +366,42 @@ class ShareReceipts:
                  **({"这次的心情": r.get("feeling") or r["expectation"]} if r.get("expectation") else {})}
                 for r in rows]
 
+    def personal_turn(self, session, now, idle):
+        """用最近的实际发言确定这次闲聊的由头，同一段等待只判断一次。"""
+        chat = self.store.find("runtime", "chat_schedule:" + session) or {}
+        rows = self.recent(session, now)
+        latest = rows[0] if rows else {}
+        last_user = chat.get("received_at")
+        unanswered = []
+        for row in rows:
+            if row.get("observed_at") or row.get("responded_at") or (
+                    last_user and self.time(last_user, now.tzinfo) >= self.time(row["sent_at"], now.tzinfo)):
+                break
+            if row.get("expectation") and now.date() == self.time(row["sent_at"], now.tzinfo).date():
+                unanswered.append(row)
+        if unanswered:
+            first = unanswered[0]
+            history = first.get("mood_history", [])
+            missed = first.get("feeling") == "有点落空，先做自己的事" and history
+            if len(unanswered) >= 2 or (missed and now >= self.time(history[-1]["at"], now.tzinfo)
+                                      + timedelta(minutes=self.config.proactive.cooldown_minutes)):
+                topic = (first.get("sent_text") or first.get("topic") or "")[:80]
+                return "有点想你", first["id"], (
+                    f"你分享「{topic}」已经有{(now - self.time(first['sent_at'], now.tzinfo)) // timedelta(minutes=1)}分钟了，"
+                    "这段时间对方一直没说话。"
+                    "想起对方时有点小失落。结合你们聊过的相处偏好，可以撒个娇或轻轻说句想念。只说自己的感受，给对方留空间。")
+            return
+        if not idle or not last_user or latest.get("personal") == "问近况":
+            return
+        if latest and self.time(last_user, now.tzinfo) < self.time(latest["sent_at"], now.tzinfo) and not (
+                latest.get("observed_at") or latest.get("responded_at")):
+            return
+        last = max(self.time(t, now.tzinfo) for t in (last_user, chat.get("sent_at"), latest.get("sent_at")) if t)
+        if timedelta(hours=3) <= now - last < SHARE_CONTEXT_WINDOW:
+            return "问近况", last.isoformat(), (
+                f"上次聊天已经过去{(now - last) // timedelta(hours=1)}小时了，你想知道对方过得怎么样。"
+                "可以问问之前惦记的事后来怎么样了。已经做完的事可以问感受，只问一件事。")
+
     def waiting_mood(self, session, now):
         """累计适合聊天的检查间隔，一次分享至多记一次落空。"""
         row = next((r for r in self.recent(session, now) if r.get("expectation")), None)
@@ -425,6 +472,13 @@ class ShareReceipts:
         self.incoming = {key: value for key, value in self.incoming.items()
                          if now - datetime.fromisoformat(value["at"]) < timedelta(hours=2)}
         self.incoming[(session, user)] = {"text": text[:600], "at": now.isoformat()}
+        index = self.store.find("sharing", session)
+        if index and index.get("waiting_for_reply"):
+            with self.store.db:
+                effect = self.store.find("effect", index.pop("waiting_for_reply"))
+                if effect and effect["status"] == "active":
+                    self.store.put("effect", {**effect, "status": "resolved"})
+                self.store.put("sharing", index)
         rows = self.recent(session, now)
         ordinary = next((r for r in rows if r.get("expectation")), None)
         for row in {r["id"]: r for r in rows[:1] + ([ordinary] if ordinary else [])}.values():

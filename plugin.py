@@ -503,7 +503,7 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
                                           if t.get("function", {}).get("name") != "maiweave_show_life"]
         self.living.receipts.turn[session] = task
         receipt = self.store.find("share_receipt", task) if task else None
-        if receipt and receipt.get("photo_intro"):
+        if receipt and (receipt.get("photo_intro") or receipt.get("personal")):
             kwargs["tool_definitions"] = [t for t in kwargs.get("tool_definitions", [])
                                           if t.get("function", {}).get("name") in {"reply", "stop", "wait"}]
             return {"action": "continue", "modified_kwargs": kwargs}
@@ -621,6 +621,15 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
         original_items = output_items
         task = self.living.receipts.turn.get(session_id)
         execution = self.store.find("share_receipt", task) if task else None
+        if execution and execution.get("personal"):
+            # 闲聊只做一次开口选择，正文解析出的额外排程也在这里收住。
+            calls = [i for i in output_items if i.get("item_type") == "FunctionCallItem"]
+            if calls:
+                selected = next((i for i in calls if i["tool_call"]["func_name"] in {"reply", "wait", "stop"}), calls[0])
+                call = selected["tool_call"]
+                if call["func_name"] not in {"reply", "stop"}:
+                    selected = {**selected, "tool_call": {**call, "func_name": "wait", "args": {}}}
+                output_items = [i for i in output_items if i.get("item_type") != "FunctionCallItem"] + [selected]
         if execution and execution.get("photo_intro"):
             # 这一轮只选配文，照片送达后由麦织完成约定。
             output_items = [i for i in output_items if i.get("item_type") != "FunctionCallItem"

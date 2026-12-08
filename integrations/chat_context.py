@@ -144,7 +144,7 @@ class ChatContext:
         group = self.kinds.get(session) == "group"
         mode = {1: "精简", 2: "均衡", 3: "丰富"}[cfg.group_mode if group else cfg.private_mode]
         reply = stage == "回复"
-        guide = "\n【此刻的生活】这是你的经历和感受，顺着对方的话聊。计划用将来时，梦境说梦见。\n" if reply else GUIDE
+        guide = "\n【此刻的生活】这是你的经历和感受，顺着对方的话聊。计划用将来时，梦境说梦见。聊到作品时，具体情节和引文以读过的原文或查到的资料为准。\n" if reply else GUIDE
         budget = (cfg.group_chars if group else cfg.private_chars) - len(closing)
         count, chars = {"精简": (1, 180), "均衡": (3, 300), "丰富": (6, 600)}[mode]
         engine, store = p.engine, p.store
