@@ -8,13 +8,33 @@ body{margin:0;padding:20px;font-family:var(--maibot-font-body,system-ui);color:v
 label.inline-checkbox{display:flex;align-items:center;gap:8px;margin:12px 0;cursor:pointer}label.inline-checkbox input{flex:none;margin:0}#saveProgress{width:100%;flex-basis:100%;margin-top:12px;box-sizing:border-box;padding:16px;border:2px solid var(--maibot-border,#888);background:var(--maibot-background,#fff);box-shadow:0 4px 16px #0003}#saveProgress p{margin:8px 0;overflow-wrap:anywhere}#saveProgress progress{width:100%;height:8px}#saveProgress header{display:flex;justify-content:space-between;align-items:center;gap:16px;margin:0}
 :root{--accent:#467965;--card:var(--maibot-surface,#fffef8);--line:var(--maibot-border,#d8dfd5)}
 *{box-sizing:border-box}body{max-width:1328px;margin:auto;padding:24px;line-height:1.6}body>header{border-bottom:1px solid var(--line);padding-bottom:18px;display:flex;align-items:center;gap:14px;flex-wrap:wrap}body>header h1{font-size:26px;margin:0}body>header p{flex-basis:100%;margin:0;color:var(--maibot-muted,#68766d)}.page-mark{width:44px;height:44px;border-radius:12px;background:color-mix(in srgb,var(--accent) 13%,var(--card));color:var(--accent);display:grid;place-items:center;font-size:23px}.page-nav{display:flex;gap:7px;flex-wrap:wrap;margin:0 0 20px}.page-nav button{font-size:12px;padding:6px 10px}.page-nav [aria-current=page]{background:var(--accent);color:white;border-color:var(--accent)}
-.panel{background:var(--card);border-radius:14px;padding:20px;margin-bottom:16px;min-width:0}.panel h2{font-size:19px;margin:0 0 15px}.panel h3{font-size:16px;margin:20px 0 12px}button.maibot-button,.record{border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--maibot-foreground);padding:8px 13px;box-shadow:none;min-height:36px}button:hover{border-color:var(--accent)}button:disabled{opacity:.5;cursor:default}button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--accent);outline-offset:2px}#save,#scheduleBook,#uploadBook{background:var(--accent);color:white;border-color:var(--accent)}input.maibot-input,select.maibot-select,textarea.maibot-input{border:1px solid var(--line);border-radius:7px;background:var(--maibot-background,#f4f3ed);color:var(--maibot-foreground);padding:9px 11px;min-height:38px;box-shadow:none}label{gap:5px;font-size:13px}.fields{gap:14px}.toolbar{align-items:center;background:var(--card);padding:12px;border:1px solid var(--line);border-radius:12px}.toolbar input{min-width:180px}.workspace{grid-template-columns:minmax(240px,.85fr) minmax(0,1.65fr);gap:18px}.record{width:100%;border-left:3px solid var(--line);line-height:1.6}.record:hover,.record[aria-pressed=true]{border-left-color:var(--accent);background:color-mix(in srgb,var(--accent) 7%,var(--card))}#records{max-height:570px}.actions{align-items:center;margin-top:14px}summary{cursor:pointer;font-weight:600;padding:4px 0}details[open]>summary{margin-bottom:14px}#cityPanel>label:not(.inline-checkbox){max-width:680px}#connectionPanel p,#cityPanel p{font-size:13px;margin:8px 0}#status:empty{display:none}#status{padding:10px 14px;background:color-mix(in srgb,var(--accent) 9%,var(--card));border-radius:8px}#saveProgress{border:1px solid var(--accent);border-radius:10px;box-shadow:none;background:var(--card)}.view-card{border:1px solid var(--line);border-radius:10px;padding:16px}.view-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}.view-grid>h3{grid-column:1/-1}.view-metric{padding:14px;border-left:3px solid var(--accent);background:color-mix(in srgb,var(--accent) 5%,var(--card));border-radius:6px;white-space:pre-wrap}.view-table{max-height:530px;overflow:auto;border:1px solid var(--line);border-radius:8px}.maibot-table{border-collapse:collapse;font-size:13px;width:100%}.maibot-table th{text-align:left;position:sticky;top:0;background:var(--card);padding:10px;white-space:nowrap}.maibot-table td{border-top:1px solid var(--line);padding:10px;min-width:75px;max-width:400px;overflow-wrap:anywhere}.maibot-table tr:hover td{background:color-mix(in srgb,var(--accent) 6%,var(--card))}dialog{color:var(--maibot-foreground);background:var(--card);border:1px solid var(--line);border-radius:14px;padding:24px;width:min(800px,92vw)}dialog::backdrop{background:#0006}#bookPanel>details{border-top:1px solid var(--line);padding:14px 0;margin:12px 0}#bookPanel>.fields{margin:14px 0}#bookNotes>details{padding:14px;border:1px solid var(--line);border-radius:10px;margin:10px 0}#retentionCounts{overflow:auto}#pageDetails>label{max-width:540px}#pageDetails>pre{font-size:14px}
+.panel{background:var(--card);border-radius:16px;padding:20px;margin-bottom:16px;min-width:0}.panel h2{font-size:19px;margin:0 0 15px}.panel h3{font-size:16px;margin:20px 0 12px}button.maibot-button,.record{border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--maibot-foreground);padding:8px 13px;box-shadow:none;min-height:36px}button:hover{border-color:var(--accent)}button:disabled{opacity:.5;cursor:default}button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--accent);outline-offset:2px}#save,#scheduleBook,#uploadBook{background:var(--accent);color:white;border-color:var(--accent)}input.maibot-input,select.maibot-select,textarea.maibot-input{border:1px solid var(--line);border-radius:7px;background:var(--maibot-background,#f4f3ed);color:var(--maibot-foreground);padding:9px 11px;min-height:38px;box-shadow:none}label{gap:5px;font-size:13px}.fields{gap:14px}.toolbar{align-items:center;background:var(--card);padding:12px;border:1px solid var(--line);border-radius:12px}.toolbar input{min-width:180px}.workspace{grid-template-columns:minmax(240px,.85fr) minmax(0,1.65fr);gap:18px}.record{width:100%;border-left:3px solid var(--line);line-height:1.6}.record:hover,.record[aria-pressed=true]{border-left-color:var(--accent);background:color-mix(in srgb,var(--accent) 7%,var(--card))}#records{max-height:570px}.actions{align-items:center;margin-top:14px}summary{cursor:pointer;font-weight:600;padding:4px 0}details[open]>summary{margin-bottom:14px}#cityPanel>label:not(.inline-checkbox){max-width:680px}#connectionPanel p,#cityPanel p{font-size:13px;margin:8px 0}#status:empty{display:none}#status{padding:10px 14px;background:color-mix(in srgb,var(--accent) 9%,var(--card));border-radius:8px}#saveProgress{border:1px solid var(--accent);border-radius:10px;box-shadow:none;background:var(--card)}.view-card{border:1px solid var(--line);border-radius:10px;padding:16px}.view-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}.view-grid>h3{grid-column:1/-1}.view-metric{padding:14px;border-left:3px solid var(--accent);background:color-mix(in srgb,var(--accent) 5%,var(--card));border-radius:6px;white-space:pre-wrap}.view-table{max-height:530px;overflow:auto;border:1px solid var(--line);border-radius:8px}.maibot-table{border-collapse:collapse;font-size:13px;width:100%}.maibot-table th{text-align:left;position:sticky;top:0;background:var(--card);padding:10px;white-space:nowrap}.maibot-table td{border-top:1px solid var(--line);padding:10px;min-width:75px;max-width:400px;overflow-wrap:anywhere}.maibot-table tr:hover td{background:color-mix(in srgb,var(--accent) 6%,var(--card))}dialog{color:var(--maibot-foreground);background:var(--card);border:1px solid var(--line);border-radius:14px;padding:24px;width:min(800px,92vw)}dialog::backdrop{background:#0006}#bookPanel>details{border-top:1px solid var(--line);padding:14px 0;margin:12px 0}#bookPanel>.fields{margin:14px 0}#bookNotes>details{padding:14px;border:1px solid var(--line);border-radius:10px;margin:10px 0}#retentionCounts{overflow:auto}#pageDetails>label{max-width:540px}#pageDetails>pre{font-size:14px}
 @media(max-width:760px){body{padding:14px}.workspace,.view-grid{grid-template-columns:1fr}.panel{padding:16px}.page-nav{gap:5px}.page-nav button{padding:5px 8px}.fields{grid-template-columns:1fr}label.wide{grid-column:auto}.maibot-table{font-size:12px}}
 body.maibot-page{max-width:1328px;margin:0 auto;padding:24px}.maibot-button.record{display:block;text-align:left}.maibot-button.record small{display:block}.panel:has(#records){align-self:start}@media(max-width:760px){body.maibot-page{padding:14px}}
 dialog{top:calc(var(--maibot-viewport-top,0px) + 88px);bottom:auto;margin:0 auto;max-height:calc(var(--maibot-viewport-height,80vh) - 112px);overflow:auto}
 .dialog-header{position:sticky;top:-24px;z-index:2;display:flex;align-items:center;justify-content:space-between;gap:16px;background:var(--card);margin:-24px -24px 16px;padding:16px 24px;border-bottom:1px solid var(--line)}.dialog-header h2{margin:0;font-size:19px}.dialog-header button{flex:none}.pagination{display:flex;justify-content:flex-end;align-items:center;gap:10px;flex-wrap:wrap;margin:12px 0 20px}.pagination span{margin-right:auto;color:var(--maibot-muted,#68766d)}
 .record-title,.maibot-button.record small{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}.maibot-button.record small{-webkit-line-clamp:2}#pageDetails label.inline-checkbox{display:flex}
 .usage-bars{max-height:320px;overflow:auto;padding:12px 0}.usage-bar{display:grid;grid-template-columns:90px 1fr 100px;align-items:center;gap:14px;margin:8px 0}.usage-bar>div{height:12px;background:color-mix(in srgb,var(--accent) 8%,var(--card));border-radius:4px}.usage-bar span{display:block;height:100%;background:var(--accent);border-radius:4px}.usage-bar>small:last-child{text-align:right}@media(max-width:500px){.usage-bar{grid-template-columns:78px 1fr 85px;gap:7px}}
+.week,.scores,#shelfCards{display:flex;gap:6px;flex-wrap:wrap}
+.week button.maibot-button{border-radius:24px;padding:6px 10px}
+button.maibot-button[aria-pressed=true]:not(.record){background:var(--accent);color:white}
+.view-table tr[aria-selected=true] td,.record[aria-pressed=true]{background:color-mix(in srgb,var(--accent) 14%,var(--card))}
+.view-table tr[tabindex]{cursor:pointer}.view-table tr[tabindex]:hover{background:color-mix(in srgb,var(--accent) 7%,transparent)}
+#remove,#deletePlan,#cancelPlan,#cleanup,#deleteBook,#confirmDeleteBook,.danger.maibot-button{color:var(--maibot-destructive,#b33e38);border-color:currentColor}
+.tag{display:inline-block;font-size:12px;border-radius:22px;padding:2px 8px;margin:3px 5px 3px 0;background:color-mix(in srgb,var(--accent) 16%,var(--card))}
+.tag[data-level="0"]{background:color-mix(in srgb,#89949e 16%,var(--card))}
+.tag[data-level="2"]{background:color-mix(in srgb,#9584bf 26%,var(--card))}
+.tag[data-level="3"],.tag[data-state="blocked"]{background:color-mix(in srgb,#e87988 24%,var(--card))}
+.tag[data-state="scheduled"]{background:color-mix(in srgb,#6387a1 20%,var(--card))}
+.scores{margin:10px 0}.scores label{flex:1;min-width:90px}
+progress{accent-color:var(--accent);width:100%;height:9px}
+#connectionPanel:not([hidden]){display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 16px}
+#connectionPanel p{margin:0;overflow-wrap:anywhere}#connectionDetail:empty{display:none}
+#shelfCards{margin:12px 0;max-height:260px;overflow:auto}
+#shelfCards button{display:grid;gap:6px;flex:1 1 190px;text-align:left;min-width:0;overflow-wrap:anywhere}
+#shelfCards button[aria-pressed=true]{background:color-mix(in srgb,var(--accent) 12%,var(--card));color:inherit;border-color:var(--accent)}
+#bookNotes blockquote{border-left:3px solid var(--accent);margin:8px 0;padding:8px 12px;background:color-mix(in srgb,var(--accent) 8%,transparent)}
+#bookNotes p,#bookNotes blockquote{white-space:pre-wrap;overflow-wrap:anywhere}
 </style></head>
 <body class="maibot-page">
 <template id="editorTemplate">
@@ -28,7 +48,7 @@ dialog{top:calc(var(--maibot-viewport-top,0px) + 88px);bottom:auto;margin:0 auto
 <section id="connectionPanel" class="panel" hidden><strong>原生记忆连接</strong><p id="connectionState" role="status"></p><p id="connectionDetail" class="maibot-muted"></p><button id="checkMemory" class="maibot-button">重新检查连接</button></section>
 <details id="cityPanel" class="panel" hidden><summary>城市生活地点 · 搜索与收录</summary><p id="cityState" role="status"></p><p id="cityService" class="maibot-muted"></p><p class="maibot-muted">自主活动按需求搜索当地场所，收录后可在日程中选择。新地点与楼下街道之间预设 15 分钟模拟步行，可在「地点路线」中修改。</p><label>活动或地点需求（选填）<input id="cityActivity" class="maibot-input" placeholder="例如：湖边散步、咖啡馆、博物馆" aria-describedby="cityActivityHint"></label><p id="cityActivityHint" class="maibot-muted">留空时搜索适合日常休闲的公园、书店、咖啡馆；填写需求可查找其他场所。</p><label class="inline-checkbox"><input id="forceCityPlaces" type="checkbox">强制联网刷新（跳过缓存）</label><div class="actions"><button id="findCityPlaces" class="maibot-button">搜索并收录城市地点</button><button id="manualPlace" class="maibot-button">手动添加地点与路线</button></div></details>
 <section id="bookPanel" class="panel" hidden>
-<h2>我的书架</h2><p id="bookCapacity"></p><p class="maibot-muted">容量设置：插件配置 → 日程与成长 → 书架与阅读。归档书籍保留文件和进度，已有阅读日程继续执行。</p><p class="maibot-muted">上传书籍后，每次阅读从上次位置继续。阅读笔记会进入生活经历、对话与日记。</p>
+<h2>我的书架</h2><progress id="storageMeter" aria-label="书架存储用量"></progress><p id="bookCapacity"></p><p class="maibot-muted">容量设置：插件配置 → 日程与成长 → 书架与阅读。归档书籍保留文件和进度，已有阅读日程继续执行。</p><p class="maibot-muted">上传书籍后，每次阅读从上次位置继续。阅读笔记会进入生活经历、对话与日记。</p>
 <details><summary>上传书籍 · TXT / Markdown / EPUB</summary><div class="fields">
 <label>书籍文件（必选，容量见上方）<input id="bookFile" type="file" accept=".txt,.md,.epub"></label>
 <label>书名（选填，默认取文件名或 EPUB 书名）<input id="bookTitle" class="maibot-input"></label>
@@ -36,7 +56,7 @@ dialog{top:calc(var(--maibot-viewport-top,0px) + 88px);bottom:auto;margin:0 auto
 <button id="uploadBook" class="maibot-button">上传到书架</button><button id="cancelUpload" class="maibot-button" hidden>取消上传</button></details>
 <section id="pendingUploads" hidden><h3>未完成上传</h3><p>中断的文件可在这里清理，清理后重新选择文件上传。</p><div id="uploadRows"></div></section>
 <p id="bookStatus" role="status" aria-live="polite"></p>
-<div class="fields"><label>筛选书籍<select id="bookFilter" class="maibot-select"><option value="all">全部书籍</option><option value="reading">正在书架上</option><option value="archived">已归档</option><option value="finished">已读完</option></select></label><label>搜索书名或作者<input id="bookSearch" class="maibot-input" placeholder="输入关键词"></label></div><div class="fields"><label>选择书籍<select id="bookChoice" class="maibot-select"></select></label><label>阅读时长<select id="bookMinutes" class="maibot-select"><option value="15">15分钟</option><option value="30" selected>30分钟</option><option value="45">45分钟</option><option value="60">60分钟</option></select></label>
+<div class="fields"><label>筛选书籍<select id="bookFilter" class="maibot-select"><option value="all">全部书籍</option><option value="reading">正在书架上</option><option value="archived">已归档</option><option value="finished">已读完</option></select></label><label>搜索书名或作者<input id="bookSearch" class="maibot-input" placeholder="输入关键词"></label></div><div id="shelfCards"></div><div class="fields"><label>选择书籍<select id="bookChoice" class="maibot-select"></select></label><label>阅读时长<select id="bookMinutes" class="maibot-select"><option value="15">15分钟</option><option value="30" selected>30分钟</option><option value="45">45分钟</option><option value="60">60分钟</option></select></label>
 <label>阅读地点<select id="bookLocation" class="maibot-select"><option value="">当前地点</option></select></label><label>阅读开始时间（选填，留空先出行再阅读）<input id="bookStart" class="maibot-input" type="datetime-local"></label></div>
 <details><summary>章节与阅读起点</summary><div class="fields"><label>选择章节<select id="chapterChoice" class="maibot-select"></select></label></div><p id="chapterPreview" class="muted"></p><div class="actions"><button id="prevChapter" class="maibot-button">上一页</button><span id="chapterPage"></span><button id="nextChapter" class="maibot-button">下一页</button><button id="seekBook" class="maibot-button">从这里读</button><button id="skipBook" class="maibot-button">跳过当前章</button></div><p class="muted">立即换读与跳章沿用当前阅读的剩余时间。设为下次读物会在后续规划时使用。</p></details>
 <div class="actions"><button id="selectBook" class="maibot-button">设为下次读物</button><button id="switchBook" class="maibot-button">立即换读</button><button id="scheduleBook" class="maibot-button">安排阅读日程</button><button id="refreshBooks" class="maibot-button">刷新书架</button><button id="retryBook" class="maibot-button" hidden>重试阅读</button></div>
@@ -105,6 +125,12 @@ const schemas={
  thread:{label:'跟进话题',save:'thread',id:'thread_id',fields:[['title','话题','text',''],['context','具体内容','textarea',''],['due_at','跟进时间（必填）','datetime-local',''],['expires_at','截止时间（选填，默认24小时后）','datetime-local',''],['session_id','所属聊天流','chats','']]}
 };
 let chatChoices=[];let data={records:[],profiles:[],places:[]},selected=null,category='profile';
+function readable(value){
+ if(Array.isArray(value))return value.map(readable).join('、')||'暂无';
+ if(!value||typeof value!=='object')return typeof value==='boolean'?(value?'是':'否'):String(value??'');
+ const names={name:'姓名',user_id:'用户',session_id:'聊天流',relationship:'关系',notes:'备注',summary:'摘要',title:'标题',location:'地点',source:'来源',at:'时间',reason:'原因',intimacy:'亲密等级',birthday:'生日',calendar:'历法',month:'月',day:'日',description:'说明',kind:'类型',status:'状态',content:'内容'};
+ return Object.entries(value).map(([k,v])=>(names[k]||k)+'：'+readable(v)).join('\n')||'暂无';
+}
 function message(text){$('status').textContent=text}
 function labelFor(row){return row.person ? `${row.person} · ${row.title}` : row.name||row.title||row.summary||`${row.origin} → ${row.destination}`}
 async function edit(row){
@@ -126,7 +152,19 @@ async function edit(row){
   }else{input=document.createElement(type==='textarea'?'textarea':'input');if(type!=='textarea')input.type=type;input.className='maibot-input'}
   input.name=name;input.id='field_'+name;if(type==='datetime-local'&&value)value=String(value).slice(0,16);
   if(type==='weekdays'){for(const option of input.options)option.selected=String(value).split(',').includes(option.value)}else if(type==='checkbox')input.checked=Boolean(value);else if(value!==''||input.tagName!=='SELECT')input.value=String(value);
-  wrapper.append(input);$('fields').append(wrapper);
+  wrapper.append(input);
+  if(type==='weekdays'){
+   input.hidden=true;wrapper.className='wide';
+   const week=document.createElement('span');week.className='week';
+   for(const option of input.options){
+    const day=document.createElement('button');day.type='button';day.className='maibot-button';day.textContent=option.text;
+    day.setAttribute('aria-pressed',option.selected);
+    day.onclick=()=>{option.selected=!option.selected;day.setAttribute('aria-pressed',option.selected)};
+    week.append(day);
+   }
+   wrapper.append(week);
+  }
+  $('fields').append(wrapper);
  }
  if(category==='routine'){
   const frequency=$('field_frequency');
@@ -141,13 +179,21 @@ async function edit(row){
  }
  if(category==='profile'){
   const hint=document.createElement('p');hint.className='maibot-muted wide';$('fields').append(hint);
+  if(row?.interaction){
+   const scores=document.createElement('div');scores.className='scores wide';
+   for(const [k,title] of [['familiarity','熟悉'],['trust','信任'],['closeness','亲近']]){
+    const label=document.createElement('label'),bar=document.createElement('progress');bar.max=100;bar.value=row.interaction[k];
+    label.textContent=title+' '+Math.round(bar.value);label.append(bar);scores.append(label);
+   }
+   $('fields').append(scores);
+  }
   const update=()=>{const auto=$('field_intimacy_mode').value==='auto';$('field_intimacy').disabled=auto;$('field_relationship').disabled=auto;hint.textContent=auto?'亲密等级和关系状态由模型根据画像与互动判断，保存后显示结果。':'选择亲密等级和关系状态，保存后使用你的设置。'};
   $('field_intimacy_mode').onchange=update;update();$('openDates').disabled=!row;$('openDates').textContent=row?'管理'+row.name+'的生日与纪念日':'保存个人资料后添加生日与纪念日';
  }
  $('cancelPlan').hidden=category!=='plan'||!row||!['scheduled','active','paused','blocked','awaiting_confirmation'].includes(row.status);
  $('deletePlan').hidden=category!=='plan'||row?.status!=='cancelled';
  $('remove').hidden=!row||!schema.remove;$('save').disabled=Boolean(schema.editOnly&&!row);$('new').disabled=Boolean(schema.editOnly&&category!=='plan');if(category==='plan'&&row){$('save').disabled=['cancelled','awaiting_confirmation'].includes(row.status);for(const input of $('fields').querySelectorAll('input,select'))input.disabled=$('save').disabled}
- $('details').textContent=row?.source_url?`地点来源：${row.source_url}\n收录时间：${row.retrieved_at}`:row?.next_date?`下一次：${row.next_date} · 还有 ${row.days_left} 天`:row?.details?JSON.stringify(row.details,null,2):'';
+ $('details').textContent=row?.source_url?`地点来源：${row.source_url}\n收录时间：${row.retrieved_at}`:row?.next_date?`下一次：${row.next_date} · 还有 ${row.days_left} 天`:row?.details?readable(row.details):'';
  for(const button of $('records').children)button.setAttribute('aria-pressed',String(button.dataset.id===row?.id));
  if(category==='experience'){$('keepExperience').disabled=!row||Boolean(row.keep);$('releaseExperience').disabled=!row||!row.keep;$('details').textContent+=(row?'\n保留方式：'+(row.keep?'长期保留':row.importance>=7?'重要经历长期保留':'按数据保留规则'):'')}
  if(row){const key={plan:'plan',routine:'rule',experience:'record',thread:'thread',place:'place',route:'route'}[category];if(key)viewSelection[key]=row;}
@@ -155,11 +201,22 @@ async function edit(row){
  if(category==='profile'&&row?.person_id&&data.memory_enabled)await loadPerson();
 }
 async function refresh(keepId=''){
+ for(const tab of document.querySelectorAll('button[data-category]'))tab.setAttribute('aria-pressed',tab.dataset.category===category);
  data=await maibot.query('records',{category,query:$('query').value,page:editorPage,record_id:keepId});
  editorPage=data.pagination.page;
  renderPager($('recordPages'),data.pagination,async page=>{editorPage=page;await refresh()});$('records').replaceChildren();$('count').textContent=`${schemas[category].label} · ${data.total} 条`;
  for(const row of data.records){const button=document.createElement('button');button.type='button';button.className='maibot-button record';button.dataset.id=row.id;const title=document.createElement('span');title.className='record-title';title.textContent=labelFor(row);button.append(title);
- const hint=document.createElement('small');hint.textContent=category==='plan'?`${({scheduled:'未开始',active:'进行中',paused:'已暂停',blocked:'需要调整',awaiting_confirmation:'等待确认',cancelled:'已取消'})[row.status]} · ${row.start.replace('T',' ').slice(0,16)}`:row.next_date?`${row.calendar_label} ${row.date_label} · ${row.next_date}`:category==='profile'?`${row.relationship||'普通关系'} · ${['普通','熟悉','亲近','亲密'][row.effective_intimacy??row.intimacy??0]} · ${row.relationship_reason||'按当前设置'}`:row.session_id||row.description||row.id;button.append(hint);button.onclick=()=>run(()=>edit(row));$('records').append(button)}
+ const hint=document.createElement('small');hint.textContent=category==='plan'?`${({scheduled:'未开始',active:'进行中',paused:'已暂停',blocked:'需要调整',awaiting_confirmation:'等待确认',cancelled:'已取消'})[row.status]} · ${row.start.replace('T',' ').slice(0,16)}`:row.next_date?`${row.calendar_label} ${row.date_label} · ${row.next_date}`:category==='profile'?`${row.relationship||'普通关系'} · ${['普通','熟悉','亲近','亲密'][row.effective_intimacy??row.intimacy??0]} · ${row.relationship_reason||'按当前设置'}`:row.session_id||row.description||row.id;if(row.next_date||category==='profile'||category==='plan'){
+  const badge=document.createElement('span');badge.className='tag';
+  badge.textContent=row.next_date?(row.days_left===0?'今天':row.days_left+' 天后'):hint.textContent.split(' · ').slice(0,category==='profile'?2:1).join(' · ');
+  if(row.next_date){
+   const calendar=document.createElement('span');calendar.className='tag';calendar.textContent=row.calendar_label;
+   button.append(calendar);hint.textContent=row.date_label+' · '+row.next_date;
+  }else hint.textContent=hint.textContent.slice(badge.textContent.length+3);
+  if(category==='profile')badge.dataset.level=row.effective_intimacy??row.intimacy??0;
+  if(category==='plan')badge.dataset.state=row.status;
+  button.append(badge);
+ }button.append(hint);button.onclick=()=>run(()=>edit(row));$('records').append(button)}
  if(!data.records.length){const p=document.createElement('p');p.className='empty';p.textContent='这里还没有记录，可以先新建一条。';$('records').append(p)}
  await edit(data.records.find(row=>row.id===keepId)||null);
 }
@@ -226,8 +283,8 @@ async function reviewed(action,payload){
   if(record.status==='待确认'){
    const accept=await new Promise(resolve=>{const dialog=document.createElement('dialog');dialog.style.maxWidth='680px';
     const header=document.createElement('header');header.className='dialog-header';const title=document.createElement('h2');title.textContent='这次修改存在冲突';const close=document.createElement('button');close.className='maibot-button';close.textContent='关闭';close.onclick=()=>{dialog.close();dialog.remove();resolve(false)};header.append(title,close);dialog.append(header);
-    for(const [label,content] of [['冲突原因',record.conflicts.join('\n')],['已有记录',JSON.stringify(record.existing,null,2)],['拟写入内容',JSON.stringify(record.proposed||record.payload,null,2)]]){const h=document.createElement('h3');h.textContent=label;const pre=document.createElement('pre');pre.textContent=content;dialog.append(h,pre)}
-    for(const [text,answer] of [['取消，返回修改',false],['强制写入',true]]){const b=document.createElement('button');b.className='maibot-button';b.textContent=text;b.onclick=()=>{dialog.close();dialog.remove();resolve(answer)};dialog.append(b)}
+    for(const [label,content] of [['冲突原因',record.conflicts.join('\n')],['已有记录',readable(record.existing)],['拟写入内容',readable(record.proposed||record.payload)]]){const h=document.createElement('h3');h.textContent=label;const pre=document.createElement('pre');pre.textContent=content;dialog.append(h,pre)}
+    for(const [text,answer] of [['取消，返回修改',false],['强制写入',true]]){const b=document.createElement('button');b.className='maibot-button';if(answer)b.classList.add('danger');b.textContent=text;b.onclick=()=>{dialog.close();dialog.remove();resolve(answer)};dialog.append(b)}
     dialog.oncancel=e=>{e.preventDefault();dialog.close();dialog.remove();resolve(false)};document.body.append(dialog);dialog.showModal();});
    show(accept?'正在写入已确认的修改…':'正在取消修改…');await maibot.action('decide',{review_id,accept})
   }
@@ -395,6 +452,10 @@ function drawView(host){
    const wrap=document.createElement('div');wrap.className='view-table';const table=document.createElement('table');table.className='maibot-table';table.style.width='100%';
    const head=table.createTHead().insertRow();for(const column of item.columns){const th=document.createElement('th');th.textContent=column.label;head.append(th)}
    for(const row of valueOf(item.value)||[]){const tr=table.insertRow();for(const column of item.columns){const td=tr.insertCell();td.textContent=String(row[column.field]??'');td.style.padding='8px'}
+    if(item.selection||item.detail){
+     tr.tabIndex=0;tr.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();tr.click()}};
+     const selected=viewSelection[item.selection];tr.setAttribute('aria-selected',String(selected===row||!!row.id&&selected?.id===row.id));
+    }
     tr.onclick=()=>run(async()=>{if(item.selection)viewSelection[item.selection]=row;const target={plan:'plan',rule:'routine',record:'experience',thread:'thread',place:'place',route:'route'}[item.selection];if(target&&pageMeta.categories.includes(target)){category=target;$('category').value=target;$('query').value='';await refresh(row.id)}if(item.selection)viewSelection[item.selection]=row;drawView(host);
      if(item.detail)await showDetail(findDialog(pageMeta.view.content,item.detail),row)
     });
@@ -412,18 +473,18 @@ function drawView(host){
  for(const item of pageMeta.view.content)draw(item,host);
 }
 
-async function showMemoryConnection(){
+async function showMemoryConnection(expand=false){
  const result=await (id==='records'?maibot.query('record_support',{section:'memory'}):maibot.query('memory_connection'));
  $('connectionState').textContent=`${result.status} · ${result.address}`;
  $('connectionState').style.color=result.status==='已连接'?'var(--maibot-success,#21834b)':result.status==='连接失败'?'var(--maibot-destructive,#ba3636)':'';
- $('connectionDetail').textContent=[result.checked_at?`检查时间：${result.checked_at}`:'',result.error].filter(Boolean).join(' · ');
+ $('connectionDetail').hidden=!expand&&!result.error&&result.status==='已连接';$('connectionDetail').textContent=[result.checked_at?`检查时间：${result.checked_at}`:'',result.error].filter(Boolean).join(' · ');
  $('checkMemory').disabled=['检查中','未启用'].includes(result.status);
  return result;
 }
 async function checkMemory(){
  $('checkMemory').disabled=true;$('connectionState').textContent='正在检查原生记忆连接…';
  await maibot.action('check_memory',{});
- while((await showMemoryConnection()).status==='检查中')await new Promise(resolve=>setTimeout(resolve,1200));
+ while((await showMemoryConnection(true)).status==='检查中')await new Promise(resolve=>setTimeout(resolve,1200));
 }
 async function showCityPlaces(){
  const result=await maibot.query('place_discovery');
@@ -466,10 +527,14 @@ function renderBook(){
  }else{$('bookInfo').textContent='当前没有符合条件的书籍。';$('editBookTitle').value='';$('editBookAuthor').value='';$('editBookTitle').dataset.book=''}
  const opened=new Set(Array.from($('bookNotes').querySelectorAll('details[open]'),x=>x.dataset.note));
  $('bookNotes').replaceChildren();
- for(const n of shelf.notes){const box=document.createElement('details');box.dataset.note=n.id;box.open=opened.has(n.id);const heading=document.createElement('summary'),body=document.createElement('pre');heading.textContent=`${n.book_title} · ${n.chapter_title} · ${n.finished_at.replace('T',' ').slice(0,19)}`;body.textContent=`地点：${n.location||'未记录'}\n内容：${n.summary}\n原文：${n.quote}\n感想：${n.thoughts}\n读后问题：${n.question||'暂无'}`;box.append(heading,body);$('bookNotes').append(box)}
+ for(const n of shelf.notes){const box=document.createElement('details');box.dataset.note=n.id;box.open=opened.has(n.id);const heading=document.createElement('summary'),body=document.createElement('div');heading.textContent=`${n.book_title} · ${n.chapter_title} · ${n.finished_at.replace('T',' ').slice(0,19)}`;for(const [title,value] of [['地点',n.location],['内容',n.summary],['原文',n.quote],['感想',n.thoughts],['疑问',n.question]]){
+  if(!value)continue;
+  const part=document.createElement(title==='原文'?'blockquote':'p'),tag=document.createElement('span');
+  tag.className='tag';tag.textContent=title;part.append(tag,value);body.append(part);
+ }box.append(heading,body);$('bookNotes').append(box)}
  if(!shelf.notes.length)$('bookNotes').textContent='阅读日程完成后，笔记会显示在这里。';
  $('notesPage').textContent=`第 ${notePage+1} 页 · 共 ${shelf.notes_total} 条`;$('prevNotes').disabled=notePage===0;$('nextNotes').disabled=(notePage+1)*10>=shelf.notes_total;
- const c=shelf.capacity;$('bookCapacity').textContent=`书籍 ${c.count}/${c.max_books} 本 · 文件 ${c.used_bytes<1048576?(c.used_bytes/1024).toFixed(1)+" KB":(c.used_bytes/1048576).toFixed(2)+" MB"} / ${c.storage_mb} MB · 单本上限 ${c.max_file_mb} MB · 磁盘剩余 ${(c.free_bytes/1073741824).toFixed(2)} GB · 每次正文最多 ${c.reading_chars} 字 · 对话书架信息最多 ${c.context_chars} 字符`;
+ const c=shelf.capacity;$('storageMeter').max=c.storage_mb*1048576;$('storageMeter').value=c.used_bytes;$('bookCapacity').textContent=`书籍 ${c.count}/${c.max_books} 本 · 文件 ${c.used_bytes<1048576?(c.used_bytes/1024).toFixed(1)+" KB":(c.used_bytes/1048576).toFixed(2)+" MB"} / ${c.storage_mb} MB · 单本上限 ${c.max_file_mb} MB · 磁盘剩余 ${(c.free_bytes/1073741824).toFixed(2)} GB · 每次正文最多 ${c.reading_chars} 字 · 对话书架信息最多 ${c.context_chars} 字符`;
 }
 async function showBooks(prefer=''){
  let selected=prefer||$('bookChoice').value;
@@ -483,6 +548,14 @@ async function showBooks(prefer=''){
  if(list.some(b=>b.id===selected))$('bookChoice').value=selected;else if(list.some(b=>b.id===shelf.current_book))$('bookChoice').value=shelf.current_book;
  if($('notesScope').value==='selected'&&$('bookChoice').value!==selected){notePage=0;const data=await maibot.query('books',{book_id:$('bookChoice').value,page:0});shelf.notes=data.notes;shelf.notes_total=data.notes_total}
  if($('notesScope').value==='selected'&&!$('bookChoice').value){shelf.notes=[];shelf.notes_total=0}
+ $('shelfCards').replaceChildren();
+ for(const b of list){
+  const card=document.createElement('button'),bar=document.createElement('progress'),status=document.createElement('small');
+  card.className='maibot-button';card.type='button';card.textContent=b.title;card.setAttribute('aria-pressed',b.id===$('bookChoice').value);
+  bar.max=Math.max(1,b.characters);bar.value=b.read_characters;status.className='tag';
+  status.textContent=(b.archived?'已归档':b.status)+' · '+Math.round(bar.position*100)+'%';
+  card.append(status,bar);card.onclick=()=>{$('bookChoice').value=b.id;$('bookChoice').onchange()};$('shelfCards').append(card);
+ }
  renderBook();renderUploads();await showChapters();
 }
 let chapterPage=0,chapterBook='',chapterRows=[];
@@ -566,7 +639,7 @@ $('heading').textContent=pageMeta.title;$('intro').textContent='选中记录即�
 for(const key of pageMeta.categories)$('category').add(new Option(schemas[key].label,key));
 if(maibot.page.id==='anniversaries'){
  const tabs=document.createElement('div');tabs.className='toolbar';
- for(const key of pageMeta.categories){const button=document.createElement('button');button.className='maibot-button';button.textContent=schemas[key].label;button.onclick=()=>run(async()=>{category=key;$('category').value=key;$('query').value='';editorPage=1;await refresh()});tabs.append(button)}
+ for(const key of pageMeta.categories){const button=document.createElement('button');button.className='maibot-button';button.dataset.category=key;button.textContent=schemas[key].label;button.onclick=()=>run(async()=>{category=key;$('category').value=key;$('query').value='';editorPage=1;await refresh()});tabs.append(button)}
  $('category').hidden=true;document.querySelector('.toolbar').before(tabs);
 } 
 if(maibot.page.id==='books'){$('bookPanel').hidden=false;await showBooks();setInterval(()=>showBooks().catch(e=>{$('bookStatus').textContent=e.message}),15000)}
