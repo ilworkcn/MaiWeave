@@ -299,7 +299,7 @@ function paintChart(){
    if(!Number.isFinite(r[k])){pen='M';return}
    const h=y(k,r[k]);
    path+=pen+slots[i]+' '+h;pen='L';
-   dots+=`<circle cx="${slots[i]}" cy="${h}" r="2.6"/>`;
+   dots+=`<circle cx="${slots[i]}" cy="${h}" r="${rows.length>24?1.5:2.6}"/>`;
   });
   pieces.push(`<g stroke="${metrics[k][1]}"><path class="trace" d="${path}"/>${dots}</g>`);
  }

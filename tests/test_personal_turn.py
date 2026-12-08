@@ -175,3 +175,36 @@ async def test_failed_research_releases_activity(plugin):
             await p.world.process(now + timedelta(minutes=n))
     assert p.store.get("research_task", item["id"])["status"] == "无资料"
     assert (await p.world.exploration_status(now))["used"] == 1
+
+
+@pytest.mark.parametrize("mode", ["自然交流", "主动表达"])
+async def test_free_state_allows_personal_turn(plugin, monkeypatch, mode):
+    now = private(plugin, monkeypatch)
+    plugin.config.proactive.mode = mode
+    with plugin.store.db:
+        plugin.store.put("person_state", dict(id="qq:alice", session_id="chat-a", status="空闲", activity={},
+                         said_at=now.isoformat(), expires_at=(now + timedelta(hours=2)).isoformat()))
+    await plugin.living.share(now)
+    assert [r.get("personal") for r in plugin.store.all("share_receipt")] == ["问近况"]
+
+
+async def test_old_failed_research_and_skipped_cooldown(plugin):
+    p = plugin
+    now = web(p)
+    item = plan(p, now, True)
+    at = now + timedelta(minutes=21)
+    p.engine.advance(at)
+    with p.store.db:
+        p.store.put("research_task", dict(id="skip", autonomous=True, status="无资料", attempts=0, at=now.isoformat()))
+        p.store.put("research_task", dict(id=item["id"], autonomous=True, status="失败", attempts=3,
+                    at=(now-timedelta(hours=5)).isoformat(), error="超时"))
+    world = type(p.world)(p.engine, p.ctx, p.config)
+    status = await world.exploration_status(now)
+    assert status["used"] == 1 and "下次可检索" not in status["reason"]
+    assert p.store.get("research_task", item["id"])["status"] == "无资料"
+    p.ctx.llm.generate.return_value = {"success": True, "response":
+        '{"activity":"学习做饭","subject":"土豆饼","summary":"想了想做土豆饼的步骤","details":{"感想":"有点想动手试试"},'
+        '"enjoyment":2,"importance":4,"score_reason":"感兴趣","completed":true}'}
+    await p.continuity.process(at)
+    assert "禁止编造" in p.ctx.llm.generate.call_args.args[0]
+    assert p.store.get("plan", item["id"])["activity_label"] == "学习做饭"

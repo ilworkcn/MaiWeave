@@ -81,7 +81,10 @@ class World:
         self.engine, self.ctx, self.config = engine, context, config
         with engine.store.db:
             for task in engine.store.all("research_task"):
-                if task["status"] in {"检索中", "阅读网页"}:
+                if task["status"] == "失败" and task.get("attempts", 0) >= 3:
+                    task.update(status="无资料", retry_at="")
+                    engine.store.put("research_task", task)
+                elif task["status"] in {"检索中", "阅读网页"}:
                     task.update(status="无资料" if task["attempts"] >= 3 else "失败", error="上次检索随插件停止中断", retry_at="")
                     engine.store.put("research_task", task)
         self.host_config_path = Path.cwd() / "config" / "model_config.toml"

@@ -147,3 +147,16 @@ async def test_late_reply_expires(plugin):
     g.planned("a", reply(), at, False)
     assert await g.defer_sleep(at + timedelta(seconds=100))
     assert not await g.defer_sleep(at + timedelta(minutes=3))
+
+
+async def test_last_message_after_bedtime_between_checks(plugin):
+    at = (await prepare(plugin)).replace(hour=23, minute=0)
+    plugin.config.proactive.mode = "自然交流"
+    g = plugin.living.greetings
+    g.received("a", "今天真开心", at)
+    assert await g.defer_sleep(at)
+    g.received("a", "我也这么觉得", at + timedelta(minutes=1))
+    later = at + timedelta(minutes=11)
+    assert await g.defer_sleep(later)
+    await g.defer_sleep(later + timedelta(seconds=30))
+    plugin.ctx.maisaka.proactive.trigger.assert_awaited_once()

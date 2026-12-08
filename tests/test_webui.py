@@ -54,7 +54,7 @@ async def test_energy_and_mood_share_sample_times(plugin):
     overview = await plugin.ui_overview()
     points = overview["energy_trend"]
     assert all(p["stress"] == 2 * p["energy"] / 3 and p["hunger"] == p["energy"] / 2 for p in points)
-    assert len(points) == 13 and len(overview["history"]) == 144
+    assert len(points) == 48 and len(overview["history"]) == 144
     assert [p["energy"] for p in points] == sorted(p["energy"] for p in points)
     assert points[0]["energy"] == 0 and points[-1]["energy"] == 71.5
     assert all(p["mood"] == 50 - 2 * p["energy"] for p in points)

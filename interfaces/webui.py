@@ -519,8 +519,8 @@ class WebUI:
         history = sorted(self.store.all("state_history"), key=lambda r: r["at"])[-144:]
         since = now - timedelta(hours=24)
         trend = [r for r in history if since <= self.engine.time(r["at"]) <= now]
-        if len(trend) > 13:
-            trend = [trend[round(i * (len(trend) - 1) / 12)] for i in range(13)]
+        if len(trend) > 48:
+            trend = [trend[round(i * (len(trend) - 1) / 47)] for i in range(48)]
         return {"state": state, "activity": current["title"] if current else "空闲", "travel": travel,
                 "planning_latest": (f"{latest['at']} · {latest['title']} · {latest['source']} · "
                                     f"{latest['place']} · {latest['minutes']} 分钟" if latest else "暂无自主安排"),

@@ -1286,7 +1286,7 @@ class Living:
                 greeting = None
             candidates, recipient = [], None
             personal = None
-            if ordinary_hours and not notices and not presence and not tired and (not current or current["kind"] in {"rest", "leisure"}):
+            if ordinary_hours and not notices and not hold and not tired and (not current or current["kind"] in {"rest", "leisure"}):
                 personal = self.receipts.personal_turn(session, now, not event)
             if ordinary_hours and not notices and (available or personal):
                 try:
@@ -1377,7 +1377,7 @@ class Living:
 
                 def still_waiting():
                     return (self.receipts.personal_turn(session, now, not event) == personal
-                            and not self.presence.targets(session, now))
+                            and all(r["status"] == "空闲" for r in self.presence.targets(session, now)))
 
                 if not still_waiting():
                     continue

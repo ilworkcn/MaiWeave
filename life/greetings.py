@@ -39,7 +39,10 @@ class Greetings:
         sessions[session] = {"at": now.isoformat(), "bye": bool(says_goodnight(text))}
         if len(sessions) > 16:
             del sessions[next(iter(sessions))]
-        row.pop("deferred", None)
+        if now >= self.engine.time(row["night"]):
+            row["deferred"] = session
+        else:
+            row.pop("deferred", None)
         with self.store.db:
             self.store.put("runtime", row)
             # 回家路上已经排好自动睡眠，保留原行程，到家先放下东西再判断是否入睡。
