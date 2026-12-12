@@ -105,15 +105,40 @@
 
 麦麦的一天按精力、心情、天气、钱包和之前的经历往下走。做饭发现调料快用完，下次出门可以顺路买；散步看到想逛的小店，会记着找时间再去；上班受了委屈心情会压低一阵，下班跟熟人聊完、被安慰到了才会慢慢缓过来。
 
-23:42，麦麦已经睡了。打开 WebUI「此刻生活」，地图上还能看到她明早 8:42 出门去公司的路线。右边列着最近的收支和影响她心情的小事，往下翻，还能对照一天的活动看**精力、心情、压力、饥饿四条曲线**。
-
-<p align="center">
-  <a href="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/life-overview.png"><img src="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/life-overview.png" width="800" alt="麦麦已在住处入睡，夜间地图标出明早去公司的路线，下方展示当天日程和四条状态曲线"></a>
-</p>
-
 - **有自己的身份和开销**：可以给她设初二学生、在读博士或自由译者，留空时首次运行从人设读取并生成周排班。坐公交扣车费，做完班次领工钱，按月交房租杂费；手头紧时可以在私聊借生活费，领了工钱按先后还上并回来报信。
 - **靠真实资料，不凭空胡编**：天气（Open-Meteo / 心知天气）、城市地点、书架正文和联网检索都有明确出处。学习和休闲涉及具体作品、展览或菜谱时可以顺手查资料；没查到资料就只写过程和感受，不瞎编章节、台词或数据。
 - **把一天写进日记，也能发到空间**：每天整理当天经历写第一人称日记，还能整理成随笔和配图，预览修改后手动或自动发到 QQ 空间（需搭配 MaiBot OneBot 适配器与 SnowLuma 或 NapCat）。[查看空间发布步骤 →](docs/使用手册.md#日记发空间)
+
+### 🥣 九点到公司，几点出门？
+
+昨天没补齐的发票，麦麦改到今天 **09:00** 去公司补交。从住处走到楼下街道要 3 分钟，再到公司要 15 分钟，她 **08:42** 就出门了。
+
+<p align="center">
+  <sub>「此刻生活」实机演示 · 示例日程</sub><br>
+  <a href="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/life-overview.webp"><img src="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/life-overview.webp" width="800" alt="08:43，麦麦出门 1 分钟，地图标出到公司还要走 17 分钟，最近收支里有 8 虚拟元的早餐"></a>
+</p>
+
+<table>
+  <tr>
+    <th width="60%">🥟 吃过早饭，肚子还饿吗？</th>
+    <th width="40%">🗓️ 这件事原来安排在哪天？</th>
+  </tr>
+  <tr>
+    <td align="center"><a href="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/life-trend.webp"><img src="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/life-trend.webp" width="468" alt="08:00，麦麦在读《朝花夕拾》，饥饿值从早餐时的 54 降到 1。图中可对照精力、心情、压力和饥饿的变化。"></a></td>
+    <td align="center"><a href="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/life-reschedule.webp"><img src="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/life-reschedule.webp" width="294" alt="补交发票的工作从 12 月 12 日 14:44 改到 12 月 13 日 09:00，详情保留了原先的打算和改期记录"></a></td>
+  </tr>
+</table>
+
+### 📚 周五的换书会，周一就开始忙了
+
+周一拟通知，周二登记同事带来的书，周三分类编目，周四布置换书角。到了周五，麦麦午休时还在跟同事聊想换哪本书。周末就换个节奏，去公园拍松枝上的霜，再到图书馆找沈从文的散文集。
+
+打开「日程与作息」里的**一周安排**，可以按周翻看日程，点开一项就能看到具体时间、地点和安排缘由。
+
+<p align="center">
+  <sub>「一周安排」实机演示 · 示例日程</sub><br>
+  <a href="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/life-week.webp"><img src="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/life-week.webp" width="800" alt="12 月 14 日至 20 日的一周安排，工作日筹备换书会，周末和朋友见面、去图书馆找书"></a>
+</p>
 
 ### 💞 越处越亲近，会有什么不同？
 
