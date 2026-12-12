@@ -1,6 +1,7 @@
 """自主活动与主动交流，复用 MaiBot 模型和发言机制。"""
 
 import asyncio
+import time
 import json
 import math
 import re
@@ -18,6 +19,7 @@ from .greetings import Greetings, says_goodnight
 from .presence import Presence
 from ..core.models import tool_plan
 from ..integrations.usage import generate
+from ..integrations.memory import share_deadline
 from ..integrations.chat_context import brief, select_fields
 from ..integrations.share_receipts import ShareReceipts, short_reply
 from ..integrations.life_images import only_picture
@@ -36,12 +38,16 @@ def next_bedtime(config, now):
 
 
 class Living:
+    share_memory_seconds = 5
+
     def __init__(self, engine: LifeEngine, context, config: MaiWeaveConfig, spatial, rhythm, world, continuity, memory):
         self.engine = engine
         self.ctx = context
         self.config = config
         self.spatial, self.rhythm, self.world = spatial, rhythm, world
         self.memory = memory
+        self.memory_failures = 0
+        self.memory_retry_at = 0
         self.continuity = continuity
         self.share_decisions = deque(maxlen=10)
         self.receipts = ShareReceipts(engine.store, context, engine, config)
@@ -1037,7 +1043,12 @@ class Living:
         return result
 
     async def share_recipient(self, session, topic):
-        """按接收聊天流读取人物画像和相关记忆，供本次分享判断使用。"""
+        result, person = await self.local_recipient(session)
+        await self.add_share_memory(result, person, session, topic)
+        return result
+
+    async def local_recipient(self, session):
+        person = ""
         streams = await self.ctx.chat.get_all_streams(platform="all_platforms")
         stream = next((item for item in streams if item["stream_id"] == session), {})
         group = bool(stream.get("group_id") or stream.get("is_group_session"))
@@ -1058,12 +1069,32 @@ class Living:
             relation = self.engine.relationship(session, user)
             result["有效亲密度"] = self.intimacy(session, user, person_id=person)
             result["本聊天互动"] = {key: relation[key] for key in ("familiarity", "trust", "closeness")}
-            if self.config.memory.enabled:
-                native = await self.memory.person_profile(person)
-                result["原生人物画像"] = native.get("profile_text") or "兴趣与关系资料尚未记录"
-        if self.config.memory.enabled and topic:
-            result["当前聊天相关记忆"] = await self.share_memories(session, topic)
-        return result
+        return result, person
+
+    async def add_share_memory(self, result, person, session, topic):
+        """画像与话题检索共用等待时间，保留已取得的资料。"""
+        if not self.config.memory.enabled or not (person or topic) or time.monotonic() < self.memory_retry_at:
+            return True
+        token = share_deadline.set(time.monotonic() + self.share_memory_seconds)
+        try:
+            async with asyncio.timeout(self.share_memory_seconds):
+                if person:
+                    native = await self.memory.person_profile(person)
+                    result["原生人物画像"] = native.get("profile_text") or "兴趣与关系资料尚未记录"
+                if topic:
+                    result["当前聊天相关记忆"] = await self.share_memories(session, topic)
+        except (OSError, RuntimeError, ValueError, KeyError, TypeError, AttributeError) as error:
+            self.memory_failures += 1
+            if self.memory_failures >= 3:
+                self.memory_retry_at = time.monotonic() + 300
+            self.ctx.logger.warning("主动交流读取原生记忆失败（%s），沿用已有资料%s", type(error).__name__,
+                                    "，暂停自动读取 5 分钟" if self.memory_failures >= 3 else "")
+            return False
+        else:
+            self.memory_failures = self.memory_retry_at = 0
+            return True
+        finally:
+            share_deadline.reset(token)
 
     async def share_memories(self, session, topic):
         recalled = await self.memory.query(topic[:200], session)
@@ -1290,13 +1321,14 @@ class Living:
                 personal = self.receipts.personal_turn(session, now, not event)
             if ordinary_hours and not notices and (available or personal):
                 try:
-                    recipient = await self.share_recipient(session, "")
+                    recipient, person = await self.local_recipient(session)
                     candidates = self.share_candidates(available, session, now, recipient)
                     if recipient["场景"] != "私聊" or recipient.get("有效亲密度", 0) < 2 or (
                             candidates and personal and personal[0] == "问近况"):
                         personal = None
-                    if candidates and not personal and self.config.memory.enabled:
-                        recipient["当前聊天相关记忆"] = await self.share_memories(session, "；".join(item["summary"][:60] for item in candidates))
+                    topic = "" if personal else "；".join(item["summary"][:60] for item in candidates)
+                    if (personal or candidates) and not await self.add_share_memory(recipient, person, session, topic):
+                        record("沿用已有资料", "原生记忆读取失败，结合关系和近期聊天继续判断", session, score)
                 except (OSError, RuntimeError, ValueError) as error:
                     record("读取失败", f"分享对象资料读取失败：{error}", session, score)
                     self.ctx.logger.exception("主动分享对象资料读取失败：%s", session)

@@ -58,8 +58,8 @@ async def test_manual_native_profile_and_lookup_error(plugin):
     plugin.memory.person_profile.return_value = {"profile_text": "喜欢看鸟", "has_manual_override": True}
     assert (await plugin.living.share_recipient("chat-a", "散步"))["原生人物画像"] == "喜欢看鸟"
     plugin.memory.query.return_value = {"success": False, "error": "检索异常"}
-    with pytest.raises(RuntimeError, match="检索异常"):
-        await plugin.living.share_recipient("chat-a", "读书")
+    result = await plugin.living.share_recipient("chat-a", "读书")
+    assert result["原生人物画像"] == "喜欢看鸟" and "当前聊天相关记忆" not in result
 
 
 @pytest.mark.parametrize("mode", ["自然交流", "主动表达"])
@@ -110,11 +110,12 @@ async def test_memory_failure_preserves_other_chat_reminder(plugin, monkeypatch,
     target.side_effect = RuntimeError("原生记忆读取失败")
     plugin.engine.create_plan(PlanInput(title="一起散步", participants=["乙"], start=(now+timedelta(minutes=10)).isoformat(), end=(now+timedelta(minutes=40)).isoformat()), "chat-b", now)
     await plugin.living.share(now)
-    assert not plugin.living.receipts.sent_times("chat-a", now.tzinfo)
-    assert not plugin.store.find("sharing", "chat-a")
+    if failure == "画像":
+        plugin.memory.query.assert_not_awaited()
     assert any(r["session"] == "chat-a" and "读取失败" in r["reason"] for r in plugin.living.share_decisions)
-    receipt, = plugin.store.all("share_receipt")
-    assert receipt["session"] == "chat-b" and receipt["notice"]
+    ordinary, reminder = plugin.store.all("share_receipt")
+    assert ordinary["session"] == "chat-a" and not ordinary["notice"]
+    assert reminder["session"] == "chat-b" and reminder["notice"]
 
 
 @pytest.mark.parametrize("mode", ["自然交流", "主动表达"])
@@ -124,11 +125,11 @@ async def test_greeting_keeps_own_relationship_gate_without_memory(plugin, mode,
     now = await greeting_prepare(plugin, kind)
     plugin.config.proactive.mode = mode
     plugin.config.memory.enabled = True
-    plugin.living.share_recipient = AsyncMock(side_effect=RuntimeError("原生记忆读取失败"))
+    plugin.living.add_share_memory = AsyncMock(side_effect=RuntimeError("原生记忆读取失败"))
     plugin.ctx.maisaka.reply = SimpleNamespace(generate=AsyncMock(return_value={"success": True, "text": kind}))
     plugin.ctx.send.text.return_value = {"sent": True, "message_id": "greeting"}
     await plugin.living.share(now)
-    plugin.living.share_recipient.assert_not_awaited()
+    plugin.living.add_share_memory.assert_not_awaited()
     receipt, = plugin.store.all("share_receipt")
     assert receipt["greeting_kind"] == kind and receipt["notice"]
 
@@ -142,14 +143,15 @@ async def test_profile_with_different_native_person_is_not_reused(plugin):
 
 
 @pytest.mark.parametrize("error", [TimeoutError("请求超时"), OSError("连接失败")])
-async def test_memory_recovery_keeps_unsent_experience(plugin, monkeypatch, error):
+async def test_memory_recovery_does_not_resend(plugin, monkeypatch, error):
     now = prepare(plugin, monkeypatch)
     await recipient_setup(plugin)
     plugin.memory.person_profile.side_effect = error
     await plugin.living.share(now)
-    assert not plugin.store.all("share_receipt") and not plugin.store.all("sharing")
+    plugin.ctx.send.text.assert_awaited_once()
     plugin.memory.person_profile.side_effect = None
     await plugin.living.share(now)
+    plugin.ctx.send.text.assert_awaited_once()
     assert plugin.store.all("share_receipt")[0]["outcome"] == "实际已发送"
     assert len(plugin.store.get("sharing", "chat-a")["experience_ids"]) == 1
 
@@ -160,3 +162,49 @@ async def test_retry_keeps_share_prompt_inside_budget(plugin):
     await plugin.living.receipts.decide("chat-a", ["分享经历" * 2000], plugin.now(), plugin.config, {"场景":"私聊", "原生人物画像":"喜欢观鸟" * 2000, "当前聊天相关记忆":["观鸟" * 1000]})
     assert len(plugin.ctx.llm.generate.await_args_list) == 2
     assert all(len(call.args[0]) <= 1200 for call in plugin.ctx.llm.generate.await_args_list)
+
+
+async def test_share_memory_timeout_pause_and_recovery(plugin, monkeypatch):
+    import asyncio
+    import time
+    from maiweave.integrations.memory import share_deadline
+    await recipient_setup(plugin)
+    living = plugin.living
+    living.share_memory_seconds = 0.05
+
+    async def slow(person):
+        assert share_deadline.get() is not None
+        await asyncio.sleep(10)
+
+    plugin.memory.person_profile.side_effect = slow
+    for _ in range(4):
+        data = await living.share_recipient("chat-a", "散步")
+        assert data["称呼"] == "小甲" and "原生人物画像" not in data
+    assert plugin.memory.person_profile.await_count == 3
+    assert share_deadline.get() is None and living.memory_retry_at > time.monotonic()
+    plugin.memory.person_profile.side_effect = None
+    assert (await plugin.memory.person_profile("qq:alice"))["profile_text"]
+    living.memory_retry_at = time.monotonic() - 1
+    assert "当前聊天相关记忆" in await living.share_recipient("chat-a", "散步")
+    assert living.memory_failures == 0
+
+
+async def test_automatic_memory_http_budget_is_scoped(plugin, monkeypatch):
+    from maiweave.integrations import memory
+    await recipient_setup(plugin)
+    plugin.memory = plugin.living.memory = memory.NativeMemory(plugin.config.memory)
+    monkeypatch.setattr(plugin.memory, "uses_host_session", lambda: False)
+    monkeypatch.setattr(plugin.memory, "cookie", lambda: "test")
+    waits = []
+
+    def offline(request, timeout):
+        waits.append(timeout)
+        raise TimeoutError()
+
+    monkeypatch.setattr(memory, "urlopen", offline)
+    monkeypatch.setattr(memory.time, "sleep", lambda seconds: None)
+    await plugin.living.share_recipient("chat-a", "读书")
+    assert len(waits) == 1 and 0 < waits[0] <= 5
+    with pytest.raises(TimeoutError):
+        await plugin.memory.person_profile("qq:alice")
+    assert waits[1:] == [20, 20, 20]
