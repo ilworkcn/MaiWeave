@@ -315,3 +315,26 @@ async def test_editing_story_removes_stale_point(plugin):
     plugin.store.put("experience", {**row, "share_point":"上周的顾客回来了"})
     updated = plugin.engine.revise_experience(row["id"], {}, "今天来的是新顾客", "记录更正", "a", now)
     assert "share_point" not in updated
+
+
+@pytest.mark.parametrize("fields,eligible", [
+    ({}, True), ({"share_point": None}, False), ({"share_point": "  "}, False),
+    ({"share_point": "在桌缝里找到了丢了很久的发夹"}, True),
+])
+async def test_reflection_share_point(plugin, monkeypatch, fields, eligible):
+    from maiweave.core.models import ActivityOutcome
+    start = plugin.now()
+    end = start + timedelta(minutes=15)
+    plan = plugin.engine.create_plan(PlanInput(title="整理桌面", kind="leisure",
+        start=start.isoformat(), end=end.isoformat()), "a", start)
+    plugin.engine.advance(end)
+    result = ActivityOutcome(activity="收拾房间", subject="书桌", summary="把桌上的东西收好",
+        details={"结果": "擦干净了桌面"}, enjoyment=1, next_action="", importance=3,
+        score_reason="日常整理", **fields)
+    monkeypatch.setattr(plugin.continuity, "ask", AsyncMock(return_value=result))
+    await plugin.continuity.reflect(plan["id"], end)
+    event = plugin.store.get("experience", plugin.store.get("plan", plan["id"])["experience_id"])
+    assert ("share_point" in event) == bool(fields)
+    assert event["details"]
+    audience = {"场景": "私聊", "有效亲密度": 3}
+    assert bool(plugin.living.share_candidates([event], "a", end, audience)) == eligible

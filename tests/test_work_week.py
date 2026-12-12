@@ -51,6 +51,10 @@ async def test_weekly_class_handoff(plugin, monkeypatch):
         await p.continuity.start_shift(p.store.get("plan", plan["id"]), now)
         current = p.store.get("plan", plan["id"])["shift_scene"]
         assert current.get("carried_from", "") == expected
+        if expected:
+            prompt = ask.await_args.args[0]
+            assert expected in prompt and "第一张图已经画好" in prompt
+            assert "related_shift" not in prompt and "从1编号" not in prompt
         assert "next_shift" not in p.engine.snapshot("a", now)["current"]["shift_scene"]
         now = end
         p.engine.advance(now)
@@ -253,7 +257,7 @@ async def test_job_background_and_actual_task_load(plugin, job, place, persona, 
 async def test_story_continues_an_earlier_shift_without_reopening_work(plugin, monkeypatch):
     p = plugin
     first = p.engine.time(p.engine.state()["updated_at"])
-    scenes = ["帮客人挑了张两只猫的贺卡", "整理了书架", "那位客人带来了两只猫的合照", "核对新书"]
+    scenes = ["帮读者预留了诗集", "帮客人挑了张两只猫的贺卡", "整理了书架", "那位客人带来了两只猫的合照", "核对新书"]
     for i, result in enumerate(scenes):
         start = first + timedelta(days=i)
         end = start + timedelta(hours=1)
@@ -262,20 +266,21 @@ async def test_story_continues_an_earlier_shift_without_reopening_work(plugin, m
         at = start + timedelta(minutes=1)
         p.engine.advance(at)
         scene = ShiftScene(task="接待客人", situation="日常", detail="在收银台值班", minutes=5,
-                           resolution=result, related_shift=2 if i == 2 else 0, deadline_minutes=0)
+                           resolution=result, related_shift=2 if i == 3 else 0, deadline_minutes=0)
         ask = AsyncMock(return_value=scene)
         monkeypatch.setattr(p.continuity, "ask", ask)
         await p.continuity.start_shift(p.store.get("plan", plan["id"]), at)
         p.engine.advance(end)
         row = p.store.get("plan", plan["id"])
         assert not row["shift_scene"]["deadline"]
-        if not i:
+        if i == 1:
             original = row["experience_id"]
+        if i == 4:
+            prompt = ask.await_args.args[0]
+            assert "两只猫" not in prompt
+            assert scenes[2] in prompt and scenes[0] in prompt
         if i == 3:
-            assert "两只猫" not in ask.await_args.args[0]
             assert scenes[1] in ask.await_args.args[0]
-        if i == 2:
-            assert scenes[0] in ask.await_args.args[0]
             assert row["shift_scene"]["previous_experience_id"] == original
             assert not row["shift_scene"].get("carried_from")
             assert not row["shift_scene"]["next_shift"]

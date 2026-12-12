@@ -88,17 +88,25 @@ class Continuity:
         # 任务只接上次留下的步骤，早几班的见闻可以有后续。
         shifts.sort(key=lambda p: self.engine.time(p["end"]), reverse=True)
         last = shifts[0] if shifts else {}
-        past = [p for p in shifts if (p.get("shift_scene") or {}).get("done")
-                and timedelta() <= now - self.engine.time(p["end"]) < timedelta(days=7)][:3]
-        # 已经讲完后续的小插曲到此收尾。明确留给下一班的工作仍由 next_shift 接手。
-        continued = {p["shift_scene"].get("previous_experience_id") for p in past}
-        past = [p for p in past if p.get("experience_id") not in continued
-                and not p["shift_scene"].get("previous_experience_id")]
-        scenes = [p["shift_scene"]["resolution"][:100] for p in past]
         last_scene = last.get("shift_scene") or {}
         if not last_scene.get("done"):
             last_scene = {}
         carry = last_scene.get("next_shift", "")
+        past = []
+        history = ""
+        if not carry:
+            recent = [p for p in shifts if (p.get("shift_scene") or {}).get("done")
+                      and timedelta() <= now - self.engine.time(p["end"]) < timedelta(days=7)]
+            # 先排除讲完的小插曲和它的后续，再给模型最近三条可接续的经历。
+            continued = {p["shift_scene"].get("previous_experience_id") for p in recent}
+            past = [p for p in recent if p.get("experience_id") not in continued
+                    and not p["shift_scene"].get("previous_experience_id")][:3]
+            if past:
+                scenes = [p["shift_scene"]["resolution"][:100] for p in past]
+                history = (
+                    f"以下是过去已经发生的事（从1编号）：{json.dumps(scenes, ensure_ascii=False)}。"
+                    "先排除已经发生过的插曲。同样的对象、难题和处理结果换句话说也算重复。今天可以只是安静地做完分内事，related_shift填0。只有上次的事带来新结果时，才填对应序号并写清变化。"
+                )
         offer = store.find("activity_memory", plan.get("continuation_id", ""))
         available = max(1, int((self.engine.time(plan["end"]) - now).total_seconds() / 60))
         prompt = (
@@ -107,8 +115,7 @@ class Continuity:
             "人设里的旧身份与当前岗位冲突时沿用排班身份。零工看本次约定。职业未知时只描述这一次的差事。"
             "多数班次写日常。想想今天她会特别留意什么：一次取舍、意外的效果、与人打交道时的小插曲。"
             "按岗位和地点决定会遇到谁，独处时也有自己的琢磨。琐事可以平常收尾。模拟人物限情景内，聊天对象的言行以聊天记录为准。"
-            f"以下是过去已经发生的事（从1编号）：{json.dumps(scenes, ensure_ascii=False)}。"
-            "先排除已经发生过的插曲。同样的对象、难题和处理结果换句话说也算重复。今天可以只是安静地做完分内事，related_shift填0。只有上次的事带来新结果时，才填对应序号并写清变化。"
+            f"{history}"
             "同类工作可以照常做，细节写她在意的事、当时的取舍和原因。"
             "输出JSON：task写眼下要做什么，situation选日常、返工、赶工、受委屈；"
             "load按这段任务实际占用的体力和注意力选常规、持续用力、高度专注、密集沟通。普通脑力活动或偶尔交谈选常规。"
@@ -275,8 +282,8 @@ class Continuity:
                     event = self.engine.revise_experience(event["id"], additions, result.summary,
                                                          "依据已完成计划、已有进度和活动时长生成的角色模拟细节", plan["session_id"], now)
                     event.update(enjoyment=result.enjoyment, next_action=result.next_action)
-                    if result.share_point is not None:
-                        event["share_point"] = result.share_point.strip()[:160]
+                    if "share_point" in result.model_fields_set:
+                        event["share_point"] = (result.share_point or "").strip()[:160]
                     self.engine.score_result(event, result.importance, result.score_reason)
                     store.put("experience", event)
                     if plan["kind"] == "cook" and not plan.get("food") and result.meal_ready:
