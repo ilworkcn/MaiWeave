@@ -18,8 +18,69 @@ dialog{top:calc(var(--maibot-viewport-top,0px) + 88px);bottom:auto;margin:0 auto
 .map-pin span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .map-pin.here{--pin:#18583c;background:#18583c;color:#fff;z-index:2}.map-pin.here::after{box-shadow:0 0 0 4px #20714666}
 .map-pin[aria-pressed=true],.map-pin:focus-visible{outline:2px solid #a74720;outline-offset:2px;z-index:3}
-.map-info{display:flex;align-items:baseline;gap:6px 18px;flex-wrap:wrap}.map-info #mapDetails{flex-basis:100%}.map-info input,.map-info select{max-width:100%;padding:6px;font:inherit;color:var(--ink);background:var(--card)}.map-info input{width:10em;border:1px solid var(--line);border-radius:6px}.map-info p{margin:.6em 0}.map-info ul{padding-left:1.3em;line-height:1.65}
-@media(max-width:700px){.map-layout{gap:12px}.map-info{gap:4px 10px}}
+.map-info{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:14px;min-width:0}
+.map-tabs{display:none}
+.map-pane{container-type:inline-size;min-width:0;overflow-wrap:anywhere;padding:15px 17px;border-radius:13px;border:1px solid color-mix(in srgb,var(--line) 42%,transparent)}
+.travel-pane{background:color-mix(in srgb,var(--accent) 6%,var(--card));display:flex;flex-direction:column;justify-content:center;gap:14px}
+.map-lookup{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.map-lookup :is(input,select){font:inherit;font-size:14px;padding:7px 10px;width:100%;min-width:0;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:8px}
+.map-info .btn{font-size:14px;line-height:1.45;padding:5px 10px}
+.map-info .btn[aria-pressed=true]{background:var(--accent);color:white}
+#mapPosition,.trip-head,.place-heading,.map-trip,.place-toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}
+#mapPosition>strong{color:var(--accent);font-size:17px}
+#mapPosition>strong:before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:currentColor;box-shadow:0 0 0 4px #689d7c24;margin:0 10px 2px 4px}
+#mapPosition .stop-time,.trip-head small,.place-heading small{font-size:13px;font-variant-numeric:tabular-nums;background:color-mix(in srgb,var(--accent) 10%,transparent);border-radius:18px;padding:3px 9px}
+#mapPosition .stop-time{margin-left:auto}
+.next-activity{flex-basis:100%;display:grid;grid-template-columns:auto minmax(0,1fr);align-items:baseline;gap:4px 10px;margin-top:5px}
+.next-activity time{font-size:20px;font-weight:700;grid-row:1/3;line-height:1.25;color:var(--accent)}
+.next-activity span{font-size:14px;line-height:1.5;grid-column:2}
+.trip-panel{padding-top:12px;border-top:1px solid color-mix(in srgb,var(--line) 38%,transparent)}
+.trip-head{justify-content:space-between;font-size:14px}
+.trip-stops{list-style:none;padding:0;margin:16px 0 4px;display:flex;justify-content:center}
+.trip-stops li{flex:1;min-width:0;text-align:center;position:relative;padding-top:15px;line-height:1.5;font-size:14px}
+.trip-stops li:not(:last-child):after{content:"";position:absolute;left:50%;top:4px;width:100%;border-top:2px solid var(--accent)}
+.trip-stops li:before{content:"";position:absolute;left:50%;top:0;transform:translateX(-50%);width:10px;height:10px;border-radius:50%;background:var(--accent);z-index:1}
+.trip-stops li:last-child:before{background:var(--warm);box-shadow:0 0 0 3px #bf81422b}
+.trip-stops small{display:block;font-size:12px;color:var(--muted)}
+.trip-stops progress{display:block;width:85%;height:5px;accent-color:var(--accent);margin:4px auto}
+.trip-panel .btn{margin:8px 8px 0 0}
+.place-toolbar{margin:12px 0}.place-heading{flex:1;min-width:90px}
+.place-heading .description{flex-basis:100%;font-size:13px;color:var(--muted);border-radius:4px;background:none;padding:0}
+.place-toolbar .tabs{order:3;flex-basis:100%;gap:6px}
+.place-toolbar .tabs small{font-size:13px;color:var(--muted)}
+.place-toolbar .tabs [aria-pressed=true]{display:none}
+.map-trip .btn:first-of-type{background:var(--accent);border-color:transparent;color:white}
+.place-sections{display:grid;gap:10px}
+.place-sections strong{font-size:13px;color:var(--muted)}
+.direct-links{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(138px,100%),1fr));gap:6px;margin-top:6px}
+.direct-links .btn{display:grid;gap:2px;text-align:left;min-width:0;white-space:normal;border:1px solid color-mix(in srgb,var(--line) 36%,transparent);border-radius:8px}
+.direct-links small{font-size:12px;opacity:.85}
+.place-sections ul{list-style:none;margin:5px 0 0;padding:0;font-size:13px;line-height:1.6}
+.place-sections li{display:grid;grid-template-columns:auto 1fr;gap:10px;margin-top:3px}
+.place-sections time{font-variant-numeric:tabular-nums;color:var(--muted)}
+@media(max-width:1000px){.map-info{grid-template-columns:minmax(0,1fr)}}
+.compact .map-info{display:flex;flex-direction:column;gap:10px}
+.compact .map-tabs{display:flex;flex:none;background:color-mix(in srgb,var(--accent) 8%,transparent);padding:4px;border-radius:11px}
+.compact .map-tabs button{flex:1;border:0;background:none}
+.compact .map-tabs button[aria-pressed=true]{background:var(--accent);color:white}
+.compact .map-pane{flex:1}
+.compact[data-pane=travel] .places-pane,.compact[data-pane=places] .travel-pane{display:none}
+@media(min-width:1150px){
+ .map-layout.compact{grid-template-columns:minmax(0,2fr) minmax(355px,1fr);align-items:stretch}
+ .compact .map-info{min-height:0;contain:size}
+ .compact .map-pane{overflow:auto;min-height:0;scrollbar-width:thin;padding:12px}
+ .compact .travel-pane{justify-content:safe center}
+ .compact .map-pin{font-size:12px;gap:3px;padding-inline:4px}
+}
+@container(max-width:400px){
+ .place-heading{flex-basis:100%}.trip-stops li{font-size:13px}
+ .map-trip{gap:6px}.map-info .btn{font-size:13px}
+ .trip-stops:has(li:nth-child(4)){display:grid;justify-content:stretch;gap:6px}
+ .trip-stops:has(li:nth-child(4)) li{padding:0 0 0 18px;text-align:left}
+ .trip-stops:has(li:nth-child(4)) li:before{left:5px;top:5px}
+ .trip-stops:has(li:nth-child(4)) li:not(:last-child):after{left:4px;top:9px;width:0;height:calc(100% + 6px);border-left:2px solid var(--accent)}
+ .trip-stops:has(li:nth-child(4)) small{display:inline;margin-left:6px}
+}
 .map-path{position:absolute;inset:0;width:100%;height:100%;border-radius:inherit;pointer-events:none;background:#182b3626;--walk:#007849;--ride:#1356d0;--rim:#25383e;--halo:#fffdf2}
 .map-board[data-light=late] .map-path,.map-board[data-light=evening] .map-path{--walk:#79ffad;--ride:#88ddff;--halo:#142c3a;--rim:#cbdcde}
 .map-path polyline{fill:none;stroke-linejoin:round;stroke-linecap:round;stroke-width:5}
@@ -30,9 +91,6 @@ dialog{top:calc(var(--maibot-viewport-top,0px) + 88px);bottom:auto;margin:0 auto
 .map-path .upcoming{opacity:.52}.map-path.planned{background:transparent}
 .map-mai{position:absolute;z-index:5;display:grid;place-items:center;width:29px;height:29px;padding:0;border:2px solid white;border-radius:50%;background:#fff3cd;box-shadow:0 0 0 2px #476854,0 2px 5px #25382b80;cursor:pointer;transform:translate(-50%,-50%)}.map-mai img{width:100%;height:100%;border-radius:inherit;object-fit:cover}
 .map-arrival{position:absolute;z-index:4;pointer-events:none;max-width:45%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-radius:6px;background:#294b40;color:white;padding:2px 6px;font-size:12px;box-shadow:0 1px 4px #30281855}
-#mapPosition,.map-trip,.map-routes{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px}#mapPosition{margin-right:auto}#mapPosition span:first-child{font-weight:700;color:var(--accent)}
-.map-trip{padding:8px 12px;border-left:3px solid #59826e;background:#59826e12;margin-bottom:8px}.map-trip .btn{margin-left:auto}
-.map-routes{margin:8px 0 12px}.map-routes .btn{display:grid;text-align:left;gap:3px;padding:6px 12px}.map-routes small{font-size:.8em}.map-info .btn[aria-pressed=true]{background:#39664f;color:white}
 @media(max-width:760px){.map-pin{padding:1px;min-height:26px}.map-pin span{display:none}.map-pin[aria-pressed=true] span{display:block;position:absolute;bottom:calc(100% + 5px);left:50%;transform:translateX(-50%);max-width:25vw;padding:3px 6px;border:1px solid #493f31;border-radius:5px;background:#fffdf1;color:#24372e}.map-pin[data-edge] span{left:auto;right:0;transform:none}}
 .vitals{gap:4px}.vital-head{font-size:13px}.vital-head b{font-size:16px}.vital .progress{height:4px;margin:2px 0 4px}
 .map-board{container-type:inline-size}#mapScenery{position:absolute;inset:0;width:100%;height:100%;border-radius:inherit;pointer-events:none;z-index:-1}
@@ -45,31 +103,6 @@ dialog{top:calc(var(--maibot-viewport-top,0px) + 88px);bottom:auto;margin:0 auto
 .ledger h4{font-size:13px}.ledger ul{padding:0;margin:5px 0 0;list-style:none;max-height:4.8rem;line-height:1.45;overflow-y:auto;overscroll-behavior-y:contain;scrollbar-width:thin;font-size:13px;overflow-wrap:anywhere}.ledger li+li{border-top:1px solid var(--line);margin-top:4px;padding-top:4px}
 .ledger:not(:has(>div:not([hidden]))){display:none}
 .ledger ul{scrollbar-gutter:stable;padding-inline-end:12px}
-.map-info{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:12px}
-#mapPosition{gap:6px 12px}#mapPosition .stop-time{font-variant-numeric:tabular-nums;background:var(--card);border:1px solid var(--line);padding:2px 8px;border-radius:12px}
-#mapDetails{grid-column:1/-1;display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
-.trip-panel,.place-panel{min-width:0}.trip-panel{background:color-mix(in srgb,var(--accent) 6%,var(--card));border-radius:8px;padding:10px 14px}
-.place-toolbar{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px 16px}
-.place-heading,.place-panel .tabs,.place-panel .map-trip,.trip-head{display:flex;align-items:center;gap:6px 10px;flex-wrap:wrap}
-.place-heading strong{font-size:17px}.trip-head{justify-content:space-between}
-.place-toolbar .tabs,.place-toolbar .map-trip{padding:0;margin:0;border:0;background:none}.place-toolbar .tabs{grid-column:1/-1;grid-row:2}.place-toolbar .map-trip{grid-column:2;grid-row:1}
-#mapDetails .btn{padding:5px 10px;line-height:1.45;font-size:14px}.place-panel .tabs button[aria-pressed=true]{display:none}
-.trip-head small,.place-heading small,.trip-stops small{color:var(--muted)}
-.trip-stops{list-style:none;margin:10px 0 0;padding:0}.trip-stops li{position:relative;margin-left:5px;padding:0 0 7px 17px;border-left:2px solid var(--accent);overflow-wrap:anywhere}
-.trip-stops li::before{content:"";position:absolute;left:-5px;top:.38em;width:8px;height:8px;border-radius:50%;background:var(--accent)}.trip-stops li:last-child{border-color:transparent;padding-bottom:0}.trip-stops small{display:block}
-.trip-stops progress{display:block;width:min(100%,12rem);height:5px;margin:5px 0;accent-color:var(--accent)}
-.place-sections{display:grid;margin-top:8px}.place-sections>div{display:grid;grid-template-columns:6.5em minmax(0,1fr);align-items:baseline;gap:6px 10px;margin:0;padding:7px 0;border-top:1px solid var(--line)}
-.place-sections strong{font-size:13px}.place-sections ul{list-style:none;margin:0;padding:0;line-height:1.55;font-size:14px;overflow-wrap:anywhere}
-.direct-links{display:flex;flex-wrap:wrap;gap:6px}
-.map-routes .btn{display:inline-flex;align-items:baseline;gap:5px;border-radius:5px}.place-panel .description{font-size:12px;margin:2px 0;color:var(--muted)}
-@media(min-width:721px){
- .trip-panel{text-align:center}.trip-head,.trip-stops{justify-content:center}
- .trip-stops{display:flex;flex-wrap:wrap;gap:8px 0;margin:10px 0 0;text-align:left}
- .trip-stops li{border:0;border-top:2px solid var(--accent);margin:0;padding:6px 24px 0 0}
- .trip-stops li::before{top:-5px;left:0}.trip-stops li:last-child{border-top-color:transparent;padding-right:0}
-}
-@media(max-width:720px){.place-toolbar,.place-sections>div{grid-template-columns:minmax(0,1fr)}.place-toolbar .map-trip,.place-toolbar .tabs{grid-column:1;grid-row:auto}.place-toolbar .map-trip .btn{margin-left:0}.place-sections>div{gap:3px}}
-@media(max-width:720px){.map-info{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}#mapPosition{grid-column:1/-1}.map-info input,.map-info select{width:100%;min-width:0}#mapDetails{grid-template-columns:minmax(0,1fr)}}
 .hero{display:flex;flex-direction:column;gap:16px}.hero h2{margin:10px 0 6px}.hero .links,.hero .weather-strip{margin-top:0}
 .hero-info{display:flex;align-items:baseline;flex-wrap:wrap;gap:3px 12px;overflow-wrap:anywhere}
 .hero-info span:empty{display:none}.hero-info #where{color:var(--ink);font-weight:600}
@@ -118,7 +151,18 @@ dialog{top:calc(var(--maibot-viewport-top,0px) + 88px);bottom:auto;margin:0 auto
 .chart-card .tabs .btn:before{content:'';width:9px;height:9px;border-radius:50%;background:var(--series)}
 .chart-card .tabs .btn[aria-pressed=true]{opacity:1;background:color-mix(in srgb,var(--series) 14%,var(--card));border-color:color-mix(in srgb,var(--series) 55%,var(--line))}
 .chart-card .section-title{flex-wrap:wrap;gap:8px}
-.chartHint{font-variant-numeric:tabular-nums;background:color-mix(in srgb,var(--accent) 7%,var(--card));padding:8px 10px;border-radius:9px;color:var(--ink);line-height:1.6}
+.chartHint{container-type:inline-size;font-variant-numeric:tabular-nums;background:color-mix(in srgb,var(--accent) 6%,var(--card));padding:12px 14px;border-radius:12px;color:var(--ink);line-height:1.55}
+.chart-activity{display:grid;grid-template-columns:auto 1fr auto;align-items:baseline;gap:10px;font-size:14px}
+.chart-activity time{color:var(--accent);font-size:16px;font-weight:bold}
+.chart-activity small,.chartHint summary{color:var(--muted);font-size:12px}
+.readings{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(125px,100%),1fr));gap:6px;margin-top:9px}
+.readings>div{display:flex;align-items:center;gap:6px;padding:6px 9px;border-radius:8px;background:var(--card);font-size:13px}
+.readings span:before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--series);margin:0 5px 2px 0}
+.readings b{font-size:16px}
+.readings small{margin-left:auto;background:color-mix(in srgb,var(--series) 12%,transparent);border-radius:14px;padding:0 5px;font-size:12px}
+.readings small:empty{display:none}
+.chartHint details{margin-top:7px}.chartHint summary{cursor:pointer}.chartHint ul{margin:4px 0;padding-left:20px;font-size:13px}
+@container(max-width:380px){.chart-activity{grid-template-columns:1fr auto;gap:3px}.chart-activity span{grid-row:2;grid-column:1/-1}.readings>div{gap:4px;padding:6px}}
 .cash-bar{height:5px;border-radius:5px;background:var(--warm);overflow:hidden;margin:6px 0;flex-basis:100%}.cash-bar i{display:block;background:var(--accent);height:100%}
 #budget:not([hidden]){display:flex;justify-content:space-between;align-items:center;gap:4px;flex-wrap:wrap;color:var(--muted);font-size:12px}
 #fridge{margin:6px 0 0;background:transparent;padding:0;border:0}#fridge summary{cursor:pointer;font-size:13px;align-items:center}#budget .chip{white-space:normal;overflow-wrap:anywhere}#fridge summary b:after{content:' ⌄';color:var(--muted)}
@@ -137,17 +181,6 @@ dialog{top:calc(var(--maibot-viewport-top,0px) + 88px);bottom:auto;margin:0 auto
 .agenda-item.done:not(:hover,:focus-visible){opacity:.72}
 .map-scroll{min-width:0}.map-tools{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
 #mapCompact[aria-pressed=true]{background:var(--accent);color:#fff}
-#mapZoom{width:96vw;max-width:96vw;background:var(--card);color:var(--ink);padding:0 16px 16px;overflow:auto}
-#mapZoom .map-tools{position:sticky;top:0;z-index:10;background:var(--card);padding:10px 0}
-#mapZoom .map-scroll{max-height:calc(var(--maibot-viewport-height,80vh) - 225px);overflow:auto}
-#mapZoom #mapBoard{min-width:800px}
-@media(min-width:1150px){
- .card>.map-layout.compact{grid-template-columns:minmax(0,2fr) minmax(335px,1fr);align-items:start}
- .card>.compact .map-info{grid-template-columns:1fr 1fr;gap:8px;max-height:clamp(275px,26vw,445px);overflow:auto;padding-right:6px}
- .card>.compact #mapPosition{grid-column:1/-1}
- .card>.compact .map-info :is(select,input){min-width:0;width:100%}
-}
-@media(max-width:1149px){.card>.compact .map-info{max-height:200px;overflow:auto}}
 #detailContent{overflow-wrap:anywhere}
 #detailContent h2{margin:10px 0 6px;line-height:1.45;font-size:21px}
 .plan-when{display:flex;align-items:center;gap:6px 14px;flex-wrap:wrap;font-size:14px;margin-bottom:20px}
@@ -178,14 +211,16 @@ dialog{top:calc(var(--maibot-viewport-top,0px) + 88px);bottom:auto;margin:0 auto
 <div id="budget" hidden></div>
 <details id="fridge"><summary class="between pantry-stock"><b>麦麦的冰箱</b><span id="pantryStock"></span></summary><small class="muted" id="foodNotes"></small></details>
 <div class="ledger"><div><h4>最近收支</h4><ul id="paymentList" aria-label="最近收支" tabindex="0"></ul></div><div><h4>私聊借还</h4><ul id="loanList" aria-label="私聊借还" tabindex="0"></ul></div></div></section></section>
-<section class="card wide"><div class="section-title"><h2>生活地图</h2><div class="map-tools"><button class="btn" id="mapCompact" aria-pressed="false">紧凑布局</button><button class="btn" id="mapOpen">放大查看</button><button class="btn" data-page="space">管理地点与路线 →</button></div></div>
-<dialog id="mapZoom" aria-label="放大查看生活地图"><div class="map-tools"><label>缩放 <input id="mapScale" type="range" min="100" max="220" step="10" value="130"></label><output id="zoomValue"></output><button class="btn" id="mapClose">收起地图</button></div></dialog>
+<section class="card wide"><div class="section-title"><h2>生活地图</h2><div class="map-tools"><button class="btn" id="mapCompact" aria-pressed="false">紧凑布局</button><button class="btn" data-page="space">管理地点与路线 →</button></div></div>
 <div class="map-layout"><div class="map-scroll"><div class="map-board" id="mapBoard" role="group" aria-label="生活地点"><canvas id="mapScenery" aria-hidden="true"></canvas></div></div>
-<div class="map-info"><div id="mapPosition"></div><input id="mapSearch" type="search" aria-label="搜索地点" placeholder="搜索地点名称" autocomplete="off"><select id="mapPlace" aria-label="查看地点"></select><div id="mapDetails"></div></div></div></section>
+<div class="map-info">
+<div class="map-tabs"><button class="btn" data-map-pane="travel">麦麦行程</button><button class="btn" data-map-pane="places">查地点</button></div>
+<section class="map-pane travel-pane"><div id="mapPosition"></div><div id="mapRoute"></div></section>
+<section class="map-pane places-pane"><div class="map-lookup"><input id="mapSearch" type="search" aria-label="搜索地点" placeholder="搜索地点名称" autocomplete="off"><select id="mapPlace" aria-label="查看地点"></select></div><div id="mapDetails"></div></section></div></div></section>
 <section class="card wide"><div class="section-title"><div><div class="eyebrow">一天的节奏</div><h2 id="timelineTitle">今日轨迹</h2></div><div class="tabs" aria-label="选择日程日期"><button class="btn" data-day="-1">昨天</button><button class="btn" data-day="0" aria-pressed="true">今天</button><button class="btn" data-day="1">明天</button></div></div><div id="timeline" class="timeline" aria-label="全天日程分布"></div><div class="hours"><span>00:00</span><span>06:00</span><span>12:00</span><span>18:00</span><span>24:00</span></div><div id="legend" class="legend"></div><div id="agenda" class="agenda"></div><small id="timelineNote"></small></section>
 <section class="card wide" id="proactiveCard"><div class="section-title"><div class="share-heading"><span class="share-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5H4l-2 2V11.5a9.5 9.5 0 0 1 19 0Z"/><path d="M7 10h10M7 14h6"/></svg></span><h2>主动交流</h2></div><span class="pill" id="shareMode"></span></div><div id="shareSettings" class="share-settings"></div><p id="shareContext" class="share-context"></p><div id="shareSummary"></div><details id="sharedMoments" hidden><summary>一起经历过的事</summary><div id="momentList"></div></details><p class="share-footer">按生活时区零点重计 · 日常回复和日程回信单独计</p></section>
 <div class="life-columns wide"><div class="life-stack">
-<section class="card chart-card"><div class="section-title"><h2>状态的起伏 <small>过去24小时</small></h2><div class="tabs" aria-label="选择状态曲线"><button class="btn" data-chart="energy" aria-pressed="true">精力</button><button class="btn" data-chart="mood">心情</button><button class="btn" data-chart="stress">压力</button><button class="btn" data-chart="hunger">饥饿</button></div></div><div id="chart" class="chart"></div><p id="chartHint" class="chartHint">过去24小时</p></section>
+<section class="card chart-card"><div class="section-title"><h2>状态的起伏 <small>过去24小时</small></h2><div class="tabs" aria-label="选择状态曲线"><button class="btn" data-chart="energy" aria-pressed="true">精力</button><button class="btn" data-chart="mood">心情</button><button class="btn" data-chart="stress">压力</button><button class="btn" data-chart="hunger">饥饿</button></div></div><div id="chart" class="chart"></div><div id="chartHint" class="chartHint">过去24小时</div></section>
 <section class="card book-card"><div class="section-title"><div><div class="eyebrow">读到哪里，想到哪里</div><h2>书页之间</h2></div><button class="btn" data-page="books">书架 →</button></div><div id="book"></div></section>
 <section class="card accumulation-card"><div class="section-title"><h2>生活在积累</h2><button class="btn" data-page="character">角色与图片 →</button><button class="btn" data-page="usage">模型用量 →</button></div><div class="summary-grid" id="summary"></div></section>
 </div><div class="life-stack">
@@ -423,19 +458,17 @@ function paintChart(){
   const r=rows[i],line=$('chartCursor'),activity=bands.find(b=>Date.parse(b.start)<=Date.parse(r.at)&&Date.parse(r.at)<Date.parse(b.end));
   line.setAttribute('x1',slots[i]);line.setAttribute('x2',slots[i]);line.setAttribute('visibility','visible');
   const prev=rows[i-1];
-  const changes=keys.flatMap(k=>{
-   if(!Number.isFinite(prev?.[k])||!Number.isFinite(r[k]))return [];
-   const diff=Math.round(r[k])-Math.round(prev[k]);
-   return diff?[metrics[k][0]+(diff>0?' ↑':' ↓')+Math.abs(diff)]:[];
+  const title=activity?.title||activity?.label||'';
+  const during=bands.filter(b=>prev&&b!==activity&&Date.parse(b.start)<Date.parse(r.at)&&Date.parse(b.end)>Date.parse(prev.at));
+  const titles=[...new Set(during.map(b=>b.title||b.label))].filter(t=>t&&t!==title);
+  const compare=prev?'较 '+prev.time:'首个记录';
+  const values=keys.map(k=>{
+   const n=r[k],last=prev?.[k],delta=Number.isFinite(n)&&Number.isFinite(last)?Math.round(n)-Math.round(last):null;
+   const change=delta===null?'':delta===0?'持平':(delta>0?'↑':'↓')+Math.abs(delta);
+   return '<div style="--series:'+metrics[k][1]+'"><span>'+metrics[k][0]+'</span><b>'+(Number.isFinite(n)?Math.round(n):'—')+'</b><small>'+change+'</small></div>';
   });
-  const during=bands.filter(b=>prev&&Date.parse(b.start)<Date.parse(r.at)&&Date.parse(b.end)>Date.parse(prev.at));
-  const titles=[...new Set(during.map(b=>b.title||b.label))];
-  hint.textContent=r.time+(activity?' · '+(activity.title||activity.label):'')+'　'+reading(r);
-  if(changes.length){
-   const line=document.createElement('div');
-   line.textContent='较 '+prev.time+'　'+changes.join(' · ')+(titles.length?'　期间：'+titles.slice(-3).join('、'):'');
-   hint.append(line);
-  }
+  const more=titles.length?'<details><summary>这段时间还做了 '+titles.length+' 件事</summary><ul>'+titles.map(t=>'<li>'+esc(t)+'</li>').join('')+'</ul></details>':'';
+  hint.innerHTML='<div class="chart-activity"><time>'+esc(r.time)+'</time><span>'+esc(title)+'</span><small>'+esc(compare)+'</small></div><div class="readings">'+values.join('')+'</div>'+more;
  }
  for(const point of chart.querySelectorAll('[data-point]'))point.onfocus=point.onpointerenter=point.onclick=()=>show(Number(point.dataset.point));
  show(rows.length-1);
@@ -522,7 +555,13 @@ function streetPath(start,end){
  for(let key=to;key;key=previous.get(key))path.unshift(graph.get(key).point);
  return [start,...path];
 }
-const mapLayout=document.querySelector('.map-layout'),zoomBox=$('mapZoom');
+const mapLayout=document.querySelector('.map-layout');
+function mapPane(name){
+ mapLayout.dataset.pane=name;
+ for(const button of mapLayout.querySelectorAll('[data-map-pane]'))button.setAttribute('aria-pressed',String(button.dataset.mapPane===name));
+}
+for(const button of mapLayout.querySelectorAll('[data-map-pane]'))button.onclick=()=>mapPane(button.dataset.mapPane);
+mapPane('travel');
 function compactMap(value){
  $('mapCompact').setAttribute('aria-pressed',String(value));mapLayout.classList.toggle('compact',value);
 }
@@ -533,13 +572,6 @@ $('mapCompact').onclick=async()=>{
  catch(e){compactMap(!compact);$('error').hidden=false;$('error').textContent=e.message}
  finally{$('mapCompact').disabled=false}
 };
-function scaleMap(){
- $('mapBoard').style.width=$('mapScale').value+'%';$('zoomValue').textContent=$('mapScale').value+'%';
-}
-$('mapScale').oninput=scaleMap;
-$('mapOpen').onclick=()=>{zoomBox.append(mapLayout);zoomBox.showModal();scaleMap()};
-$('mapClose').onclick=()=>zoomBox.close();
-zoomBox.onclose=()=>{$('mapBoard').style.removeProperty('width');zoomBox.before(mapLayout);$('mapOpen').focus()};
 function paintMap(map,unit){
  const search=$('mapSearch'),select=$('mapPlace'),board=$('mapBoard'),details=$('mapDetails');
  const places=map.places;
@@ -550,22 +582,30 @@ function paintMap(map,unit){
  const whereabouts=j.next?'麦麦正在'+mode+'去'+j.next:'麦麦在'+map.location;
  const stamp=v=>(v.slice(0,10)===data.now.slice(0,10)?'':v.slice(5,10)+' ')+time(v);
  const nextLabel=stop&&(stop.location===map.location?'接下来在这里':'下一站 '+(stop.location||map.location));
- for(const [text,style] of [[whereabouts,''],[stop&&(!j.next||stop.location===j.destination)?nextLabel+' · '+stamp(stop.at)+' '+stop.title:'',''],[stop?.departure&&!j.next?stamp(stop.departure)+' 出发':'','stop-time'],[stop?.route_message,'']]){
-  if(text){const tag=document.createElement('span');tag.textContent=text;tag.className=style;position.append(tag)}
+ const label=document.createElement('strong');label.textContent=whereabouts;position.append(label);
+ if(stop?.departure&&!j.next){
+  const depart=document.createElement('span');depart.className='stop-time';depart.textContent=stamp(stop.departure)+' 出发';position.append(depart);
  }
+ if(stop&&(!j.next||stop.location===j.destination)){
+  const next=document.createElement('div');next.className='next-activity';
+  next.innerHTML='<time>'+esc(stamp(stop.at))+'</time><b>'+esc(nextLabel)+'</b><span>'+esc(stop.title)+'</span>';
+  position.append(next);
+ }
+ if(stop?.route_message){const hint=document.createElement('small');hint.textContent=stop.route_message;position.append(hint)}
+ const routeBox=$('mapRoute');routeBox.replaceChildren();
  select.replaceChildren();
  board.replaceChildren($('mapScenery'));details.replaceChildren();
  if(!place)return;
- function visit(id){search.value='';chosenPlace=id;navigation=null;paintMap(map,unit)}
+ function visit(id){mapPane(id?'places':'travel');search.value='';chosenPlace=id;navigation=null;paintMap(map,unit)}
  function choose(id){if(navigation?.picking)findRoute(navigation.origin,id);else visit(id)}
  function action(label,click){const b=document.createElement('button');b.className='btn';b.textContent=label;b.onclick=click;return b}
  if(chosenPlace||navigation)position.append(action('回到麦麦',()=>visit('')));
  async function findRoute(origin,destination){
   const request={origin,destination,message:'正在查路线…'};
-  navigation=request;paintMap(map,unit);
+  navigation=request;mapPane('places');paintMap(map,unit);
   try{request.route=await overviewQuery('route',{origin,destination})}
   catch(e){request.message=e.message||String(e)}
-  if(navigation===request)paintMap(map,unit);
+  if(navigation===request){if(request.route)mapPane('travel');paintMap(map,unit)}
  }
  select.onchange=()=>choose(select.value);
  // 坐标对应底图上的建筑。同一处建筑的房间共用标记，详情仍按具体地点读取。
@@ -659,7 +699,7 @@ function paintMap(map,unit){
   pin.dataset.icon=icon;if(x>90)pin.dataset.edge="";pin.title=members.map(p=>p.name).join('、')+(here?' · 麦麦在'+here.name:'');
   pin.setAttribute('aria-label',pin.title);pin.setAttribute('aria-pressed',String(selected));
   pin.append(label);pin.onclick=()=>{
-   if(navigation?.picking&&members.length>1){navigation.group=name;paintMap(map,unit);details.querySelector('.map-trip button').focus()}
+   if(navigation?.picking&&members.length>1){navigation.group=name;mapPane('places');paintMap(map,unit);details.querySelector('.map-trip button').focus()}
    else choose((here||members[0]).id);
   };board.append(pin);
   if(selected&&members.length>1){
@@ -703,7 +743,10 @@ function paintMap(map,unit){
  function group(title,lines){
   if(!lines.length)return;
   const heading=document.createElement('strong'),list=document.createElement('ul');heading.textContent=title;
-  for(const text of lines){const li=document.createElement('li');li.textContent=text;list.append(li)}
+  for(const line of lines){
+   const li=document.createElement('li'),when=document.createElement('time');
+   when.textContent=stamp(line.at);li.append(when,line.title);list.append(li);
+  }
   const section=document.createElement('div');section.append(heading,list);sections.append(section);
  }
  const routes=map.routes.filter(r=>r.origin===place.id||r.destination===place.id);
@@ -732,7 +775,7 @@ function paintMap(map,unit){
    button.append(name,info);button.onclick=()=>{
     const destination=name.textContent;
     navigation=active?null:{origin:place.id,direct:route.id,route:{origin:place.name,destination,minutes:route.minutes,legs:[{...route,origin:place.name,destination}]}};
-    paintMap(map,unit);
+    if(!active)mapPane('travel');paintMap(map,unit);
    };links.append(button);
   }
   sections.append(list);
@@ -777,12 +820,11 @@ function paintMap(map,unit){
    }
    const end=document.createElement('li');end.textContent=trip.destination;steps.append(end);note.append(head,steps);
    if(navigation){note.append(action('查看终点',()=>visit(places.find(p=>p.name===trip.destination).id)),action('收起',()=>visit(place.id)))}
-   details.prepend(note);
+   routeBox.append(note);
   }
  }
- const when=r=>r.at.slice(5,16).replace('T',' ')+' · '+r.title;
- group('接下来的班次',map.shifts.filter(r=>r.location===place.name).slice(0,3).map(r=>when(r)+' · '+(r.blocking_reason?'待调整：'+r.blocking_reason:r.pay+' '+unit)));
- group('最近来过',map.visits.filter(r=>r.location===place.name).slice(-2).reverse().map(when));
+ group('接下来的班次',map.shifts.filter(r=>r.location===place.name).slice(0,3).map(r=>({...r,title:r.title+' · '+(r.blocking_reason?'待调整：'+r.blocking_reason:r.pay+' '+unit)})));
+ group('最近来过',map.visits.filter(r=>r.location===place.name).slice(-2).reverse());
 }
 function paintWallet(d){
  const unit=d.currency_name;
