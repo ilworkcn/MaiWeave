@@ -353,14 +353,17 @@ class Wallet:
                 and r["status"] == "待询问" and r["price"] > self.account()["balance"]]
 
     def notice(self, request, session, user):
-        if request["source_session"] not in ("", session) or request["session"] not in ("", session):
-            return None
-        gap = request["price"] - self.account()["balance"]
-        if request["session"]:
-            gap = min(gap, request["amount"])
-        if gap <= 0:
-            return None
+        # 查找私聊对象期间，其他会话可能已经认领了这笔借款。
         with self.store.db:
+            request = self.store.find("money_request", request["id"])
+            if (not request or request["status"] != "待询问" or request["source_session"] not in ("", session)
+                    or request["session"] not in ("", session) or request["user"] not in ("", user)):
+                return None
+            gap = request["price"] - self.account()["balance"]
+            if request["session"]:
+                gap = min(gap, request["amount"])
+            if gap <= 0:
+                return None
             request.update(session=session, user=user, amount=gap)
             self.store.put("money_request", request)
         return ("wallet:" + request["id"], f"{request['title']}还差{gap}{self.currency_name}，能借我一下吗？下次领了工钱就还你。", None)

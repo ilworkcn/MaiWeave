@@ -258,7 +258,8 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
         self.background = {}
         self.next_share_check = None
         self.regular_share_check = None
-        self.checked_promises = set()
+        self.promise_checks = {}
+        self.due_promises = None
         self.worker = asyncio.create_task(self.run_life(), name="maiweave-life")
         self.ctx.logger.info("MaiWeave 已加载")
 
@@ -376,17 +377,26 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
         """普通轮询之间，只唤起刚到点的约定。改期后按新的到期时间判断。"""
         scheduled = {(r["id"], r["due_at"]): r["session_id"] for r in self.living.timed_threads()}
         due = {key for key in scheduled if self.engine.time(key[1]) <= now}
-        targets = {scheduled[key] for key in due - self.checked_promises}
-        self.checked_promises = due
-        if not self.regular_share_check or self.regular_share_check <= now:
+        regular = not self.regular_share_check or self.regular_share_check <= now
+        if regular:
             self.regular_share_check = now + timedelta(minutes=10)
-            targets = None
+        # 按约定和到期时间分别计时，改期、取消或完成后自动丢弃旧时间。
+        self.due_promises = {key: scheduled[key] for key in due if self.promise_checks.get(key, now) <= now}
+        self.promise_checks = {key: self.regular_share_check if key in self.due_promises else self.promise_checks[key]
+                               for key in due}
         future = [self.engine.time(key[1]) for key in scheduled.keys() - due]
-        self.next_share_check = min([self.regular_share_check, *future])
-        return targets
+        self.next_share_check = min([self.regular_share_check, *future, *self.promise_checks.values()])
+        return None if regular else set(self.due_promises.values())
 
     async def share_cycle(self, now, *, due_sessions=None):
-        pending = await self.living.share(now, due_sessions=due_sessions)
+        retry = set()
+        due = self.due_promises
+        self.due_promises = None
+        pending = await self.living.share(now, due_sessions=due_sessions, due_keys=due, retry_sessions=retry)
+        for key, session in (due or {}).items():
+            if session in retry:
+                self.promise_checks[key] = now + timedelta(minutes=1)
+                self.next_share_check = min(self.next_share_check, self.promise_checks[key])
         # 配文和照片属于同一次分享，收到配文或静默回执就接着发图。
         for _ in range(30):
             if not pending or not self.config.proactive.enabled:
@@ -593,11 +603,11 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
         elif (self.config.diary.chat_images_enabled and self.chat_context.kinds.get(session) != "group"
               and not self.living.quiet_sleep(self.now(), session)):
             mode = self.life_images.prepare_request(session, message_id, photo_text, self.now(), self.start_job)
-            if mode == "发送" or turn[0]:
+            progress = self.life_images.progress_question(session, photo_text)
+            if not progress and (mode == "发送" or turn[0]):
                 self.life_images.private_requests[session] = (message_id, photo_text)
             pending = self.life_images.pending_requests
-            if (not mode and asks_progress(photo_text) and asks_progress(photo_text, standalone=True)
-                    and any(stream == session for stream, _ in pending)):
+            if not mode and progress:
                 mode = "进度"
                 self.life_images.turn_notes[session] = (message_id, photo_text, "正在准备照片。", mode)
                 note = await short_reply(self.ctx, session, "对方问照片好了没，你还在准备，跟对方说一声。", "再等我一下呀。")
@@ -979,7 +989,8 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
     @HookHandler("chat.receive.after_process", name="maiweave_status")
     async def management_message(self, message: dict, **kwargs):
         session = message["session_id"]
-        self.life_images.private_requests.pop(session, None)
+        if not self.life_images.progress_question(session, message.get("processed_plain_text") or ""):
+            self.life_images.private_requests.pop(session, None)
         note = self.life_images.turn_notes.get(session)
         if note and note[3] == "发送":
             self.life_images.turn_notes.pop(session)

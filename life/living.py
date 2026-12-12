@@ -1108,8 +1108,10 @@ class Living:
         return [r for r in self.engine.store.all("thread") if r["status"] == "open" and not r["requested_at"]
                 and (r.get("agreed_time") or r.get("plan_id"))]
 
-    async def share(self, now: datetime, *, photo_keys=None, bedtime_chat=None, due_sessions=None):
+    async def share(self, now: datetime, *, photo_keys=None, bedtime_chat=None, due_sessions=None, due_keys=None, retry_sessions=None):
         pending_photos = {}
+        regular = due_sessions is None and photo_keys is None and not bedtime_chat
+        retry = retry_sessions if retry_sessions is not None else set()
         config, engine = self.config.proactive, self.engine
         self.continuity.expire_threads(now)
         await self.receipts.refresh(now)
@@ -1166,9 +1168,10 @@ class Living:
             sent = engine.store.find("sharing", session) or {"id": session, "experience_ids": []}
             if any(row["session"] == session and row.get("mode") != "群聊接话" and row["outcome"] in {"MaiBot 已受理", "生成中"}
                    for row in self.engine.store.all("share_receipt")):
+                retry.add(session)
                 record("跳过", "上一次主动交流正在等待回执", session)
                 return
-            greeting = await self.greetings.candidate(session, now, greeting_window) if greeting_window and photo_keys is None else None
+            greeting = await self.greetings.candidate(session, now, greeting_window) if greeting_window and photo_keys is None and due_sessions is None else None
             if not ordinary_hours and not greeting:
                 record("跳过", "当前处于作息问候窗口，本聊天流暂无合适问候", session)
                 return
@@ -1197,7 +1200,7 @@ class Living:
                          f"{len(unseen) - len(finished)} 条等待笔记或活动回顾，{len(finished) - len(available)} 条等待再次判断")
             notices = []
             wallet = engine.wallet
-            for request in wallet.pending(now) if ordinary_hours and not pause and not timed_only else []:
+            for request in wallet.pending(now) if regular and ordinary_hours and not pause and not timed_only else []:
                 if "wallet:" + request["id"] in sent.get("notice_ids", []):
                     continue
                 if request["session"] not in ("", session) or request["source_session"] not in ("", session):
@@ -1232,6 +1235,13 @@ class Living:
                     notices.append((f"confirmation:{plan['id']}", f"之前约好的{plan['title']}已经过了计划时间，完成情况尚未确认。可以问问对方实际进展，再根据回复更新记录。", None))
             for item in engine.store.all("thread"):
                 if item["session_id"] == session and item["status"] == "open" and not item["requested_at"] and engine.time(item["due_at"]) <= now:
+                    if item.get("agreed_time") or item.get("plan_id"):
+                        if due_keys is not None and (item["id"], item["due_at"]) not in due_keys:
+                            continue
+                        review = engine.store.find("runtime", "chat_schedule:" + session)
+                        if review and review.get("pending"):
+                            retry.add(session)
+                            continue
                     if item.get("plan_id"):
                         if self.continuity.can_report(item):
                             plan = engine.store.get("plan", item["plan_id"])
@@ -1536,7 +1546,7 @@ class Living:
                     self.ctx.logger.exception("主动交流失败：%s", key)
 
         await asyncio.gather(*(deliver(key) for key in ordered))
-        if photo_keys is None and not bedtime_chat:
+        if regular:
             await self.share_images(now, private_sessions)
         return pending_photos
 

@@ -103,7 +103,16 @@ class Retention:
             if plan["id"] not in delete["plan"]:
                 protected_events.add(plan.get("experience_id", ""))
         protected_events.update(e["id"] for e in events if e.get("keep") or e["importance"] >= 7 or self.time(e["occurred_at"]) >= now - timedelta(days=1))
-        ordinary = [e for e in events if not e.get("keep") and e["importance"] < 7]
+        # 与私聊召回窗口一致，同一时间按写入顺序取最新的记录。
+        moments = [e for e in reversed(events) if e.get("details", {}).get("共同经历")]
+        retained = set()
+        counts = {}
+        for event in sorted(moments, key=lambda e: e["occurred_at"], reverse=True):
+            session = event["session_id"]
+            if counts.get(session, 0) < store.moment_window:
+                retained.add(event["id"])
+                counts[session] = counts.get(session, 0) + 1
+        ordinary = [e for e in events if not e.get("keep") and e["importance"] < 7 and e["id"] not in retained]
         delete["experience"] = select(ordinary, cfg.experience_days, cfg.experience_count, "occurred_at", protected_events)
         summary = []
         for category, label, rows, days, count, protected in (

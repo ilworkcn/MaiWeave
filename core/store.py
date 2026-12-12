@@ -28,6 +28,8 @@ class Store:
                                (*("$." + key for key in omit), category)).fetchall()
         return [json.loads(row[0]) for row in rows]
 
+    moment_window = 40
+
     def shared_moments(self, session=None, limit=4):
         """只读最近共同经历，聊天按原会话取，管理页可查看全部会话。"""
         scope = "" if session is None else " AND json_extract(data, '$.session_id')=?"

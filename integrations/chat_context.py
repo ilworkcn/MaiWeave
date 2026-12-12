@@ -314,8 +314,11 @@ class ChatContext:
             add("联系时间", "对方说明何时没空、恢复联系或想暂停主动消息时，用 maiweave_person_state 记录状态和结束时间 until。要求别主动发消息选免打扰，忙碌保留约定。允许恢复联系只是解除限制，只有明确约好到时联系才另建跟进。", True)
         if cfg.people and self.kinds.get(session) == "private" and text:
             terms = set(re.findall(r"(?=([\w]{2}))", text[:300]))
-            shared = [r for r in store.shared_moments(session, 40)
-                      if continuation_topic or any(word in r["summary"] for word in terms)]
+            terms.difference_update(("继续", "上次", "昨天", "目标", "进度", "后来"))
+            shared = store.shared_moments(session, store.moment_window)
+            scores = {r["id"]: sum(word in r["summary"] for word in terms) for r in shared}
+            shared = [r for r in shared if continuation_topic or scores[r["id"]]]
+            shared.sort(key=lambda r: scores[r["id"]], reverse=True)
             if shared:
                 add("一起经历过", [{"事情": r["summary"], "原话": r["evidence"][:150]} for r in shared[:2]], True)
         if cfg.people:

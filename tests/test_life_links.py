@@ -176,3 +176,155 @@ def test_malformed_optional_moments_keep_promises():
     value = ChatArrangements.model_validate({"moments":[{"kind":"重要小事"}],
         "promises":[{"plan_id":"a","when":"completion","action":"promise","evidence":"下班说"}]})
     assert not value.moments and value.promises[0].plan_id == "a"
+
+
+async def test_concurrent_wallet_claim(plugin):
+    import asyncio
+    p = plugin
+    now = p.now().replace(hour=12)
+    w = p.engine.wallet
+    w.need("毛线", w.account()["balance"] + 8, "", now)
+    stale, = w.pending(now)
+    for session, user in [("a", "u"), ("b", "v")]:
+        p.store.put("profile", dict(id=session, session_id=session, user_id=user, intimacy=3, intimacy_mode="manual"))
+    p.config.proactive.enabled = p.config.proactive.group_enabled = True
+    p.config.proactive.mode = "自然交流"
+
+    async def streams(**kwargs):
+        await asyncio.sleep(0)
+        return [dict(stream_id=s, user_id=u, platform="internal") for s, u in [("a", "u"), ("b", "v")]]
+
+    async def trigger(session, *args, **kwargs):
+        return {"success": True, "task_id": "task-" + session}
+
+    p.ctx.chat.get_all_streams.side_effect = streams
+    p.ctx.maisaka.proactive.trigger.side_effect = trigger
+    await p.living.share(now)
+    call, = p.ctx.maisaka.proactive.trigger.await_args_list
+    owner = w.pending(now)[0]["session"]
+    assert owner == call.args[0]
+    assert not w.notice(stale, "c", "w")
+    assert w.pending(now)[0]["session"] == owner
+
+
+def test_shared_moment_window_and_named_recall(plugin):
+    from maiweave.core.models import ExperienceInput
+    p = plugin
+    now = p.now()
+    ids = []
+    for i in range(42):
+        title = ["旧事", "小团子", *(["昨天看花"] * 39), "另一人的故事"][i]
+        event = p.engine.record_experience(ExperienceInput(summary=title, occurred_at=(now - timedelta(days=250-i)).isoformat(),
+            source="observed", details={"共同经历": "取名"}, evidence=title), "b" if i == 41 else "a", now)
+        ids.append(event["id"])
+    p.chat_context.kinds["a"] = "private"
+    context = str(p.chat_context.build("a", text="昨天说的小团子后来呢", stage="回复"))
+    assert "小团子" in context.split("一起经历过", 1)[1][:80]
+    assert "另一人的故事" not in context
+    assert set(p.retention.collect(now)[0]["experience"]) == {ids[0]}
+
+
+async def test_due_retry_after_pending_without_unrelated_shares(plugin, monkeypatch):
+    from unittest.mock import AsyncMock
+    p = plugin
+    now = prepare(p, monkeypatch)
+    p.config.proactive.group_enabled = True
+    assert p.share_wakeup(now) is None
+    due = now + timedelta(minutes=1)
+    p.continuity.save_thread("旧诗集", "下班给你讲", "chat-a", due.isoformat(), now, agreed_time=True)
+    p.store.put("runtime", {"id": "chat_schedule:chat-a", "pending": True})
+    images = AsyncMock()
+    monkeypatch.setattr(p.living, "share_images", images)
+    assert p.share_wakeup(due) == {"chat-a"}
+    await p.share_cycle(due, due_sessions={"chat-a"})
+    p.ctx.send.text.assert_not_awaited()
+    p.store.put("runtime", {"id": "chat_schedule:chat-a", "pending": False})
+    for seconds in (10, 30, 59):
+        assert p.share_wakeup(due + timedelta(seconds=seconds)) == set()
+        assert p.next_share_check == due + timedelta(minutes=1)
+    later = due + timedelta(minutes=1)
+    assert p.share_wakeup(later) == {"chat-a"}
+    await p.share_cycle(later, due_sessions={"chat-a"})
+    p.ctx.send.text.assert_awaited_once()
+    images.assert_not_awaited()
+    assert p.share_wakeup(later + timedelta(minutes=1)) == set()
+
+
+@pytest.mark.parametrize("text", ["好了吗", "图好了吗？", "晚饭好了吗"])
+async def test_progress_preserves_original_request(plugin, text):
+    p = plugin
+    p.config.diary.chat_images_enabled = True
+    p.config.life.schedule_enabled = False
+    images = p.life_images
+    images.pending_requests.add(("a", "dish"))
+    original = ("request", "让我看看那道菜")
+    images.private_requests["a"] = original
+    images.turn_notes["a"] = (*original, "准备中", "发送")
+    p.ctx.send.text.return_value = {"sent": True}
+    await p.management_message({"session_id": "a", "processed_plain_text": text, "message_info": {}})
+    items = [{"item_type": "UserMessageItem", "parts": [
+        {"type": "text", "text": f'<message msg_id="progress">{text}</message>'}]}]
+    await p.planner_context(session_id="a", items=items, tool_definitions=[])
+    if text.startswith("晚饭"):
+        assert "a" not in images.private_requests
+    else:
+        assert images.private_requests["a"] == original
+        assert images.turn_notes["a"][3] == "进度"
+
+
+async def test_same_chat_new_promise_does_not_bypass_retry(plugin, monkeypatch):
+    p = plugin
+    now = prepare(p, monkeypatch)
+    p.config.proactive.group_enabled = True
+    p.share_wakeup(now)
+    due = now + timedelta(minutes=1)
+    first = p.continuity.save_thread("讲旧诗集", "下班再讲", "chat-a", due.isoformat(), now, agreed_time=True)
+    other = due + timedelta(seconds=20)
+    second = p.continuity.save_thread("提醒拿伞", "出门带伞", "chat-a", other.isoformat(), now, agreed_time=True)
+    p.store.put("runtime", {"id": "chat_schedule:chat-a", "pending": True})
+    await p.share_cycle(due, due_sessions=p.share_wakeup(due))
+    assert p.next_share_check == other
+    p.store.put("runtime", {"id": "chat_schedule:chat-a", "pending": False})
+    await p.share_cycle(other, due_sessions=p.share_wakeup(other))
+    receipt, = p.store.all("share_receipt")
+    assert receipt["thread_id"] == second["id"]
+    assert p.next_share_check == due + timedelta(minutes=1)
+    later = due + timedelta(minutes=1)
+    await p.share_cycle(later, due_sessions=p.share_wakeup(later))
+    assert [r["thread_id"] for r in p.store.all("share_receipt")] == [second["id"], first["id"]]
+
+
+async def test_missing_breakfast_waits_for_regular_check(plugin, monkeypatch):
+    p = plugin
+    now = prepare(p, monkeypatch)
+    p.config.proactive.group_enabled = True
+    p.config.diary.chat_images_enabled = p.config.diary.image_service_enabled = True
+    p.share_wakeup(now)
+    due = now + timedelta(minutes=1)
+    p.continuity.save_thread("拍早餐", "早餐照发给我", "chat-a", due.isoformat(), now, agreed_time=True, photo_subject="早餐")
+    await p.share_cycle(due, due_sessions=p.share_wakeup(due))
+    for seconds in range(10, 540, 10):
+        assert p.share_wakeup(due + timedelta(seconds=seconds)) == set()
+        assert p.next_share_check == now + timedelta(minutes=10)
+    assert sum("早餐" in r["reason"] for r in p.living.share_decisions) == 1
+    assert p.share_wakeup(now + timedelta(minutes=10)) is None
+
+
+async def test_receipt_retry_spans_regular_check(plugin, monkeypatch):
+    p = plugin
+    now = prepare(p, monkeypatch)
+    p.config.proactive.group_enabled = True
+    p.share_wakeup(now)
+    due = now + timedelta(minutes=9, seconds=40)
+    p.continuity.save_thread("回信", "到点给你回信", "chat-a", due.isoformat(), now, agreed_time=True)
+    p.store.put("share_receipt", {"id": "busy", "session": "chat-a", "outcome": "生成中",
+                                  "created": now.isoformat(), "record_id": "previous"})
+    await p.share_cycle(due, due_sessions=p.share_wakeup(due))
+    regular = now + timedelta(minutes=10)
+    assert p.next_share_check == regular
+    assert p.share_wakeup(regular) is None
+    await p.share_cycle(regular)
+    p.store.delete("share_receipt", "busy")
+    assert p.next_share_check == due + timedelta(minutes=1)
+    assert p.share_wakeup(due + timedelta(seconds=59)) == set()
+    assert p.share_wakeup(due + timedelta(minutes=1)) == {"chat-a"}

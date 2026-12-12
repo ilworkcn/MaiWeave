@@ -290,6 +290,9 @@ class LifeImages:
             return "", note + " 本次只询问原照，按记录回答。"
         return event["id"], "按已完成的经历补画：" + event["summary"][:50]
 
+    def progress_question(self, session, text):
+        return asks_progress(text, standalone=True) and any(stream == session for stream, _ in self.pending_requests)
+
     def prepare_request(self, session, message_id, text, now, start_job):
         previous = self.turn_notes.get(session)
         if previous and previous[0] == message_id:
