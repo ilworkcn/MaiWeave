@@ -376,7 +376,8 @@ async def test_failed_selfie_retry_changes_to_object(plugin, monkeypatch):
 
 
 async def test_character_trial_switches_scene_and_config_test(plugin, monkeypatch):
-    """试画切换构图后替换图片，配置测试继续使用固定场景。"""
+    """试画按场景留存，配置测试继续使用固定场景。"""
+    from datetime import timedelta
     from pathlib import Path
     p = plugin
     service(p, monkeypatch)
@@ -399,7 +400,20 @@ async def test_character_trial_switches_scene_and_config_test(plugin, monkeypatc
         assert ("拍摄构图：" in prompt) == (scene == "自拍")
         assert reference == (cfg.image_character_reference_url if scene == "自拍" else "")
         assert ("聊天画风" if scene else "空间画风") in prompt
-        assert len(list((Path(p.ctx.paths.data_dir) / "diary_images").iterdir())) == 1
+        assert len(list((Path(p.ctx.paths.data_dir) / "diary_images").iterdir())) == len(captured)
+        assert result["trial_prompt"] == prompt and result["trial_reference"] == bool(reference)
+        assert len(result["history"]) == len(captured) - 1
+        assert all(h["image"] and h["scene"] != "配置测试" for h in result["history"])
+    for i in range(4):
+        await p.ui_test_image("物件近景", f"苹果{i}")
+        await asyncio.gather(*list(p.jobs))
+    assert len((await p.ui_character_trial())["history"]) == 3
+    p.retention.images.clean(p.now())
+    assert len(list((Path(p.ctx.paths.data_dir) / "diary_images").iterdir())) == 4
+    p.retention.images.clean(p.now() + timedelta(days=91))
+    cleaned = await p.ui_character_trial()
+    assert not cleaned["history"] and not cleaned["trial_prompt"] and cleaned["seconds"] is None
+    assert p.store.all("image_test") == [{"id": "latest", "image_status": "配图已按保留设置清理"}]
     p.ctx.llm.generate.assert_not_awaited()
     p.ctx.send.image.assert_not_awaited()
     assert p.store.all("experience_image") == []
@@ -418,3 +432,22 @@ async def test_failed_trial_hides_previous_preview(plugin, monkeypatch):
     result = await p.ui_character_trial()
     assert result["status"] == "生成失败" and result["image"] == ""
     assert "超时" in result["error"]
+
+async def test_clean_old_trial_metadata_and_protect_current_test(plugin):
+    from datetime import timedelta
+    now = plugin.now()
+    with plugin.store.db:
+        for key in ("old", "latest"):
+            plugin.store.put("image_test", {"id": key, "image_status": "配图已按保留设置清理",
+                                           "trial_prompt": "旧提示词", "trial_reference": True})
+    plugin.retention.images.clean(now)
+    assert not plugin.store.find("image_test", "old")
+    assert not plugin.store.get("image_test", "latest").get("trial_prompt")
+    for status in ("等待生成", "生成中", "生成失败"):
+        row = {"id": "latest", "image_status": status, "tested_at": now.isoformat(), "trial_prompt": "试画"}
+        with plugin.store.db:
+            plugin.store.put("image_test", row)
+        plugin.retention.images.clean(now)
+        assert plugin.store.get("image_test", "latest") == row
+        plugin.retention.images.clean(now + timedelta(days=91))
+        assert bool(plugin.store.get("image_test", "latest").get("trial_prompt")) == (status != "生成失败")

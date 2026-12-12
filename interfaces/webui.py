@@ -16,6 +16,7 @@ from .review import Assessment
 from maibot_sdk import API
 
 from ..core.engine import travel_position
+from ..life.rhythm import matches
 from ..core.models import GoalInput, PlanInput, PlanPatch, RoutineInput
 from ..integrations.usage import summary as usage_summary
 
@@ -120,7 +121,7 @@ class WebUI:
         return {"enabled": self.config.diary.image_service_enabled,
                 "model": self.diary_publisher.images.model_label, "requested_size": row.get("requested_size", ""), "returned_size": row.get("returned_size", ""), "tested_model": row.get("tested_model", ""), "tested_at": row.get("tested_at", ""), "status": row.get("image_status", "尚未测试"),
                 "progress": row.get("image_progress", ""), "attempts": row.get("image_attempts", 0),
-                "error": row.get("image_error", ""), "seconds": None if row.get("image_status") == "生成中" else last.get("seconds")}
+                "error": row.get("image_error", ""), "seconds": None if not row.get("tested_at") or row.get("image_status") in {"等待生成", "生成中"} else last.get("seconds")}
 
     @API("ui_test_image", description="使用已保存的生图配置生成测试图片")
     async def ui_test_image(self, scene: str = "", prompt: str = "") -> dict:
@@ -130,22 +131,37 @@ class WebUI:
             raise ValueError("请填写1000字以内的场景描述")
         images = self.diary_publisher.images
         old = self.store.find("image_test", "latest") or {}
-        if old.get("image_status") == "生成中":
+        if old.get("image_status") in {"等待生成", "生成中"}:
             raise ValueError("生图测试正在进行，请等待结果")
         if not self.config.diary.image_service_enabled:
             raise ValueError("请先保存生图配置并开启图片生成服务")
         row = {**old, "id": "latest", "status": "草稿", "content": "窗边木桌上的一杯热茶与一盆小绿植",
                "requested_size": self.config.diary.requested_image_size or "服务默认", "returned_size": "", "tested_model": self.diary_publisher.images.model_label, "tested_at": self.now().isoformat()}
-        for key in ("image_selfie", "image_character_visible", "image_environment", "test_scene"):
+        for key in ("trial_prompt", "trial_reference", "image_selfie", "image_character_visible", "image_environment", "test_scene"):
             row.pop(key, None)
         if scene:
             framing = "人物自拍。" if scene == "自拍" else "第一人称物件近景或俯拍，物件为主体，可带入局部手部，脸和身体留在画外。"
             row.update(content=prompt.strip(), image_prompt=framing + prompt.strip(), test_scene=scene,
                        image_selfie=scene == "自拍", image_character_visible=scene == "自拍")
-        images.put("image_test", row)
+        with self.store.db:
+            if old.get("test_scene") and old.get("image_file") and old.get("image_status") == "已生成":
+                self.store.put("image_test", {**old, "id": Path(old["image_file"]).stem})
+                previous = sorted((r for r in self.store.all("image_test") if r["id"] != "latest"),
+                                  key=lambda r: r.get("tested_at", ""), reverse=True)
+                for expired in previous[3:]:
+                    self.store.delete("image_test", expired["id"])
+                row.pop("image_file")
+            row.update(image_status="等待生成", image_progress="", image_error="", image_attempts=0)
+            self.store.put("image_test", row)
         async def run():
             try:
                 await images.illustrate("image_test", "latest", self.now(), "" if scene else row["content"])
+            except (Exception, asyncio.CancelledError) as exc:
+                latest = self.store.get("image_test", "latest")
+                if latest.get("image_status") == "等待生成":
+                    latest.update(image_status="生成失败", image_error=str(exc) or "试画已取消")
+                    images.put("image_test", latest)
+                raise
             finally:
                 self._image_test_seconds = monotonic() - self._image_test_started
                 self._image_test_feedback_until = monotonic() + 30
@@ -158,7 +174,21 @@ class WebUI:
     async def ui_character_trial(self) -> dict:
         result = await self.ui_image_test()
         row = self.store.find("image_test", "latest") or {}
-        result["timeout"] = self.diary_publisher.images.request_timeout
+        images = self.diary_publisher.images
+        result["timeout"] = images.request_timeout
+        result.update(trial_prompt=row.get("trial_prompt", ""), trial_reference=row.get("trial_reference"))
+        result["history"] = []
+        if row.get("image_status") not in {"等待生成", "生成中"}:
+            for past in sorted(self.store.all("image_test"), key=lambda r: r.get("tested_at", ""), reverse=True):
+                if past["id"] == "latest" or not past.get("image_file"):
+                    continue
+                info = {k: past.get(k) for k in ("tested_at", "tested_model", "requested_size", "returned_size",
+                                                   "trial_prompt", "trial_reference")}
+                try:
+                    info.update(scene=past["test_scene"], image=await asyncio.to_thread(images.encoded, past, 480))
+                except FileNotFoundError:
+                    continue
+                result["history"].append(info)
         result["scene"] = row.get("test_scene", "配置测试")
         result["image"] = (await asyncio.to_thread(self.diary_publisher.images.encoded, row, 1280)
                            if row.get("image_file") and row.get("image_status") == "已生成" else "")
@@ -216,10 +246,25 @@ class WebUI:
         return {"text": text[(page - 1) * 12000:page * 12000], "page": page, "pages": pages}
 
     @API("ui_books", description="书架、阅读进度与笔记")
-    async def ui_books(self, book_id: str = "", page: int = 0) -> dict:
+    async def ui_books(self, book_id: str = "", page: int = 0, query: str = "") -> dict:
         current = self.store.find("runtime", "current_book")
-        notes = self.books.notes(book_id, page)
-        return {"current_book": current["book_id"] if current else "", "books": self.store.all("book"), "uploads": self.books.uploads(),
+        notes = self.books.notes(book_id, page, query)
+        now = self.now()
+        first = now.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=6)
+        seconds = [0.0] * 7
+        for p in self.store.all("plan", omit=("changes",)):
+            if not p.get("book_id") or p["status"] not in {"active", "completed"}:
+                continue
+            start = self.engine.time(p["start"]).astimezone(now.tzinfo)
+            stop = min(now, self.engine.time(p["end"]), start + timedelta(seconds=p.get("elapsed_seconds", 0)))
+            start = max(start, first)
+            while start < stop:
+                end = min(stop, start.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1))
+                seconds[(start.date() - first.date()).days] += (end - start).total_seconds()
+                start = end
+        reading = [{"date": (first + timedelta(days=i)).date().isoformat(), "minutes": round(s / 60)}
+                   for i, s in enumerate(seconds)]
+        return {"reading_week": reading, "current_book": current["book_id"] if current else "", "books": self.store.all("book"), "uploads": self.books.uploads(),
                 "places": self.world.planning_places(), "notes": notes["items"], "notes_total": notes["total"], "page": notes["page"], "capacity": self.books.capacity(),
                 "sessions": [{**n, "status": "日程已取消" if (self.store.find("plan", n["id"]) or {"status": n.get("plan_status", "completed")})["status"] == "cancelled" else n["status"]} for n in self.store.all("book_note")[-10:]], "now": self.now().isoformat()}
 
@@ -306,10 +351,22 @@ class WebUI:
         self.start_job("确认资料修改", self.reviews.decide(review_id, accept))
         return {"review_id": review_id}
 
+    @API("ui_save_layout", description="记住生活地图布局和管理页分类")
+    async def ui_save_layout(self, page: str, choice: str) -> dict:
+        options = {"overview": ("compact", "full"), "schedule": ("plan", "routine"),
+                   "anniversaries": ("profile", "anniversary"), "space": ("place", "route")}
+        if choice not in options.get(page, ()):
+            raise ValueError("请选择当前页面支持的布局或分类")
+        with self.store.db:
+            row = self.store.find("runtime", "webui_layout") or {"id": "webui_layout"}
+            self.store.put("runtime", {**row, page: choice})
+        return {"choice": choice}
+
     @API("ui_chat_choices", description="读取 MaiBot 聊天流选项")
     async def ui_chat_choices(self) -> dict:
         rows = await self.ctx.chat.get_all_streams(platform="all_platforms")
-        return {"items": [{"id": row["stream_id"], "name": row.get("group_name") or row.get("user_cardname") or row.get("user_nickname") or row["stream_id"]} for row in rows]}
+        return {"layout": self.store.find("runtime", "webui_layout") or {},
+                "items": [{"id": row["stream_id"], "name": row.get("group_name") or row.get("user_cardname") or row.get("user_nickname") or row["stream_id"]} for row in rows]}
 
     @API("ui_diaries", description="按日期查看生活日记")
     async def ui_diaries(self, day: str = "", page: int = 1) -> dict:
@@ -615,13 +672,14 @@ class WebUI:
         if day_offset not in {-1, 0, 1}:
             raise ValueError("请选择昨天、今天或明天")
         data = await self.ui_overview()
+        data["compact_map"] = (self.store.find("runtime", "webui_layout") or {}).get("overview") == "compact"
         now = self.now()
         start = now.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=day_offset)
         end = start + timedelta(days=1)
         plans = self.store.all("plan", omit=("changes",))
         since = now - timedelta(hours=24)
         data["activity_bands"] = [
-            {"start": p["start"], "end": p["end"], "kind": p["kind"], "label": KIND[p["kind"]]}
+            {"start": p["start"], "end": p["end"], "kind": p["kind"], "label": KIND[p["kind"]], "title": p["title"]}
             for p in plans if p["status"] in {"active", "completed"}
             and self.engine.time(p["end"]) > since and self.engine.time(p["start"]) < now
         ]
@@ -683,6 +741,45 @@ class WebUI:
             usage=usage_summary(self.store, now, 1)["totals"])
         return data
 
+    def timeline_changes(self, change, now):
+        """把同一次改期的起止时间配成一组，单独改动的字段逐项展示。"""
+        labels = {"title": "活动", "start": "开始时间", "end": "结束时间", "location": "地点",
+                  "motivation": "缘由", "kind": "类型", "flexible": "允许调整"}
+        before, after = change.get("before", {}), change["after"]
+
+        def stamp(value):
+            return self.engine.time(value).astimezone(now.tzinfo)
+
+        def date_time(at):
+            pattern = "%m月%d日 %H:%M" if at.year == now.year else "%Y年%m月%d日 %H:%M"
+            return at.strftime(pattern)
+
+        def interval(record):
+            start, end = stamp(record["start"]), stamp(record["end"])
+            stop = end.strftime("%H:%M") if start.date() == end.date() else date_time(end)
+            return f"{date_time(start)}–{stop}"
+
+        def display(key, value):
+            if key in ("start", "end") and value:
+                return date_time(stamp(value))
+            if key == "kind":
+                return KIND.get(value, value)
+            if key == "flexible":
+                return "是" if value else "否"
+            return str(value or "未填写")
+
+        edits = []
+        paired = all(row.get("start") and row.get("end") for row in (before, after))
+        if paired:
+            edits.append({"label": "时间", "before": interval(before), "after": interval(after)})
+        for key, value in after.items():
+            if paired and key in ("start", "end"):
+                continue
+            old, new = display(key, before.get(key)), display(key, value)
+            if old != new:
+                edits.append({"label": labels.get(key, key), "before": old, "after": new})
+        return edits
+
     @API("ui_life_timeline", description="查看一项活动从安排到完成的来龙去脉")
     async def ui_life_timeline(self, plan_id: str) -> dict:
         plan = self.store.get("plan", plan_id)
@@ -701,16 +798,17 @@ class WebUI:
                 rows.append({"at": scene["finished_at"], "title": "这次课的进展" if plan["kind"] == "study" else "工作收尾", "text": scene["resolution"]})
                 if scene.get("next_shift"):
                     rows.append({"at": scene["finished_at"], "title": "下次接着做", "text": scene["next_shift"]})
-        labels = {"title": "活动", "start": "开始", "end": "结束", "location": "地点", "motivation": "缘由", "kind": "类型"}
+        now = self.now()
         actions = {"cancel": "取消活动", "pause": "暂停活动", "resume": "继续活动", "record_completion": "确认完成"}
         for change in plan["changes"][-30:]:
-            after = change.get("after", {})
-            text = change.get("reason", "")
-            if after:
-                before = change.get("before", {})
-                text = "；".join(f"{labels.get(k, k)}：{before.get(k, '')} → {v}" for k, v in after.items())
+            edits = self.timeline_changes(change, now) if change.get("after") else []
+            reason = change.get("reason", "")
             action = change.get("action", "修改安排")
-            rows.append({"at": change["at"], "title": actions.get(action, action), "text": text})
+            if action == "修改安排" and len(edits) == 1 and edits[0]["label"] == "时间":
+                action = "调整时间"
+            text = "；".join(f"{item['label']}：{item['before']} → {item['after']}" for item in edits)
+            rows.append({"at": change["at"], "title": actions.get(action, action),
+                         "text": text or reason, "edits": edits, "reason": reason})
         event = self.store.find("experience", plan.get("experience_id", ""))
         if event:
             rows.append({"at": event["occurred_at"], "title": "活动结果 · " + SOURCE[event["source"]], "text": event["summary"]})
@@ -730,7 +828,12 @@ class WebUI:
                 "balance": balance, "reflection": reflection["status"] if reflection else ""}
 
     @API("ui_schedule", description="日程与重复规则")
-    async def ui_schedule(self, session_id: str = "", start_date: str = "", page: int = 1) -> dict:
+    async def ui_schedule(self, session_id: str = "", start_date: str = "", page: int = 1,
+                          week_offset: int | None = None, draft: str = "") -> dict:
+        if draft:
+            return self.routine_preview(draft)
+        if week_offset is not None:
+            return self.schedule_week(week_offset, session_id)
         plans = self.store.all("plan", omit=('changes',))
         if session_id:
             plans = [p for p in plans if self.engine.visible(p, session_id)]
@@ -792,6 +895,59 @@ class WebUI:
         plan = self.store.get("plan", plan_id)
         changes = {k: v for k, v in {"title": new_title, "start": new_start, "end": new_end, "location": new_location}.items() if v}
         return list_row(self.spatial.change(plan_id, PlanPatch.model_validate(changes), plan["session_id"], self.now()))
+
+    def schedule_week(self, offset: int = 0, session_id: str = "") -> dict:
+        now = self.now()
+        monday = now.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(
+            weeks=max(-52, min(52, offset)), days=-now.weekday())
+        end = monday + timedelta(days=7)
+        days = [{"date": (monday + timedelta(days=i)).date().isoformat(), "items": []} for i in range(7)]
+        for p in self.store.all("plan", omit=("changes",)):
+            if p["status"] == "cancelled" or session_id and not self.engine.visible(p, session_id):
+                continue
+            start = max(monday, self.engine.time(p["start"]).astimezone(now.tzinfo))
+            stop = min(end, self.engine.time(p["end"]).astimezone(now.tzinfo))
+            while start < stop:
+                midnight = start.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
+                item = {key: p.get(key, "") for key in ("id", "title", "kind", "location", "status", "motivation")}
+                item.update(start=start.strftime("%H:%M"), end="24:00" if stop >= midnight else stop.strftime("%H:%M"),
+                            kind_label=KIND[p["kind"]], status_label=STATUS[p["status"]])
+                days[start.weekday()]["items"].append(item)
+                start = midnight
+        for day in days:
+            day["items"].sort(key=lambda item: item["start"])
+        return {"today": now.date().isoformat(), "days": days}
+
+    def routine_preview(self, draft: str) -> dict:
+        fields = json.loads(draft)
+        existing = self.store.find("routine", fields.get("rule_id", "")) or {}
+        rule = RoutineInput(title="预览", anchor_date=fields["anchor_date"], start_time=fields["start_time"],
+                            duration_minutes=fields["duration_minutes"], frequency=fields["frequency"],
+                            interval=fields["interval"], weekdays=[WEEKDAYS[v] for v in fields.get("weekdays", [])],
+                            month_day=fields.get("month_day", 1), until=fields.get("until", "")).model_dump()
+        rule["exceptions"] = existing.get("exceptions", [])
+        now = self.now()
+        day = max(now.date(), date.fromisoformat(rule["anchor_date"]))
+        for _ in range(366 * 5):
+            if matches(rule, day):
+                start = self.engine.time(f"{day}T{rule['start_time']}")
+                if start >= now:
+                    break
+            day += timedelta(days=1)
+        else:
+            return {"summary": "未来五年内没有匹配的安排"}
+        end = start + timedelta(minutes=rule["duration_minutes"])
+        summary = f"下次 {start:%Y-%m-%d %H:%M} – " + (end.strftime("%H:%M") if end.date() == day else end.strftime("%m-%d %H:%M"))
+        origin, dest = self.engine.state()["location"], fields.get("location", "").strip()
+        if dest and origin != dest:
+            try:
+                minutes = self.spatial.route(origin, dest)["minutes"]
+            except ValueError:
+                summary += " · 暂时查不到路线"
+            else:
+                departure = start - timedelta(minutes=minutes)
+                summary += f" · 从{origin}出发约 {minutes} 分钟，预计 {departure:%m-%d %H:%M} 出门"
+        return {"summary": summary}
 
     @API("ui_save_routine", description="创建或更新重复日程")
     async def ui_save_routine(self, title: str, anchor_date: str, start_time: str, duration_minutes: int,

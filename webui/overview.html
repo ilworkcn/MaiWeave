@@ -134,6 +134,38 @@ dialog{top:calc(var(--maibot-viewport-top,0px) + 88px);bottom:auto;margin:0 auto
 .share-body{margin:0;padding:16px 20px}.share-pending p:last-child{margin-top:8px;font-size:12px}.share-quota strong{font-size:18px}
 .share-recipient summary .chip{max-width:100%;white-space:normal}
 @media(max-width:640px){.share-recipient summary{grid-template-columns:auto minmax(0,1fr) auto auto;gap:6px;padding:10px}.share-recipient .chip{grid-column:2/4;grid-row:2;justify-self:start}.share-copy small{display:block}.share-body{padding:12px}#pantryStock{display:flex;flex-wrap:wrap;gap:4px}}
+.agenda-item.done:not(:hover,:focus-visible){opacity:.72}
+.map-scroll{min-width:0}.map-tools{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+#mapCompact[aria-pressed=true]{background:var(--accent);color:#fff}
+#mapZoom{width:96vw;max-width:96vw;background:var(--card);color:var(--ink);padding:0 16px 16px;overflow:auto}
+#mapZoom .map-tools{position:sticky;top:0;z-index:10;background:var(--card);padding:10px 0}
+#mapZoom .map-scroll{max-height:calc(var(--maibot-viewport-height,80vh) - 225px);overflow:auto}
+#mapZoom #mapBoard{min-width:800px}
+@media(min-width:1150px){
+ .card>.map-layout.compact{grid-template-columns:minmax(0,2fr) minmax(335px,1fr);align-items:start}
+ .card>.compact .map-info{grid-template-columns:1fr 1fr;gap:8px;max-height:clamp(275px,26vw,445px);overflow:auto;padding-right:6px}
+ .card>.compact #mapPosition{grid-column:1/-1}
+ .card>.compact .map-info :is(select,input){min-width:0;width:100%}
+}
+@media(max-width:1149px){.card>.compact .map-info{max-height:200px;overflow:auto}}
+#detailContent{overflow-wrap:anywhere}
+#detailContent h2{margin:10px 0 6px;line-height:1.45;font-size:21px}
+.plan-when{display:flex;align-items:center;gap:6px 14px;flex-wrap:wrap;font-size:14px;margin-bottom:20px}
+.plan-when b{color:var(--accent);font-variant-numeric:tabular-nums}
+#explanation{display:grid;gap:16px;margin:0 0 20px}
+#explanation .moment{position:relative;margin-left:4px}
+#explanation .moment::before{content:"";position:absolute;top:5px;left:-5px;width:8px;height:8px;background:var(--accent);border-radius:50%}
+#explanation .moment p{margin:5px 0 0;font-size:14px}
+.history-heading{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px;font-size:14px}
+.history-heading time{color:var(--muted);font-size:12px}
+.revision{margin:8px 0 0;background:color-mix(in srgb,var(--accent) 7%,transparent);border-radius:10px;padding:8px 12px;font-size:14px}
+.revision h4{margin:0 0 5px;font-size:13px}
+.revision p{display:grid;grid-template-columns:max-content minmax(0,1fr);align-items:baseline;gap:10px;font-variant-numeric:tabular-nums}
+#explanation .revision p{margin:0}
+#explanation .revision p+p{border-top:1px solid var(--line);padding-top:6px;margin-top:6px;font-weight:600}
+.revision p:first-of-type{color:var(--muted)}
+.revision span{font-size:12px}.revision p+p span{color:var(--accent)}
+@media(max-width:520px){#detail{padding:16px}#explanation .revision p{gap:6px;font-size:13px}.revision{padding:8px}}
 </style></head><body><div class="wrap">
 <header class="top"><div class="row brand"><img id="brandIcon" alt="MaiWeave 图标"><div><div class="eyebrow">MAIWEAVE · 麦织</div><h1>此刻，生活正在继续</h1></div></div><div class="toolbar"><span id="refreshTime" class="muted"></span><button id="refresh" class="btn">刷新实况</button></div></header>
 <p id="error" class="error" role="status" hidden></p><div id="loading" class="loading">正在翻开今天的生活…</div>
@@ -146,8 +178,9 @@ dialog{top:calc(var(--maibot-viewport-top,0px) + 88px);bottom:auto;margin:0 auto
 <div id="budget" hidden></div>
 <details id="fridge"><summary class="between pantry-stock"><b>麦麦的冰箱</b><span id="pantryStock"></span></summary><small class="muted" id="foodNotes"></small></details>
 <div class="ledger"><div><h4>最近收支</h4><ul id="paymentList" aria-label="最近收支" tabindex="0"></ul></div><div><h4>私聊借还</h4><ul id="loanList" aria-label="私聊借还" tabindex="0"></ul></div></div></section></section>
-<section class="card wide"><div class="section-title"><h2>生活地图</h2><button class="btn" data-page="space">管理地点与路线 →</button></div>
-<div class="map-layout"><div class="map-board" id="mapBoard" role="group" aria-label="生活地点"><canvas id="mapScenery" aria-hidden="true"></canvas></div>
+<section class="card wide"><div class="section-title"><h2>生活地图</h2><div class="map-tools"><button class="btn" id="mapCompact" aria-pressed="false">紧凑布局</button><button class="btn" id="mapOpen">放大查看</button><button class="btn" data-page="space">管理地点与路线 →</button></div></div>
+<dialog id="mapZoom" aria-label="放大查看生活地图"><div class="map-tools"><label>缩放 <input id="mapScale" type="range" min="100" max="220" step="10" value="130"></label><output id="zoomValue"></output><button class="btn" id="mapClose">收起地图</button></div></dialog>
+<div class="map-layout"><div class="map-scroll"><div class="map-board" id="mapBoard" role="group" aria-label="生活地点"><canvas id="mapScenery" aria-hidden="true"></canvas></div></div>
 <div class="map-info"><div id="mapPosition"></div><input id="mapSearch" type="search" aria-label="搜索地点" placeholder="搜索地点名称" autocomplete="off"><select id="mapPlace" aria-label="查看地点"></select><div id="mapDetails"></div></div></div></section>
 <section class="card wide"><div class="section-title"><div><div class="eyebrow">一天的节奏</div><h2 id="timelineTitle">今日轨迹</h2></div><div class="tabs" aria-label="选择日程日期"><button class="btn" data-day="-1">昨天</button><button class="btn" data-day="0" aria-pressed="true">今天</button><button class="btn" data-day="1">明天</button></div></div><div id="timeline" class="timeline" aria-label="全天日程分布"></div><div class="hours"><span>00:00</span><span>06:00</span><span>12:00</span><span>18:00</span><span>24:00</span></div><div id="legend" class="legend"></div><div id="agenda" class="agenda"></div><small id="timelineNote"></small></section>
 <section class="card wide" id="proactiveCard"><div class="section-title"><div class="share-heading"><span class="share-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5H4l-2 2V11.5a9.5 9.5 0 0 1 19 0Z"/><path d="M7 10h10M7 14h6"/></svg></span><h2>主动交流</h2></div><span class="pill" id="shareMode"></span></div><div id="shareSettings" class="share-settings"></div><p id="shareContext" class="share-context"></p><div id="shareSummary"></div><details id="sharedMoments" hidden><summary>一起经历过的事</summary><div id="momentList"></div></details><p class="share-footer">按生活时区零点重计 · 日常回复和日程回信单独计</p></section>
@@ -169,13 +202,27 @@ const colors={sleep:'#8a78a3',cook:'#d47755',meal:'#bc7844',work:'#a46784',study
 let data,day=0,busy=false,received=0;
 const time=value=>value?.slice(11,16)||'—';
 const clockNow=()=>new Date(new Date(data.now).getTime()+Date.now()-received);
-async function detail(plan){const id=plan.id;$('detailContent').dataset.plan=id;$('detailContent').innerHTML=`<small>${esc(plan.kind_label)} · ${esc(plan.status_label)} · ${esc(plan.source_label)}</small><h2>${esc(plan.title)}</h2><p>${esc(time(plan.start))}–${esc(time(plan.end))} · ${esc(plan.location||'未指定地点')}</p><div id="explanation">正在读取活动经过…</div>`;const actions=document.createElement('div');actions.className='tabs';$('detailContent').append(actions);if(['scheduled','active','paused','blocked','awaiting_confirmation'].includes(plan.status)){const button=document.createElement('button');button.className='btn';button.textContent='取消日程';button.classList.add('cancel-plan');
+function historyEntry(event){
+ const changes=(event.edits||[]).map(item=>{
+  const label=item.label==='时间'&&event.edits.length===1?'':'<h4>'+esc(item.label)+'</h4>';
+  return '<div class="revision">'+label+'<p><span>原定</span>'+esc(item.before)+'</p><p><span>改为</span>'+esc(item.after)+'</p></div>';
+ }).join('');
+ const note=changes?event.reason:event.text;
+ return '<article class="moment"><div class="history-heading"><strong>'+esc(event.title)+'</strong><time>'+
+  esc(event.at.replace('T',' ').slice(5,16))+'</time></div>'+changes+(note?'<p>'+esc(note)+'</p>':'')+'</article>';
+}
+function planInterval(plan){
+ const showDate=value=>value.slice(5,7)+'月'+value.slice(8,10)+'日 ';
+ const end=plan.start.slice(0,10)===plan.end.slice(0,10)?'':showDate(plan.end);
+ return showDate(plan.start)+time(plan.start)+'–'+end+time(plan.end);
+}
+async function detail(plan){const id=plan.id;$('detailContent').dataset.plan=id;$('detailContent').innerHTML=`<small>${esc(plan.kind_label)} · ${esc(plan.status_label)} · ${esc(plan.source_label)}</small><h2>${esc(plan.title)}</h2><div class="plan-when"><b>${esc(planInterval(plan))}</b><span>${esc(plan.location||'未指定地点')}</span></div><div id="explanation">正在读取活动经过…</div>`;const actions=document.createElement('div');actions.className='tabs';$('detailContent').append(actions);if(['scheduled','active','paused','blocked','awaiting_confirmation'].includes(plan.status)){const button=document.createElement('button');button.className='btn';button.textContent='取消日程';button.classList.add('cancel-plan');
  const confirmPlan=document.createElement('div');confirmPlan.hidden=true;
  confirmPlan.innerHTML='<p>确认取消这次安排？</p><button class="btn">保留日程</button> <button class="btn cancel-plan">确认取消</button>';
  actions.append(confirmPlan);
  button.onclick=()=>{confirmPlan.hidden=false;button.hidden=true;confirmPlan.querySelector('button').focus()};
  confirmPlan.querySelector('button').onclick=()=>{confirmPlan.hidden=true;button.hidden=false;button.focus()};
- confirmPlan.lastElementChild.onclick=async()=>{const button=confirmPlan.lastElementChild;button.disabled=true;try{await maibot.action('plan_action',{plan_id:id,action:'cancel'});$('detail').close();await refresh()}catch(e){button.disabled=false;$('explanation').textContent=e.message}};actions.append(button)}const manage=document.createElement('button');manage.className='btn';manage.textContent='管理日程与历史';manage.onclick=()=>maibot.navigate('schedule');actions.append(manage);$('detail').showModal();try{const r=await overviewQuery('timeline',{plan_id:id});if($('detailContent').dataset.plan!==id)return;$('explanation').innerHTML=r.events.map(e=>`<article class="moment"><small>${esc(e.at.replace('T',' ').slice(5,16))} · ${esc(e.title)}</small><p>${esc(e.text)}</p></article>`).join('')+(r.balance?`<p class="muted">安排时的今日节奏：${esc(r.balance.totals.map(x=>x.activity+' '+x.minutes+'分钟').join('、')||'刚开始今天的生活')} · 最近连续 ${r.balance.consecutive} 次${esc(r.balance.last_activity)}</p>`:'')}catch(e){if($('detailContent').dataset.plan===id)$('explanation').textContent='读取失败：'+e.message}}
+ confirmPlan.lastElementChild.onclick=async()=>{const button=confirmPlan.lastElementChild;button.disabled=true;try{await maibot.action('plan_action',{plan_id:id,action:'cancel'});$('detail').close();await refresh()}catch(e){button.disabled=false;$('explanation').textContent=e.message}};actions.append(button)}const manage=document.createElement('button');manage.className='btn';manage.textContent='管理日程与历史';manage.onclick=()=>maibot.navigate('schedule');actions.append(manage);$('detail').showModal();try{const r=await overviewQuery('timeline',{plan_id:id});if($('detailContent').dataset.plan!==id)return;$('explanation').innerHTML=r.events.map(historyEntry).join('')+(r.balance?`<p class="muted">安排时的今日节奏：${esc(r.balance.totals.map(x=>x.activity+' '+x.minutes+'分钟').join('、')||'刚开始今天的生活')} · 最近连续 ${r.balance.consecutive} 次${esc(r.balance.last_activity)}</p>`:'')}catch(e){if($('detailContent').dataset.plan===id)$('explanation').textContent='读取失败：'+e.message}}
 
 function mapLight(hour){return hour<6||hour>=23?'late':hour>=18?'evening':'day'}
 // 首页数据、头像和地图画稿共用宿主的请求通道。
@@ -375,7 +422,20 @@ function paintChart(){
  function show(i){
   const r=rows[i],line=$('chartCursor'),activity=bands.find(b=>Date.parse(b.start)<=Date.parse(r.at)&&Date.parse(r.at)<Date.parse(b.end));
   line.setAttribute('x1',slots[i]);line.setAttribute('x2',slots[i]);line.setAttribute('visibility','visible');
-  hint.textContent=r.time+(activity?' · '+activity.label:'')+'　'+reading(r);
+  const prev=rows[i-1];
+  const changes=keys.flatMap(k=>{
+   if(!Number.isFinite(prev?.[k])||!Number.isFinite(r[k]))return [];
+   const diff=Math.round(r[k])-Math.round(prev[k]);
+   return diff?[metrics[k][0]+(diff>0?' ↑':' ↓')+Math.abs(diff)]:[];
+  });
+  const during=bands.filter(b=>prev&&Date.parse(b.start)<Date.parse(r.at)&&Date.parse(b.end)>Date.parse(prev.at));
+  const titles=[...new Set(during.map(b=>b.title||b.label))];
+  hint.textContent=r.time+(activity?' · '+(activity.title||activity.label):'')+'　'+reading(r);
+  if(changes.length){
+   const line=document.createElement('div');
+   line.textContent='较 '+prev.time+'　'+changes.join(' · ')+(titles.length?'　期间：'+titles.slice(-3).join('、'):'');
+   hint.append(line);
+  }
  }
  for(const point of chart.querySelectorAll('[data-point]'))point.onfocus=point.onpointerenter=point.onclick=()=>show(Number(point.dataset.point));
  show(rows.length-1);
@@ -462,6 +522,24 @@ function streetPath(start,end){
  for(let key=to;key;key=previous.get(key))path.unshift(graph.get(key).point);
  return [start,...path];
 }
+const mapLayout=document.querySelector('.map-layout'),zoomBox=$('mapZoom');
+function compactMap(value){
+ $('mapCompact').setAttribute('aria-pressed',String(value));mapLayout.classList.toggle('compact',value);
+}
+$('mapCompact').onclick=async()=>{
+ const compact=!mapLayout.classList.contains('compact');
+ compactMap(compact);$('mapCompact').disabled=true;
+ try{await maibot.action('layout',{page:'overview',choice:compact?'compact':'full'})}
+ catch(e){compactMap(!compact);$('error').hidden=false;$('error').textContent=e.message}
+ finally{$('mapCompact').disabled=false}
+};
+function scaleMap(){
+ $('mapBoard').style.width=$('mapScale').value+'%';$('zoomValue').textContent=$('mapScale').value+'%';
+}
+$('mapScale').oninput=scaleMap;
+$('mapOpen').onclick=()=>{zoomBox.append(mapLayout);zoomBox.showModal();scaleMap()};
+$('mapClose').onclick=()=>zoomBox.close();
+zoomBox.onclose=()=>{$('mapBoard').style.removeProperty('width');zoomBox.before(mapLayout);$('mapOpen').focus()};
 function paintMap(map,unit){
  const search=$('mapSearch'),select=$('mapPlace'),board=$('mapBoard'),details=$('mapDetails');
  const places=map.places;
@@ -790,7 +868,7 @@ function paintAgenda(d,locate=false){
  if($('shortMoves'))$('shortMoves').onclick=()=>{state.fold=!state.fold;paintAgenda(d)};
  if($('backNow'))$('backNow').onclick=()=>paintAgenda(d,true);
  $('timeline').querySelectorAll('[data-plan]').forEach(b=>b.classList.toggle('dim',!!state.kind&&d.timeline[Number(b.dataset.plan)].kind!==state.kind));
- list.innerHTML=shown.length?shown.map(({p,i})=>`<button class="agenda-item ${p.status==='active'?'active':''}" style="--segment:${colors[p.kind]}" data-plan="${i}"><small>${esc(p.time_label)} <span class="chip ${p.status==='active'?'good':p.status==='blocked'?'bad':p.status==='completed'?'':'warn'}">${esc(p.status_label)}</span></small><b>${esc(p.title)}</b><small>${esc(p.location||'当前地点')} · <span style="color:var(--segment)" aria-hidden="true">●</span> ${esc(p.kind_label)}</small></button>`).join(''):'<p class="empty">这一天还没有安排。</p>';
+ list.innerHTML=shown.length?shown.map(({p,i})=>`<button class="agenda-item ${p.status==='active'?'active':p.status==='completed'?'done':''}" style="--segment:${colors[p.kind]}" data-plan="${i}"><small>${esc(p.time_label)} <span class="chip ${p.status==='active'?'good':p.status==='blocked'?'bad':p.status==='completed'?'':'warn'}">${esc(p.status_label)}</span></small><b>${esc(p.title)}</b><small>${esc(p.location||'当前地点')} · <span style="color:var(--segment)" aria-hidden="true">●</span> ${esc(p.kind_label)}</small></button>`).join(''):'<p class="empty">这一天还没有安排。</p>';
  $('timelineNote').textContent=d.timeline_total>200?'展示前200项，完整记录可到日程页翻阅。':'点击时间条或活动，查看安排详情。';
  document.querySelectorAll('[data-plan]').forEach(b=>b.onclick=()=>detail(d.timeline[Number(b.dataset.plan)]));
  list.scrollTop=state.top;
@@ -832,6 +910,6 @@ $('moments').innerHTML=d.moments.length?d.moments.map(m=>`<article class="moment
 $('book').innerHTML=d.book?`<small>${esc(d.book.status)} · 已读 ${d.book.progress}%${d.book.chapter_count?` · 第 ${d.book.chapter}/${d.book.chapter_count} 章`:""}</small><h3 class="shelf-title">${esc(d.book.title)}</h3><div class="progress"><span style="width:${d.book.progress}%"></span></div><p class="excerpt">${esc(d.book.thoughts||'下一次阅读后，这里会留下新的感想。')}</p>${d.book.question?`<p class="question">还在想：${esc(d.book.question)}</p>`:''}`:'<p class="empty">书架还没有选定读物。放一本喜欢的书，让下一段闲暇有个去处。</p>';$('diary').innerHTML=d.diary?`<small>${esc(d.diary.day)}</small><p class="excerpt" style="margin-top:10px">${esc(d.diary.content)}</p>`:'<p class="empty">日记会随写作日程慢慢积累，记录一天去了哪里、做了什么。</p>';
 $('summary').innerHTML=`<div><b>${d.experience_count}</b><small>段生活经历</small></div><div><b>${d.habit_count}</b><small>个近期习惯 · ${d.dream_count}场梦</small></div><div><b>${d.usage.known_calls?d.usage.total.toLocaleString():'—'}</b><small>今日已知 Token · ${d.usage.calls}次调用${d.usage.missing_calls?' · '+d.usage.missing_calls+'次未返回用量':''}</small></div>`;
 $('diagnosticTitle').textContent='交流与运行详情 · '+(d.errors==='无运行错误'?'运行正常':'有运行错误');$('shareStatus').textContent=d.share_status;paintShares(d);$('shares').innerHTML=d.share_decisions.length?d.share_decisions.map(r=>`<details class="log" ${keep("交流"+r.session+r.at+r.outcome)}><summary>${esc(r.at)} · ${esc(r.mode)} · ${esc(r.outcome)} · ${esc(r.delivery)}</summary>${shareMood(r)}<p>${esc(r.session_name)} · ${esc(r.session_detail)}\n${esc(r.score)}\n${esc(r.reason)}\n${esc(r.followup==='answered'?'已接话：'+r.response:r.followup==='closed'?'已聊完：'+r.response:r.sent_at?'等待接话':'')}\n${esc(r.observation||'')}</p></details>`).join(''):'<p class="empty">还没有主动交流判定。</p>';$('planningStatus').textContent=d.planning_status;$('planning').innerHTML=d.planning_history.map(r=>`<details class="log" ${keep("交流"+r.session+r.at+r.outcome)}><summary>${esc(r.at)} · ${esc(r.title)} · ${r.minutes}分钟</summary><p>${esc(r.source)} · ${esc(r.place)}\n${esc(r.reason)}\n${esc(r.followup==='answered'?'已接话：'+r.response:r.followup==='closed'?'已聊完：'+r.response:r.sent_at?'等待接话':'')}\n${esc(r.observation||'')}</p></details>`).join('');$('runtime').textContent=d.errors+' · 最后推进 '+d.updated_at+'\n'+d.travel+' · '+d.awake_until+'\n最近规划错误：'+d.planning_failure;$('jobs').innerHTML=d.jobs.map(j=>`<div class="log">${esc(j.label)} · ${esc(j.status)}${j.error?' · '+esc(j.error):''}</div>`).join('');}
-async function refresh(){if(busy)return;busy=true;$('refresh').disabled=true;document.querySelectorAll('[data-day]').forEach(b=>b.disabled=true);try{data=await overviewQuery('data',{day_offset:day});received=Date.now();render();void loadMapAvatar();$('error').hidden=true}catch(e){$('error').textContent='刷新失败：'+e.message;$('error').hidden=false;$('loading').hidden=true}finally{busy=false;$('refresh').disabled=false;document.querySelectorAll('[data-day]').forEach(b=>b.disabled=false)}}
+async function refresh(){if(busy)return;busy=true;$('refresh').disabled=true;document.querySelectorAll('[data-day]').forEach(b=>b.disabled=true);try{data=await overviewQuery('data',{day_offset:day});if(!received)compactMap(!!data.compact_map);received=Date.now();render();void loadMapAvatar();$('error').hidden=true}catch(e){$('error').textContent='刷新失败：'+e.message;$('error').hidden=false;$('loading').hidden=true}finally{busy=false;$('refresh').disabled=false;document.querySelectorAll('[data-day]').forEach(b=>b.disabled=false)}}
 $('refresh').onclick=refresh;$('close').onclick=()=>$('detail').close();document.querySelectorAll('[data-day]').forEach(b=>b.onclick=()=>{day=Number(b.dataset.day);refresh()});document.querySelectorAll('[data-chart]').forEach(b=>b.onclick=()=>{const k=b.dataset.chart;if(hiddenMetrics.has(k))hiddenMetrics.delete(k);else if(hiddenMetrics.size<3)hiddenMetrics.add(k);paintChart()});document.querySelectorAll('[data-page]').forEach(b=>b.onclick=()=>maibot.navigate(b.dataset.page));await maibot.ready;overviewQuery('map_layer',{layer:'brand'}).then(r=>{$('brandIcon').src=r.src}).catch(console.error);await refresh();document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()});setInterval(()=>{if(!document.hidden)refresh()},30000);setInterval(paintProgress,1000);
 </script></body></html>

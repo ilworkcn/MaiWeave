@@ -219,9 +219,9 @@ class RetentionConfig(PluginConfigBase):
 
     __ui_label__ = "数据保留"
     enabled: bool = setting("每日自动清理", default=True, description="每天清理一次；经历与记忆页面可预览数量和立即清理。")
-    image_days: int = setting("生活图片保留天数", default=90, ge=1, description="空间随笔、聊天图片和已有日记图片共用，超期清理图片，正文和发布记录继续保留。")
-    image_count: int = setting("生活图片数量上限", default=500, ge=1, description="三类图片合计，超出后从最旧的图片开始清理。")
-    image_max_mb: int = setting("生活图片容量上限（MiB）", default=1024, ge=1, description="配图原文件的总容量；每次生成后检查上限，每日清理同时处理过期图片和遗留文件。")
+    image_days: int = setting("生活图片保留天数", default=90, ge=1, description="空间随笔、聊天图片、角色试画、配置测试和已有日记图片共用。清理试画时一并移除提示词，随笔正文和发布记录继续保留。")
+    image_count: int = setting("生活图片数量上限", default=500, ge=1, description="所有生活图片和试画合计，超出后从最旧的图片开始清理。")
+    image_max_mb: int = setting("生活图片容量上限（MiB）", default=1024, ge=1, description="生活图片和试画原图的总容量。每次生成后检查上限，每日清理同时处理过期图片和遗留文件。")
     log_days: int = setting("运行记录保留天数", default=7, ge=0, description="适用于运行日志、交流回执、情绪和跟进记录、钱包明细及中断的书籍上传。填 0 关闭期限限制。")
     log_count: int = setting("每类运行记录上限", default=1000, ge=0, description="每类分别计数；0 表示按天数管理，两项均为 0 时长期保留。")
     usage_days: int = setting("模型调用明细保留天数", default=30, ge=0, description="Token 统计按保留的明细汇总；0 表示按数量管理。")
