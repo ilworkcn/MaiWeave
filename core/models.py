@@ -209,10 +209,35 @@ class PhotoPromise(BaseModel):
     acceptance_index: int = Field(ge=1)
 
 
+class PrivateMoment(BaseModel):
+    kind: Literal["关心", "回应", "共同经历"]
+    index: int
+    title: str = Field(max_length=60)
+    due_at: str = ""
+    reply_index: int = 0
+
+
 class ChatArrangements(BaseModel, extra="forbid"):
+    moments: list[PrivateMoment] = Field(default_factory=list, max_length=4)
+
     photos: list[PhotoPromise] = Field(default_factory=list, max_length=8)
     arrangements: list[ChatArrangement] = Field(default_factory=list, max_length=8)
     promises: list[PlanPromise] = Field(default_factory=list, max_length=8)
+
+    @model_validator(mode="before")
+    @classmethod
+    def optional_moments(cls, value):
+        # 可选的生活片刻格式有误时，仍然处理明确约定。
+        if isinstance(value, dict) and "moments" in value:
+            entries = value["moments"]
+            valid = []
+            for item in entries[:4] if isinstance(entries, list) else []:
+                try:
+                    valid.append(PrivateMoment.model_validate(item))
+                except ValueError:
+                    continue
+            return {**value, "moments": valid}
+        return value
 
 
 class RoutineInput(BaseModel):

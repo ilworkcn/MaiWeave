@@ -194,6 +194,8 @@ class ChatContext:
             snapshot["state"] = {"location": state["location"],
                 "体感": "有些累了" if energy <= 30 else "精神不错" if energy >= 70 else "状态还行",
                 "心情": "低落" if mood < -15 else "愉快" if mood > 15 else "平静"}
+            if state["stress"] >= 65 or mood < -15:
+                snapshot["感受"] = "心里还压着事，可以自然流露一点。对方也有烦恼时先听对方说。"
             snapshot.pop("sleep_policy")
             snapshot["current"] = select_fields(snapshot["current"], ("title", "summary", "location", "end"))
             if farewell and farewell["farewell_session"] == session:
@@ -310,6 +312,12 @@ class ChatContext:
         if not reply and not group and cfg.sharing and p.config.proactive.enabled and re.search(
                 r"别找|别打扰|别联系|别主动|免打扰|不要.*(?:联系|消息|打扰)|忙|开会|出差|没空|有空|再聊|静静|独处|再找我|可以联系", text):
             add("联系时间", "对方说明何时没空、恢复联系或想暂停主动消息时，用 maiweave_person_state 记录状态和结束时间 until。要求别主动发消息选免打扰，忙碌保留约定。允许恢复联系只是解除限制，只有明确约好到时联系才另建跟进。", True)
+        if cfg.people and self.kinds.get(session) == "private" and text:
+            terms = set(re.findall(r"(?=([\w]{2}))", text[:300]))
+            shared = [r for r in store.shared_moments(session, 40)
+                      if continuation_topic or any(word in r["summary"] for word in terms)]
+            if shared:
+                add("一起经历过", [{"事情": r["summary"], "原话": r["evidence"][:150]} for r in shared[:2]], True)
         if cfg.people:
             states = people(p.presence.context(session, now))
             if reply:

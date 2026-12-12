@@ -914,6 +914,8 @@ class WebUI:
         return {**self.life_map(plans), **self.wallet_summary()}
 
     def wallet_summary(self):
+        month = self.now().strftime("%Y-%m")
+        amounts = [r["amount"] for r in self.store.all("payment") if r["at"].startswith(month)]
         loans = sorted(self.store.all("money_request"), key=lambda r: bool(r.get("owed")))[-10:]
         names = {(p["session_id"], p["user_id"]): p["name"] for p in self.store.all("profile") if p.get("user_id")}
         for loan in loans:
@@ -923,6 +925,11 @@ class WebUI:
                 if "wallet:" + loan["id"] in sent.get("notice_ids", []):
                     loan["status"] = "等对方回复"
         return {"currency_name": self.engine.wallet.currency_name, "wallet": self.engine.wallet.account(), "rent": self.engine.wallet.rent_note(), "pantry": self.engine.wallet.pantry(),
+                "food_notes": self.engine.wallet.pantry_notes(),
+                "month_flow": {"income": sum(a for a in amounts if a > 0), "spent": -sum(a for a in amounts if a < 0)},
+                "shared_moments": [{"title": r["summary"], "at": r["occurred_at"][:10],
+                                    "name": names.get((r["session_id"], r["details"]["共同经历"]), "私聊")}
+                                   for r in self.store.shared_moments()],
                 "payments": self.store.page("payment", size=20, time_field="at")["items"],
                 "loans": loans}
 

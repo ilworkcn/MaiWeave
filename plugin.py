@@ -257,6 +257,8 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
                     self.store.put("job", {**job, "status": "已取消", "error": "任务随上次插件运行结束"})
         self.background = {}
         self.next_share_check = None
+        self.regular_share_check = None
+        self.checked_promises = set()
         self.worker = asyncio.create_task(self.run_life(), name="maiweave-life")
         self.ctx.logger.info("MaiWeave 已加载")
 
@@ -336,9 +338,13 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
                           ("主动交流", self.share_cycle), ("生活日记", self.diary.process), ("日记发空间", self.diary_publisher.process), ("书籍阅读", self.books.process)]:
             if name not in self.background or self.background[name].done():
                 if name == "主动交流":
-                    if not self.config.proactive.enabled or (self.next_share_check and now < self.next_share_check):
+                    if not self.config.proactive.enabled:
                         continue
-                    self.next_share_check = now + timedelta(minutes=10)
+                    due = self.share_wakeup(now)
+                    if due is not None and not due:
+                        continue
+                    if due:
+                        job = lambda at, targets=due: self.share_cycle(at, due_sessions=targets)
                 task = asyncio.create_task(self.run_background(name, job), name="maiweave-" + name)
                 self.background[name] = task
                 self.jobs.add(task)
@@ -366,8 +372,21 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
             self.ctx.logger.exception("%s失败", name)
         self.last_error = "；".join(f"{label}：{error}" for label, error in self.last_errors.items())
 
-    async def share_cycle(self, now):
-        pending = await self.living.share(now)
+    def share_wakeup(self, now):
+        """普通轮询之间，只唤起刚到点的约定。改期后按新的到期时间判断。"""
+        scheduled = {(r["id"], r["due_at"]): r["session_id"] for r in self.living.timed_threads()}
+        due = {key for key in scheduled if self.engine.time(key[1]) <= now}
+        targets = {scheduled[key] for key in due - self.checked_promises}
+        self.checked_promises = due
+        if not self.regular_share_check or self.regular_share_check <= now:
+            self.regular_share_check = now + timedelta(minutes=10)
+            targets = None
+        future = [self.engine.time(key[1]) for key in scheduled.keys() - due]
+        self.next_share_check = min([self.regular_share_check, *future])
+        return targets
+
+    async def share_cycle(self, now, *, due_sessions=None):
+        pending = await self.living.share(now, due_sessions=due_sessions)
         # 配文和照片属于同一次分享，收到配文或静默回执就接着发图。
         for _ in range(30):
             if not pending or not self.config.proactive.enabled:
@@ -546,7 +565,7 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
                 "text": f"现在办本次日程「{receipt['topic']}」。先用 tool_search 搜具体事项的关键词，再调用命中工具取得今天的新结果。"}]})
             return {"action": "continue", "modified_kwargs": kwargs}
         thread = self.store.find("thread", receipt["thread_id"]) if receipt and receipt.get("thread_id") else None
-        stale_promise = thread and thread.get("plan_id") and not self.continuity.can_report(thread)
+        stale_promise = thread and (thread.get("plan_id") or thread.get("care_user")) and not self.continuity.can_report(thread)
         if receipt and not receipt.get("calls") and (stale_promise or not self.engine.wallet.current_notice(receipt, self.now())):
             kwargs["tool_definitions"] = [tool for tool in kwargs.get("tool_definitions", [])
                                           if tool.get("function", {}).get("name") in {"wait", "stop"}]

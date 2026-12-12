@@ -179,7 +179,7 @@ class ShareReceipts:
                 if not text:
                     raise RuntimeError("回复生成结果为空")
             thread = self.store.find("thread", row["thread_id"]) if thread else None
-            if thread and thread.get("plan_id") and can_report and not can_report(thread):
+            if thread and (thread.get("plan_id") or thread.get("care_user")) and can_report and not can_report(thread):
                 row.update(outcome="稍后再聊", delivery="日程或聊天已有更新，重新核对约定")
                 return
             if row.get("personal") and not can_report():

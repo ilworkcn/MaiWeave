@@ -5,7 +5,7 @@ import json
 from datetime import timedelta
 
 from ..core.engine import ACTIVE
-from ..core.models import ChatArrangement, ChatArrangements
+from ..core.models import ChatArrangement, ChatArrangements, ExperienceInput
 from .usage import generate
 
 
@@ -165,13 +165,31 @@ class ChatSchedule:
         candidates = {r["id"] for r in plans + recent} | {r["plan_id"] for r in linked}
         tasks = {r["id"]: r["shift_scene"]["task"] for r in visible if r["id"] in candidates and r.get("shift_scene")}
         ordered = [dict(m, 编号=i) for i, m in enumerate(reversed(messages), 1)]
+        private = p.chat_context.kinds.get(session) == "private" and p.config.context.people
+        user = next((m["发言人ID"] for m in messages if not m["角色本人"]), "")
+        close = private and user and p.living.intimacy(session, user) >= 2
+        concerns = [r for r in p.store.all("thread") if r.get("care_user") == user and r["session_id"] == session
+                    and r["status"] == "open"] if close else []
+        extra = ""
+        if close:
+            extra = ("亲近私聊可选填moments，每项index为对方亲口说的消息编号，title为简短主题。"
+                     "kind=关心：对方有明确时间的重要个人事件，如面试，due_at填预计结束后合适联系的日期时间。"
+                     "只留一件，跳过猜测、第三方、已说结果、要求保密或不想被问的事、明确约好的提醒。"
+                     "kind=共同经历：双方已共同完成的特别小事或共同命名的物品，reply_index填角色回应编号，title保留原名，日常应声略过。"
+                     )
+            if concerns:
+                topic = concerns[0]
+                extra += (f"待关心的是「{topic['title']}」，对方之前说：{topic['context']}。"
+                          "单独检查对方是否已经说出这件事的结果、取消或表示不愿再聊。若是，必须在moments中写"
+                          f'{{"kind":"回应","index":对应用户消息编号,"title":{json.dumps(topic["title"], ensure_ascii=False)}}}，'
+                          "即使角色没有日程变动也要填写。无关消息略过。")
         photo_prompt = ""
         if any(not m["角色本人"] and any(w in m["内容"] for w in ("拍", "照片", "发图", "配图")) for m in messages):
             photo_prompt = ("另有约好到点发图时填写 photos，独立于日程 ID。每项为 subject（照片主体，如早餐）、due_at（含日期和时区）、"
                             "request_index（用户要求定时发图那一条消息的编号）、acceptance_index（随后角色明确答应的消息编号）。双方说定的未来约定才填，"
                             "按用户发言日期理解明早、后天等；即时索图、拒绝、取消和已经收到的照片跳过。")
-        prompt = (
-            "提取聊天中已经确定、会影响角色本人日程的临时安排，输出含 arrangements 和 promises 两个数组的 JSON 对象。"
+        prompt = extra + (
+            "提取聊天中已经确定、会影响角色本人日程的临时安排，输出JSON对象，含arrangements、promises数组和上文涉及的其他数组。"
             "结合双方发言判断事情属于谁；用户自己的调休、请假记录在用户近况，arrangements填空数组。"
             "只提取尚未结束且明确确定的安排；疑问、假设、愿望、引用和玩笑填空数组。角色本人实际说定的安排也提取。"
             "字段title、start、end（带时区ISO时间）、speaker_id（依据那条发言的发言人ID）、evidence（逐字引用该发言人的原话）、source（用户陈述reported，角色实际发言observed）、"
@@ -230,3 +248,53 @@ class ChatSchedule:
         for value in sorted(result.promises, key=lambda v: v.action == "answered"):
             spoken = next(m["时间"] for m in messages if m["角色本人"] and value.evidence in m["内容"])
             p.continuity.plan_promise(value, session, now, spoken)
+        if close and result.moments:
+            self.save_moments(result.moments, ordered, session, user, concerns, now)
+
+    def save_moments(self, moments, messages, session, user, concerns, now):
+        """只接受当前私聊双方的原话，重复分析同一段历史时沿用原记录。"""
+        p = self.p
+        closed = set()
+        for item in sorted(moments, key=lambda m: m.kind != "回应"):
+            if not 1 <= item.index <= len(messages) or not item.title.strip():
+                continue
+            msg = messages[item.index - 1]
+            if msg["角色本人"] or msg["发言人ID"] != user:
+                continue
+            at = p.engine.time(msg["时间"])
+            if at > now:
+                continue
+            if item.kind == "回应":
+                closed.add(item.title)
+                for old in concerns:
+                    if (old["title"] == item.title or len(concerns) == 1) and at > p.engine.time(old["care_at"]):
+                        closed.add(old["title"])
+                        p.continuity.resolve_thread(old["id"], session, now)
+                continue
+            ref = "moment:" + hashlib.sha256(f"{session}:{user}:{msg['时间']}:{item.kind}".encode()).hexdigest()
+            if item.kind == "关心":
+                try:
+                    due = p.engine.time(item.due_at)
+                except (ValueError, TypeError):
+                    continue
+                if not now < due <= at + timedelta(days=14) or item.title in closed:
+                    continue
+                if any(r.get("source_ref") == ref or (r["session_id"] == session and r["status"] == "open"
+                       and (r.get("care_user") or item.title in r["title"] + r["context"]))
+                       for r in p.store.all("thread")):
+                    continue
+                row = p.continuity.save_thread(item.title, msg["内容"][:180], session, due.isoformat(), now, source_ref=ref)
+                row.update(care_user=user, care_at=msg["时间"])
+                with p.store.db:
+                    p.store.put("thread", row)
+            elif item.index < item.reply_index <= len(messages):
+                reply = messages[item.reply_index - 1]
+                if not reply["角色本人"]:
+                    continue
+                if any(r["occurred_at"] == reply["时间"] or r["summary"] == item.title
+                       for r in p.store.shared_moments(session, 40)):
+                    continue
+                if p.engine.time(reply["时间"]) <= now:
+                    p.engine.record_experience(ExperienceInput(summary=item.title, occurred_at=reply["时间"],
+                        source="observed", evidence=msg["内容"][:180] + " / " + reply["内容"][:180],
+                        details={"共同经历": user, "对方": msg["内容"][:120], "麦麦": reply["内容"][:120]}), session, now)

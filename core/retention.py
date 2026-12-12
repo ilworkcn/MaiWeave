@@ -195,6 +195,8 @@ class Retention:
         kept_plan_ids = {p["id"] for p in retained_plans}
         last_transfer = {}
         for row in payments:
+            if row["at"].startswith(now.strftime("%Y-%m")):
+                keep_payments.add(row["id"])
             kind, _, source = row["id"].partition(":")
             if kind in {"来款", "还款"}:
                 loan_id = source if kind == "来款" else source.partition(":")[2]

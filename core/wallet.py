@@ -29,15 +29,24 @@ class Wallet:
     def pantry(self):
         return self.store.find("runtime", "pantry") or {"id": "pantry", "raw": 3, "ready": 0}
 
+    def pantry_notes(self):
+        """按买入和留餐顺序取最近仍有余量的餐食，旧库存沿用原餐数。"""
+        stock = self.pantry()
+        notes = {}
+        for key in ("raw", "ready"):
+            batches = self.store.find("runtime", "food:" + key) or {}
+            notes[key] = list(dict.fromkeys(b["name"] for b in batches.get("items", []) if b["name"]))[:3] if stock[key] else []
+        return notes
+
     def meal_options(self, pantry):
         options = []
         if pantry["ready"] > 0:
             options.append("回家吃留餐（meal，food=吃留餐）")
         if pantry["raw"] > 0:
-            options.append("在家现做现吃（meal），或先备料、做好留餐（cook）")
+            options.append("现做现吃（meal，food=现做现吃），或做饭（cook，food=备料或做好留餐）")
         if self.account()["balance"] > 0:
             options.append("按余额和路程选外食（meal，food=外食，cost填餐费），或买菜（groceries填买够几餐，cost填菜钱）")
-        options.append("已有请客或供餐依据时可选受招待（meal）")
+        options.append("已有请客或供餐依据时可选受招待（meal，food=受招待）")
         return "；".join(options)
 
     def food_action(self, choice):
@@ -232,6 +241,22 @@ class Wallet:
                 pantry = self.pantry()
                 pantry["raw"] = max(0, pantry["raw"] + bought - int(food in {"做好留餐", "现做现吃"}))
                 pantry["ready"] += int(food == "做好留餐") - int(food == "吃留餐")
+                # 老存档中没有名称的份数先吃，餐数仍以原来的结算为准。
+                for key, added in (("raw", bought), ("ready", int(food == "做好留餐"))):
+                    batches = self.store.find("runtime", "food:" + key) or {"id": "food:" + key, "items": []}
+                    items = batches["items"]
+                    if added:
+                        name = "" if plan.get("session_id") else plan.get("title", "")[:50]
+                        items.append({"name": name, "count": added})
+                    excess = sum(b["count"] for b in items) - pantry[key]
+                    while items and excess > 0:
+                        take = min(excess, items[0]["count"])
+                        items[0]["count"] -= take
+                        excess -= take
+                        if not items[0]["count"]:
+                            items.pop(0)
+                    batches["items"] = items[-12:]
+                    self.store.put("runtime", batches)
                 self.store.put("runtime", pantry)
                 experience["details"]["家中余粮"] = f"食材{pantry['raw']}餐，已做好{pantry['ready']}餐"
                 self.store.put("experience", experience)

@@ -107,13 +107,14 @@ dialog{top:calc(var(--maibot-viewport-top,0px) + 88px);bottom:auto;margin:0 auto
 <section class="card"><div class="section-title"><h2>麦麦的近况</h2><small id="sleepMode"></small></div><div class="vitals" id="vitals"></div><div class="feel"><span>心情 · <strong id="moodLabel"></strong></span><b id="moodValue"></b><small id="sleepDebt"></small></div><div id="moodReasons" aria-label="最近影响心情的事"></div>
 <section class="wallet"><div class="between"><h3>存款</h3><span><b id="walletBalance"></b> <span id="walletUnit"></span></span></div>
 <p id="rentNote" hidden></p>
-<div class="between pantry-stock"><h4>麦麦的冰箱</h4><span id="pantryStock"></span></div>
+<div id="monthFlow" class="pantry-stock" hidden></div>
+<div class="between pantry-stock"><h4>麦麦的冰箱</h4><span id="pantryStock"></span></div><small class="muted" id="foodNotes" hidden></small>
 <div class="ledger"><div><h4>最近收支</h4><ul id="paymentList" aria-label="最近收支" tabindex="0"></ul></div><div><h4>私聊借还</h4><ul id="loanList" aria-label="私聊借还" tabindex="0"></ul></div></div></section></section>
 <section class="card wide"><div class="section-title"><h2>生活地图</h2><button class="btn" data-page="space">管理地点与路线 →</button></div>
 <div class="map-layout"><div class="map-board" id="mapBoard" role="group" aria-label="生活地点"><canvas id="mapScenery" aria-hidden="true"></canvas></div>
 <div class="map-info"><div id="mapPosition"></div><input id="mapSearch" type="search" aria-label="搜索地点" placeholder="搜索地点名称" autocomplete="off"><select id="mapPlace" aria-label="查看地点"></select><div id="mapDetails"></div></div></div></section>
 <section class="card wide"><div class="section-title"><div><div class="eyebrow">一天的节奏</div><h2 id="timelineTitle">今日轨迹</h2></div><div class="tabs" aria-label="选择日程日期"><button class="btn" data-day="-1">昨天</button><button class="btn" data-day="0" aria-pressed="true">今天</button><button class="btn" data-day="1">明天</button></div></div><div id="timeline" class="timeline" aria-label="全天日程分布"></div><div class="hours"><span>00:00</span><span>06:00</span><span>12:00</span><span>18:00</span><span>24:00</span></div><div id="legend" class="legend"></div><div id="agenda" class="agenda"></div><small id="timelineNote"></small></section>
-<section class="card wide" id="proactiveCard"><div class="section-title"><div class="share-heading"><span class="share-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5H4l-2 2V11.5a9.5 9.5 0 0 1 19 0Z"/><path d="M7 10h10M7 14h6"/></svg></span><h2>主动交流</h2></div><span class="pill" id="shareMode"></span></div><div id="shareSettings" class="share-settings"></div><p id="shareContext" class="share-context"></p><div id="shareSummary"></div><p class="share-footer">按生活时区零点重计 · 日常回复和日程回信单独计</p></section>
+<section class="card wide" id="proactiveCard"><div class="section-title"><div class="share-heading"><span class="share-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5H4l-2 2V11.5a9.5 9.5 0 0 1 19 0Z"/><path d="M7 10h10M7 14h6"/></svg></span><h2>主动交流</h2></div><span class="pill" id="shareMode"></span></div><div id="shareSettings" class="share-settings"></div><p id="shareContext" class="share-context"></p><div id="shareSummary"></div><details id="sharedMoments" hidden><summary>一起经历过的事</summary><div id="momentList"></div></details><p class="share-footer">按生活时区零点重计 · 日常回复和日程回信单独计</p></section>
 <div class="life-columns wide"><div class="life-stack">
 <section class="card chart-card"><div class="section-title"><h2>状态的起伏 <small>过去24小时</small></h2><div class="tabs" aria-label="选择状态曲线"><button class="btn" data-chart="energy" aria-pressed="true">精力</button><button class="btn" data-chart="mood">心情</button><button class="btn" data-chart="stress">压力</button><button class="btn" data-chart="hunger">饥饿</button></div></div><div id="chart" class="chart"></div><p id="chartHint" class="chartHint">过去24小时</p></section>
 <section class="card book-card"><div class="section-title"><div><div class="eyebrow">读到哪里，想到哪里</div><h2>书页之间</h2></div><button class="btn" data-page="books">书架 →</button></div><div id="book"></div></section>
@@ -642,6 +643,15 @@ function paintWallet(d){
  const unit=d.currency_name;
  $('walletUnit').textContent=unit;
  $('walletBalance').textContent=d.wallet.balance;
+ const flow=d.month_flow, notes=d.food_notes, moments=d.shared_moments||[];
+ if($('monthFlow')){
+  $('monthFlow').hidden=!flow;
+  if(flow)$('monthFlow').innerHTML=`本月 <span class="chip good">收入 +${esc(flow.income)}</span> <span class="chip bad">支出 −${esc(flow.spent)}</span> 净收支 ${esc(flow.income-flow.spent)} ${esc(d.currency_name)}`;
+  const food=[notes?.raw?.length?'采购 · '+notes.raw.join('、'):'',notes?.ready?.length?'留餐 · '+notes.ready.join('、'):''].filter(Boolean).join('　');
+  $('foodNotes').textContent=food;$('foodNotes').hidden=!food;
+  $('sharedMoments').hidden=!moments.length;
+  $('momentList').innerHTML=moments.map(m=>`<p><time>${esc(m.at)}</time> · ${esc(m.name)}　${esc(m.title)}</p>`).join('');
+ }
  $('pantryStock').innerHTML=d.pantry ? `<span class="chip good">🥬 食材 ${esc(d.pantry.raw)} 餐</span><span class="chip warn">🍱 留餐 ${esc(d.pantry.ready)} 餐</span>` : '';
  $('rentNote').innerHTML=(d.rent||'').split('；').filter(Boolean).map(line=>{
   const date=line.match(/\d{4}-\d{2}-\d{2}/)?.[0];

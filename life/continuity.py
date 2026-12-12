@@ -85,13 +85,18 @@ class Continuity:
         shifts = [p for p in self.engine.plans(plan["session_id"]) if p["kind"] == plan["kind"] and p["status"] == "completed"
                   and p["session_id"] == plan["session_id"] and p.get("routine_id") == plan.get("routine_id")
                   and (plan.get("routine_id") or p["title"] == plan["title"])]
-        last_scene = next((p["shift_scene"] for p in reversed(shifts) if (p.get("shift_scene") or {}).get("done")), {})
+        # 只衔接最近的同一门课或班次，避免越过中间班次反复捡起旧任务。
+        last = max(shifts, key=lambda p: self.engine.time(p["end"]), default={})
+        last_scene = last.get("shift_scene") or {}
+        if not last_scene.get("done"):
+            last_scene = {}
         carry = last_scene.get("next_shift", "")
         offer = store.find("activity_memory", plan.get("continuation_id", ""))
         available = max(1, int((self.engine.time(plan["end"]) - now).total_seconds() / 60))
         prompt = (
             "模拟麦麦这班手头的一件工作。以本次排班或零工约定为准。人设里已有的职业、经验和做事习惯帮助确定具体任务、熟练程度和所需时间。"
-            "同一个人在不同地点可以做同一份工作，也可以偶尔做别的零工。职业未知时只描述这一次的差事。"
+            "固定班次先看日常身份和岗位交付物；在家办公也按职业处理单位或客户的事，所在房间只提供环境。"
+            "人设里的旧身份与当前岗位冲突时沿用排班身份。零工看本次约定。职业未知时只描述这一次的差事。"
             "多数班次写日常，只在这件事确有缘由时出现麻烦。"
             "输出JSON：task写眼下要做什么，situation选日常、返工、赶工、受委屈；"
             "load按这段任务实际占用的体力和注意力选常规、持续用力、高度专注、密集沟通。普通脑力活动或偶尔交谈选常规。"
@@ -105,7 +110,7 @@ class Continuity:
             f"零工约定={(offer or {}).get('next_action', '')[:160]}；"
             f"本次类型={'课程或课题学习，按学生身份写课堂进度' if plan['kind'] == 'study' else '工作'}。"
             f"上次已完成={last_scene.get('resolution', '')}；上次明确留给这次的事={carry or '无'}。"
-            "有遗留时从那个具体步骤往下做，resolution记下这次取得的进展。next_shift只写确实留给下次同一班或课的未完步骤，"
+            "有遗留时从那个具体步骤往下做，resolution记下这次取得的进展、已解决的困难和交付结果。沿用上次的具体对象和约定，避免原样重复同一步。next_shift只写确实留给下次同一班或课的未完步骤，"
             "多数时候填空字符串。办完就收尾，不为已交付的事再安排例行复核。"
         )
         scene = (await self.ask(prompt, ShiftScene, "班内情景")).model_dump()
@@ -430,6 +435,8 @@ class Continuity:
 
     def can_report(self, thread):
         review = self.engine.store.find("runtime", "chat_schedule:" + thread["session_id"])
+        if thread.get("care_user"):
+            return (thread["status"] == "open" and not thread["requested_at"] and not (review and review.get("pending")))
         plan = self.engine.store.find("plan", thread["plan_id"])
         return (thread["status"] == "open" and not thread["requested_at"] and not (review and review.get("pending"))
                 and plan and plan["status"] != "cancelled"
