@@ -172,6 +172,8 @@ class ChatContext:
         note = p.life_images.turn_notes.get(session)
         if note and note[1] == incoming:
             snapshot["本次配图"] = note[2]
+        elif not group and not asks_progress(incoming) and any(stream == session for stream, _ in p.life_images.pending_requests):
+            snapshot["本聊天的图片"] = "刚才的照片正在准备，做好会直接发过去。接着聊对方的新话题，省去拍照和等图的交代。"
         elif asks_progress(incoming):
             if any(stream == session for stream, _ in p.life_images.pending_requests):
                 snapshot["本聊天的图片"] = "照片还在准备，弄好了就发给对方。"

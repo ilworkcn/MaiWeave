@@ -19,7 +19,7 @@ from .core.engine import LifeEngine, public_plan, read_life_status
 from .life.greetings import says_goodnight
 from .life.living import Living
 from .integrations.memory import NativeMemory
-from .integrations.life_images import LifeImages, asks_progress, asks_selfie, deferred_picture, incoming_photo_message, photo_turn, current_image_candidates, distinct_image_calls
+from .integrations.life_images import LifeImages, asks_progress, deferred_picture, incoming_photo_message, photo_turn, current_image_candidates, distinct_image_calls
 from .core.models import ExperienceInput, GoalInput, PlanInput, PlanPatch, RelationshipChange
 from .core.store import Store
 from .integrations.chat_context import ChatContext, discovered_tools, farewell_intent, without_sleep_tail
@@ -564,11 +564,18 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
         message_id, photo_text = incoming_photo_message(kwargs["items"])
         if text and text in photo_text:
             photo_text = text
+        # 本地聊天室会把刚发出的照片也放进下一轮输入，沿用原来信，直到收到新消息。
+        request = self.life_images.private_requests.get(session)
+        note = self.life_images.turn_notes.get(session)
+        if not task and not group and request and note and note[3] == "发送" and note[0] == request[0]:
+            message_id, photo_text = request
         if task or not message_id:
             self.life_images.turn_notes.pop(session, None)
         elif (self.config.diary.chat_images_enabled and self.chat_context.kinds.get(session) != "group"
               and not self.living.quiet_sleep(self.now(), session)):
             mode = self.life_images.prepare_request(session, message_id, photo_text, self.now(), self.start_job)
+            if mode == "发送" or turn[0]:
+                self.life_images.private_requests[session] = (message_id, photo_text)
             pending = self.life_images.pending_requests
             if (not mode and asks_progress(photo_text) and asks_progress(photo_text, standalone=True)
                     and any(stream == session for stream, _ in pending)):
@@ -650,12 +657,14 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
             return {"action": "continue", "modified_kwargs": {**kwargs, "output_items": output_items}}
         output_items = distinct_image_calls(output_items, self.life_images.planner_actions.pop(session_id, None))
         note = self.life_images.turn_notes.get(session_id)
-        if (note and note[3] == "发送" and asks_selfie(note[1])
+        if (not task and note and note[3] == "发送"
                 and note[1] == self.chat_context.messages.get(session_id)
                 and session_id not in self.chat_context.proactive_turns):
-            # 自拍任务负责回图或报错，本次单独要自拍的来信已经处理完毕。
+            # 发图任务负责接话。宿主校验工具调用时要求保留本轮编号。
+            turn_id = next((i["meta"]["logical_turn_id"] for i in original_items
+                            if i.get("meta", {}).get("logical_turn_id")), note[0])
             output_items = [{"item_type": "FunctionCallItem",
-                "meta": {"item_id": uuid4().hex, "logical_turn_id": None, "timestamp": self.now().isoformat()},
+                "meta": {"item_id": uuid4().hex, "logical_turn_id": turn_id, "timestamp": self.now().isoformat()},
                 "tool_call": {
                 "call_id": uuid4().hex, "func_name": "wait", "args": {}}}]
         for item in output_items:
@@ -950,6 +959,11 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
 
     @HookHandler("chat.receive.after_process", name="maiweave_status")
     async def management_message(self, message: dict, **kwargs):
+        session = message["session_id"]
+        self.life_images.private_requests.pop(session, None)
+        note = self.life_images.turn_notes.get(session)
+        if note and note[3] == "发送":
+            self.life_images.turn_notes.pop(session)
         self.chat_context.kinds[message["session_id"]] = "group" if message.get("message_info", {}).get("group_info") else "private"
         self.chat_context.speakers[message["session_id"]] = message.get("message_info", {}).get("user_info", {}).get("user_id", "")
         if not re.fullmatch(r"/(?:maiweave|织生活)(?:\s+状态)?", (message.get("processed_plain_text") or "").strip()):

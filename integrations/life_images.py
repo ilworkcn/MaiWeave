@@ -24,7 +24,7 @@ def only_picture(text):
 
 def asks_selfie(text):
     if only_picture(text):
-        text = re.split(r"[，,。！!]", text, 1)[0]
+        text = re.split(r"[，,。！!]", text, maxsplit=1)[0]
     return re.fullmatch(r"(?:(?:我想)?看看你|(?:我想)?看看(?:现在|此刻)的你|想看你的自拍|(?:再给我|给我再|给我)发(?:一)?张自拍)[呀啊吧。！!？?\s]*", text)
 
 
@@ -203,6 +203,7 @@ class LifeImages:
         self.planner_actions = {}
         self.list_receipts = {}
         self.group_photo_requests = {}
+        self.private_requests = {}
         self.turn_notes = {}
         self.send_locks = WeakValueDictionary()
 
@@ -217,14 +218,20 @@ class LifeImages:
 
     def history_request(self, session, text, now):
         """识别明确的回顾配图与旧图查询，按本地日期和活动挑选经历。"""
-        if deferred_picture(text) or RESEND_PHOTO.search(text):
+        resend = RESEND_PHOTO.search(text)
+        picture_only = only_picture(text) and re.search(r"给我看|想看|发给我|发我|给我发", text)
+        if resend and not (picture_only or re.search(r"上午|下午|早上|中午|傍晚|晚上", text)):
+            return None
+        if (resend or picture_only) and re.search(r"不要看|不用发图|别发图|不必发|不想看|没让|(?:不用|别|不要).{0,12}(?:再发|重发)", text):
+            return None
+        if deferred_picture(text):
             return None
         text = text.replace("昨晚", "昨天晚上")
         original = re.search(r"原照|旧照|拍过|拍了.*吗|有拍|有.{0,3}照片吗|当时拍的|拍的吗", text)
         render = re.search(r"(?:配|画|补|还原|生成)(?:个|一张|张|幅|一下|.{0,4}[图画])", text) and re.search(
             r"给我|帮我|请|想看|能否|能不能|可以|发来|发一|按.{1,30}(?:配|画|补|还原|生成)|^(?:配|画|补|还原|生成)", text)
         when = re.search(r"前天|昨天|今天|今早|上午|早上|中午|下午|傍晚|晚上|上次|当时|那会儿", text)
-        if not (when or (original and re.search(r"这张|这幅", text))) or not (original or render):
+        if not (when or (original and re.search(r"这张|这幅", text))) or not (original or render or resend or picture_only):
             return None
         day = now.date() - timedelta(days=2 if "前天" in text else 1 if "昨天" in text else 0)
         dated = re.search(r"前天|昨天|今天|今早|上午|早上|中午|下午|傍晚|晚上", text)
@@ -253,19 +260,31 @@ class LifeImages:
                 score += 1
             if score or (dated and render and re.search(r"那件?事|那一?幕", text)):
                 matches.append((score, event))
-        if original and not render and re.search(r"这张|这幅", text):
+        if resend or (picture_only and not render):
+            sent = {r["experience_id"] for r in self.store.all("image_delivery")
+                    if r["session_id"] == session and r["status"] == "已发送"}
+            matches = [(score, event) for score, event in matches if event["id"] in sent
+                       and self.reusable(event, self.store.find("experience_image", event["id"]) or {})]
+            if not matches:
+                return None
+        if original and not render and not resend and not picture_only and re.search(r"这张|这幅", text):
             sent = self.context(session)
             if sent:
                 event = self.store.find("experience", sent[-1]["experience_id"])
                 matches = [(1, event)] if event and self.engine.visible(event, session) else []
         best = max((score for score, _ in matches), default=0)
         chosen = [e for score, e in matches if score == best]
+        if len(chosen) > 1:
+            # 去餐馆的路程和用餐可能共用同一个计划标题，优先看实际完成的事。
+            scores = [sum(term in event["summary"] for term in terms) for event in chosen]
+            best_summary = max(scores)
+            chosen = [event for event, score in zip(chosen, scores) if score == best_summary]
         if len(chosen) != 1:
             names = "、".join(e["summary"][:32] for e in chosen[:3])
             return "", ("请问对方指的是哪一段：" + names if names else "当前可见经历里没有匹配的记录，请对方补充是哪一天、哪件事。")
         event = chosen[0]
         image = self.store.find("experience_image", event["id"]) or {}
-        if original and not render:
+        if original and not render and not resend and not picture_only:
             note = ("这段经历对应的生活配图生成于 " + image["image_at"] if image.get("image_file") and image.get("image_at")
                     else "这段经历没有保存过生活配图。")
             return "", note + " 本次只询问原照，按记录回答。"
@@ -451,12 +470,40 @@ class LifeImages:
         if text and self.turn_notes.get(session) == note:
             await self.ctx.send.text(text, session, storage_message=True, sync_to_maisaka_history=True)
 
-    async def requested(self, experience_id, session, now, *, framing="", request_id="", acknowledge=False):
+    async def follow_picture(self, session, request_id, result):
+        """只在原私聊仍等着这张图时接一句，复用图片的投递回执。"""
+        request = self.private_requests.get(session)
+        if not request or request[0] != request_id or only_picture(request[1]) or not result.get("delivery_id"):
+            return
+        row = self.store.find("image_delivery", result["delivery_id"])
+        if not row or row["session_id"] != session or row.get("request_message_id") != request_id or row.get("followup"):
+            return
+        row["followup"] = "准备中"
+        self.images.put("image_delivery", row)
+        try:
+            event = self.engine.owned("experience", row["experience_id"], session)
+            text = await short_reply(self.ctx, session,
+                f"照片刚刚发给对方了。对方刚才说「{request[1][:300]}」。经历时间：{event['occurred_at'][:16]}。当时的经历：{event['summary'][:140]}。"
+                f"经过：{str(event['details'].get('过程', ''))[:100]}。画面参考：{row['description'][:100]}。"
+                "顺着刚才的话自然接一句。问过去的事就回答当时的情况，旧记录里的明天是经历的次日，别添后续安排或承诺。照片已经发完，别再让对方等。")
+            if not text or self.private_requests.get(session) != request or not self.config.diary.chat_images_enabled:
+                row["followup"] = "跳过"
+            else:
+                sent = await self.ctx.send.text(text, session, return_details=True,
+                    storage_message=True, sync_to_maisaka_history=True)
+                row["followup"] = "已发送" if sent["sent"] else "发送失败"
+        except Exception:
+            row["followup"] = "发送失败"
+            self.ctx.logger.exception("生活图片已送达，图后接话失败")
+        finally:
+            self.images.put("image_delivery", row)
+
+    async def requested(self, experience_id, session, now, *, framing="", request_id="", acknowledge=False, delivered=None):
         """追问图片的后台任务失败时，在原聊天告知结果。"""
         self.engine.owned("experience", experience_id, session)
         ack = asyncio.create_task(self.acknowledge(session, request_id, "自拍" in framing)) if acknowledge else None
         try:
-            return await self.send(experience_id, session, now, framing=framing, request_id=request_id)
+            result = await self.send(experience_id, session, now, framing=framing, request_id=request_id)
         except Exception:
             if ack:
                 ack.cancel()
@@ -471,6 +518,12 @@ class LifeImages:
                 ack.cancel()
                 await asyncio.gather(ack, return_exceptions=True)
 
+        if delivered:
+            delivered(result)
+        if request_id:
+            await self.follow_picture(session, request_id, result)
+        return result
+
     async def send(self, experience_id, session, now, *, share_id="", framing="", since=None, request_id=""):
         if not self.config.diary.chat_images_enabled:
             raise ValueError("聊天图片已关闭，可在「插件配置 → 模型设置 → 图片用途」中开启")
@@ -479,6 +532,13 @@ class LifeImages:
         if lock.locked() and since is None:
             since = now
         async with lock:
+            if request_id:
+                previous = next((r for r in reversed(self.store.all("image_delivery"))
+                    if r["session_id"] == session and r.get("request_message_id") == request_id
+                    and r["status"] == "已发送"), None)
+                if previous:
+                    return {"status": "已发送", "message_id": previous["message_id"], "sent_at": previous["at"],
+                            "experience_id": previous["experience_id"], "description": previous["description"]}
             if since is not None:
                 for row in reversed(self.store.all("image_delivery")):
                     if (row["experience_id"] == experience_id and row["session_id"] == session
@@ -538,7 +598,7 @@ class LifeImages:
             raise
         finally:
             self.images.put("image_delivery", delivery)
-        return {"status": "已发送", "message_id": delivery["message_id"], "sent_at": delivery["at"], "experience_id": experience_id,
+        return {"status": "已发送", "delivery_id": delivery["id"], "message_id": delivery["message_id"], "sent_at": delivery["at"], "experience_id": experience_id,
                 "description": delivery["description"]}
 
     def context(self, session):
