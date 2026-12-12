@@ -92,16 +92,34 @@ class ShareReceipts:
         return [{"内容": item["processed_plain_text"][:500], "人物": item["user_nickname"],
                  "时间": item["timestamp"]} for item in reversed(history or [])]
 
+    def share_feedback(self, session, now):
+        """只用本聊天已送达的分享和追问，区分想看作品与自动配图。"""
+        rows = [r for r in self.recent(session, now) if not r.get("notice")][:4]
+        if not rows:
+            return []
+        photos = {d["experience_id"]: d["at"] for d in self.store.all("image_delivery")
+                  if d["session_id"] == session and d.get("request_message_id") and not d.get("share_id")
+                  and d["status"] == "已发送"}
+        feedback = []
+        for row in rows:
+            reply = row.get("response_text") or row.get("response") or row.get("observation") or "暂无"
+            at = photos.get(row.get("experience_id"))
+            if at and self.time(row["sent_at"], now.tzinfo) <= self.time(at, now.tzinfo) <= now:
+                reply = "后来要过这件东西的图。" + reply
+            feedback.append({"内容": (row.get("sent_text") or row.get("topic", ""))[:110], "回应": reply[:60]})
+        return feedback
+
     async def decide(self, session, intents, now, config, recipient=None):
         recipient = recipient or {"场景": "私聊"}
         guide = (
             "判断这次生活经历是否值得现在主动告诉对方，输出JSON。发送时send=true，candidate填候选序号（从1开始）；等待时send=false，省略candidate。reason用一句中文说明，最多300字。"
-            "普通、熟悉关系看共同兴趣、关心的进展或新发现；亲近的人可以分享日常小事。兴趣未知时参考当前对话。"
+            "先想这件事哪里值得告诉眼前的人，对方听完能想到什么。优先对方问过的进展、具体趣事、选择或共鸣。"
+            "普通、熟悉关系看共同兴趣和新发现；亲近的人也能分享小心思。亲密本身不足以选中一件事。"
             "刚聊过烦心事，即使隔了一会儿，无关小事也可留到以后；对方说过想看作品，做好了就值得告诉对方。区分近期互动、推测和稳定兴趣。"
             "群聊按本群话题判断。有效亲密度沿用插件关系计算，0普通、1熟悉、2亲近、3亲密；本聊天互动描述当前聊天的积累。"
             "关系手动设置作为用户偏好，原生画像提供人物资料。"
-            "结合实际分享与回应判断新意，相似的煮面、吃饭过程没有新进展时send=false。"
-            "同类话题多次没接上时，优先换个对方聊得起劲的话题。一次未回只说明暂时没接话。连续多次主动联系都没回时留些空间。reason说明与本次对象有关的发送或等待缘由。"
+            "例行收工、换个物品重复近况、只有好笑却讲不出笑点时选等待。追问细节是兴趣线索，没听懂要补背景，简单夸奖只算接话。"
+            "同类话题多次没接上时换个话题。一次未回可以等，连续多次未回留些空间。reason说明对这个人的发送或等待缘由。"
             f"当前时间={now.isoformat()}。"
         )
         if recipient.get("闲聊"):
@@ -110,7 +128,7 @@ class ShareReceipts:
                      "输出JSON，send表示是否开口，candidate填1，reason简述缘由。"
                      f"当前时间={now.isoformat()}。")
         elif config.diary.chat_images_enabled and config.diary.image_service_enabled:
-            guide += "image 为是否配图，适合展示具体完成的手工、饭菜或眼前景物时可为true，问候、提醒和抽象感受为false。"
+            guide += "image 为是否配图。对方曾追问同类作品的样子，且这次有成品时优先考虑配图。问候、提醒和抽象感受为false。"
         if recipient["场景"] == "私聊" and not recipient.get("闲聊"):
             guide += "私聊发送时写 expectation：通常是随手分享；真想听对方的意见、很期待对方看见作品时选想听回应；遇到委屈，想向这个人倾诉时选想被安慰。结合麦麦的人设和双方关系判断。"
         budget = config.context.group_chars if recipient["场景"] == "群聊" else config.context.private_chars
@@ -124,8 +142,7 @@ class ShareReceipts:
         portions = [f"候选{i}：" for i in range(1, len(intents) + 1)]
         per_item = (sizes[0] - sum(map(len, portions)) - len(intents)) // len(intents)
         choices = "\n".join(label + intent[:per_item] for label, intent in zip(portions, intents))
-        sent = [{"内容": row["sent_text"] or row["topic"], "回应": row["response"] or row["observation"] or row["status"]}
-                for row in self.context(session, now)]
+        sent = self.share_feedback(session, now)
         sent_size = (sizes[3] - len("实际分享：；聊天：")) // 2
         recent = ("实际分享：" + json.dumps(sent, ensure_ascii=False)[:sent_size]
                   + "；聊天：" + json.dumps(history, ensure_ascii=False))
@@ -158,7 +175,7 @@ class ShareReceipts:
                     text = facts
             else:
                 reference = intent
-                style = "写一条可以直接发给聊天对象的即时消息。全文一到两句话，一段纯文本。用我和你来称呼双方，按角色平时的口吻说。约好的回信直接给答案，生活分享挑一个细节；最近聊天只用来接话。"
+                style = "写一条可以直接发给聊天对象的即时消息。全文一到两句话，一段纯文本。按角色平时的口吻说。约好的回信直接给答案，生活分享讲清来由和最想说的地方；最近聊天只用来接话。"
                 if row.get("personal"):
                     style = "用角色平时的口吻只说一句简短的私聊原话，给对方留空间。"
                 if thread and (thread.get("plan_id") or thread.get("agreed_time")):

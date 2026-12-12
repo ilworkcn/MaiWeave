@@ -727,7 +727,7 @@ class Living:
                 f"此刻的习惯候选：{json.dumps(habit, ensure_ascii=False)}；目标下一步：{json.dumps(step, ensure_ascii=False)}；"
                 f"可接续的具体念头：{json.dumps(candidates, ensure_ascii=False)}。"
                 "选择接续时填写 continuation_id，并在活动里回应该念头；选择目标时填写 goal_id 和 goal_step_id。"
-                "接续可以换一种活动：做饭发现调料快用完，下次顺路买；散步看到想再去的店，合适时再逛。依据保存的具体经历安排，motivation说清这次与上次的联系。"
+                "接续可以换一种活动。留意之前喜欢、舍不得买或没想明白的东西，结合手头预算和路程决定是否继续。motivation写清这次为什么想做。"
                 "已经安排在日程中的事按原安排进行。完成一件小事后，可以换个活动，也可以就此休息。"
                 "习惯、目标、接续与新活动一起权衡；next_date 表示适合接续的日期，日期未到的念头留到之后。"
                 f"上次用餐结束：{last_meal}。过去两小时已读书 {reading_minutes} 分钟。到饭点可以安排做饭、用餐。"
@@ -927,7 +927,7 @@ class Living:
         eligible = []
         for event in available:
             plan = self.engine.store.find("plan", event.get("plan_id", ""))
-            everyday = (close and event["importance"] >= 3 and bool(event["details"])
+            everyday = (close and event["importance"] >= 3 and bool(event.get("share_point", event["details"]) or event.get("_previous"))
                         and (not plan or plan["kind"] not in {"travel", "sleep", "diary"})
                         and (not plan or event["summary"] != "完成了" + plan.get("title", "")))
             if event["importance"] >= self.config.proactive.share_threshold or everyday:
@@ -943,21 +943,31 @@ class Living:
             reactions.setdefault(activity, []).append(answered)
         # 两次都没接上的话题排在其他候选后面，仍可分享有新进展的事。
         quiet = {activity for activity, replies in reactions.items() if replies[:2] == [False, False]}
-        eligible = [e for e in eligible if self.share_activity(e) not in quiet] or eligible
+        eligible = [e for e in eligible if e.get("_previous") or self.share_activity(e) not in quiet] or eligible
         important = [e for e in eligible if e["importance"] >= 7]
         if important:
             event = max(important, key=lambda e: (e["importance"], self.engine.time(e["occurred_at"])))
             return event, "优先分享达到7分的重要经历"
-        event = max(eligible, key=lambda e: (-counts.get(self.share_activity(e), 0), e["importance"], self.engine.time(e["occurred_at"])), default=None)
+        event = max(eligible, key=lambda e: (bool(e.get("_previous")), -counts.get(self.share_activity(e), 0), e["importance"], self.engine.time(e["occurred_at"])), default=None)
         if event:
             activity = self.share_activity(event)
+            if event.get("_previous"):
+                return event, "本聊天讲过这件事，看看这次有什么变化"
             return event, f"优先选择近24小时向本聊天流较少分享且有接话的活动：{activity}，重复权重{counts.get(activity, 0)}；尚待回应的话题留出更多间隔"
         return None, ""
 
     def share_candidates(self, available, session, now, recipient):
         """沿用重要度和话题轮换，亲近私聊补充有细节的日常经历。"""
         close = recipient["场景"] == "私聊" and recipient.get("有效亲密度", 0) >= 2
-        pool, candidates = list(available), []
+        pool, candidates = [], []
+        # 同一经历对不同聊天可能是续集，也可能是第一次听说。
+        sent = {r["experience_id"]: r["sent_text"][:120] for r in self.engine.store.all("share_receipt")
+                if r["session"] == session and r.get("experience_id") and r.get("sent_text") and r.get("sent_at")
+                and not r.get("notice") and timedelta() <= now - self.receipts.time(r["sent_at"], now.tzinfo) < timedelta(days=7)}
+        for item in available:
+            plan = self.engine.store.find("plan", item.get("plan_id", "")) or {}
+            previous = plan.get("continuation_experience_id") or (plan.get("shift_scene") or {}).get("previous_experience_id")
+            pool.append({**item, "_previous": sent[previous]} if previous in sent else item)
         for _ in range(3):
             event, _ = self.select_share(pool, session, now, close=close)
             if event is None:
@@ -1399,18 +1409,30 @@ class Living:
                     reason += "，剩余经历的最高分低于门槛"
                 record("跳过", reason, session, score)
                 return
+            def story(item):
+                minutes = max(0, int((now - engine.time(item["occurred_at"])).total_seconds() / 60))
+                elapsed = f"{minutes}分钟前" if minutes < 60 else f"约{minutes // 60}小时前"
+                point = item.get("share_point") or item["summary"]
+                prior = item.get("_previous")
+                link = f"本聊天上次说过：{prior}。" if prior else ""
+                summary = f"经过={item['summary'][:240]}；" if point != item["summary"] else ""
+                details = json.dumps(brief(item["details"], 120, 8), ensure_ascii=False)
+                return (f"来源={item['source']}；这次={point[:160]}；{link}本次经历发生时间={item['occurred_at']}（{elapsed}）；"
+                        f"{summary}细节={details[:600]}")
+
             def sharing_intent(item):
-                text = ("分享本次选定的一件生活经历。挑一个最想告诉对方的细节，用一两句话说完，留给对方接话。"
-                        f"值得分享的原因={item['score_reason']}；经历来源={item['source']}；内容={item['summary']}；"
-                        f"本次经历发生时间={item['occurred_at']}；细节={json.dumps(item['details'], ensure_ascii=False)}")
+                text = ("只挑一个瞬间，用一两句话说完。先把事情讲明白，让对方知道你为什么在意，省去其他工序和收尾。"
+                        "有前情就带一句来由，讲这次的变化；第一次提起要交代谁做了什么。"
+                        "称呼和开头随语境变化，想听意见再问。"
+                        + story(item) + f"分享缘由={item['score_reason'][:160]}。")
                 if recipient["场景"] == "私聊":
-                    text += f"选题依据（仅供判断）：{decision.reason[:160]}。只聊当下这件事，省去换话题的解释。"
+                    text += f"选题依据（仅供判断）：{decision.reason[:160]}。对方说过相关的事时，顺着那句话聊。"
                     if not (decision.image and self.config.diary.chat_images_enabled and self.config.diary.image_service_enabled):
                         text += "这次只发文字，用话描述眼前的细节。"
                 return text + context
 
             context = (f"当前时间={now.isoformat()}；当前活动={current['title'] if current else '空闲'}。"
-                       "已结束的经历按过去的事情表达；此刻在做什么以当前活动为准。一次围绕选定的一件事说。作品情节、引文和数据只用经历中有依据的细节。"
+                       "提到时间时按实际间隔说，拿不准就省略；此刻在做什么以当前活动为准。一次围绕选定的一件事说。作品情节、引文和数据只用经历中有依据的细节。"
                        + ("现在有些累，表达简短自然。" if tired else "")
                        + f"接收人物近况：{json.dumps(presence, ensure_ascii=False)}；"
                        + f"最近实际分享与回应：{json.dumps(self.receipts.context(session, now), ensure_ascii=False)}。")
@@ -1420,8 +1442,7 @@ class Living:
                 if shared_notice and tired:
                     intent += "现在有些累，表达简短自然。"
             else:
-                choices = [f"内容={item['summary']}；来源={item['source']}；本次经历发生时间={item['occurred_at']}；"
-                           f"细节={json.dumps(item['details'], ensure_ascii=False)}" for item in candidates]
+                choices = [story(item) for item in candidates]
                 decision = await self.receipts.decide(session, choices, now, self.config, recipient)
                 event = candidates[decision.candidate - 1] if decision.send else candidates[0]
                 intent = sharing_intent(event)
@@ -1509,8 +1530,8 @@ class Living:
                         instruction = ("现在已经到了主动联系的时机，上次由你收尾也可以开口。"
                                        "本轮只选一次：用 reply 说一句，或用无参数 wait 静默结束。后续时机由麦织处理。")
                     elif not notices and recipient["场景"] == "私聊":
-                        instruction = ("这是一件独立的新鲜事。对方想听或符合对方兴趣时，用 reply 分享一个细节，发完就停。"
-                                       "上条话题留在原处，单凭上一条未回无需等待。对方明确在忙、连续打扰或话题重复时可以选择沉默。")
+                        instruction = ("有值得接着聊的进展或想告诉对方的小事时，用 reply 聊这一件，发完就停。"
+                                       "对方在忙、话题重复或只剩例行汇报时可以选择沉默。")
                     elif greeting:
                         instruction = "按这次问候的时机判断，合适就用 reply 说一句。"
                     else:

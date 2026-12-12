@@ -53,9 +53,17 @@ class ShiftScene(BaseModel):
     detail: str = Field(max_length=100)
     minutes: int = Field(ge=1)
     deadline_minutes: int | None = Field(default=None, ge=1, le=1440)
-    resolution: str = Field(min_length=1, max_length=100)
+    resolution: str = Field(min_length=1, max_length=180)
     payoff: Literal["平常", "有成就感", "有人搭手"] = "平常"
     next_shift: str = Field(default="", max_length=120)
+    related_shift: int | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def no_deadline(cls, value):
+        if isinstance(value, dict) and value.get("deadline_minutes") in (0, "0", ""):
+            return {**value, "deadline_minutes": None}
+        return value
 
 
 def tool_plan(plan):
@@ -270,6 +278,7 @@ class ActivityMeaning(BaseModel):
 
 
 class ActivityOutcome(ActivityMeaning, SharingScore):
+    share_point: str | None = Field(default=None, description="这次最想讲的一件具体小事，平常经过留空")
     meal_ready: bool = Field(default=False, description="这次做出了留给角色自己吃的一餐")
     hourly_pay: int = Field(default=0, ge=0, description="这次经历里遇到的临时工作时薪，按钱包单位填写")
     new_followup: str = Field(default="", max_length=300, description="上一件已收尾的事接着办完后，本次新发现的下一件事")
