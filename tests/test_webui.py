@@ -285,6 +285,7 @@ async def test_planning_reason_survives_status_checks(plugin):
     await plugin.plan_life(now)
     result = await plugin.ui_overview()
     decision, = result["planning_history"]
+    assert plugin.store.get("plan", decision["plan_id"])["title"] == decision["title"]
     assert decision["source"] == "身体需要 · 用餐"
     assert decision["reason"] == "有些饿了"
     assert decision["minutes"] == 25

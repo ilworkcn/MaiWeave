@@ -50,3 +50,111 @@ async def test_dashboard_activity_band_follows_trend_not_selected_day(plugin):
     with plugin.store.db:
         plugin.store.put("plan", plan)
     assert not (await plugin.ui_dashboard())["activity_bands"]
+
+
+async def test_person_card_matches_both_session_and_user(plugin):
+    from maiweave.core.models import RelationshipChange
+    now = plugin.now()
+    profile = plugin.anniversaries.save_profile("小满", "room", "one")
+    plugin.anniversaries.save_date(profile["id"], "相识", "solar", now.month, now.day)
+    plugin.engine.relate("room", "one", RelationshipChange(trust=1, reason="如约回来"), now)
+    with plugin.store.db:
+        for i in range(6):
+            plugin.store.put("experience", {"id": str(i), "summary": str(i), "occurred_at": now.isoformat(),
+                "session_id": "other" if i == 5 else "room", "details": {"共同经历": "two" if i == 4 else "one"}})
+    row = (await plugin.ui_editor_records("profile"))["records"][0]
+    assert [m["title"] for m in row["moments"]] == ["3", "2", "1"]
+    assert row["recent_changes"][0]["reason"] == "如约回来"
+    assert row["next_date_info"]["days_left"] == 0
+
+
+async def test_dashboard_short_walk_and_food_budget(plugin):
+    now = plugin.now().replace(hour=9, minute=0, second=0, microsecond=0)
+    plan = plugin.engine.create_plan(PlanInput(title="前往厨房", kind="travel", location="厨房",
+        start=now.isoformat(), end=(now+timedelta(minutes=1)).isoformat()), "", now)
+    with plugin.store.db:
+        plugin.store.put("plan", {**plan, "route": plugin.spatial.route("住处", "厨房")})
+    data = await plugin.ui_dashboard()
+    assert next(p for p in data["timeline"] if p["id"] == plan["id"])["short_move"]
+    assert data["spending_room"] == plugin.engine.wallet.spending_room(now, [])
+
+
+def test_share_card_separates_notices_and_cooldown(plugin):
+    now = plugin.now()
+    plugin.config.proactive.session_ids = ["private"]
+    with plugin.store.db:
+        for i in range(2):
+            at = (now - timedelta(minutes=1-i)).isoformat()
+            plugin.store.put("share_receipt", {"id": str(i), "session": "private", "created": at,
+                "sent_at": at,"sent_text": ["上次的小兔子织好了","约好的提醒"][i],
+                "outcome": "实际已发送", "notice": bool(i), "plan_promise": bool(i)})
+    row = plugin.living.share_summary(now)[0]
+    assert row["share_mood"]["sent_text"] == "上次的小兔子织好了"
+    assert row["last_counted"] == (now-timedelta(minutes=1)).isoformat()
+    assert row["last_sent"] == now.isoformat()
+
+
+async def test_week_and_rule_preview_are_read_only(plugin):
+    now = plugin.now()
+    monday = (now - timedelta(days=now.weekday())).replace(hour=0, minute=0, second=0, microsecond=0)
+    start = monday - timedelta(minutes=20)
+    with plugin.store.db:
+        for status in ("completed", "cancelled"):
+            plugin.store.put("plan", {"id": status, "title": "夜读", "kind": "leisure", "status": status,
+                                      "start": start.isoformat(), "end": (monday + timedelta(minutes=20)).isoformat()})
+    before = plugin.store.db.total_changes
+    result = await plugin.ui_editor_read("schedule", "view_data", '{"week_offset":0}')
+    assert len(result["days"]) == 7
+    assert [p["start"] for p in result["days"][0]["items"]] == ["00:00"]
+    assert (await plugin.ui_schedule(week_offset=-1))["days"][-1]["items"][0]["end"] == "24:00"
+    draft = dict(anchor_date=(monday + timedelta(days=7)).date().isoformat(), frequency="weekly",
+                 interval=1, weekdays=["周二"], start_time="08:00", duration_minutes=45, location="厨房")
+    preview = await plugin.ui_schedule(draft=json.dumps(draft))
+    assert (monday + timedelta(days=8)).date().isoformat() in preview["summary"]
+    assert "07:59" in preview["summary"] and "08:45" in preview["summary"]
+    assert plugin.store.db.total_changes == before
+
+
+async def test_book_time_and_filtered_notes(plugin):
+    midnight = plugin.now().replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=1)
+    with plugin.store.db:
+        plugin.store.put("plan", dict(id="read", book_id="book", status="completed", elapsed_seconds=900,
+                                     start=(midnight-timedelta(minutes=10)).isoformat(),
+                                     end=(midnight+timedelta(minutes=20)).isoformat()))
+        for n in range(12):
+            plugin.store.put("book_note", dict(id=str(n), book_id="book", status="已完成",
+                                               chapter_title="初遇" if not n else "重逢",
+                                               finished_at=(midnight+timedelta(minutes=n)).isoformat()))
+    shelf = await plugin.ui_books("book", query="初遇")
+    assert [d["minutes"] for d in shelf["reading_week"]][-3:] == [10, 5, 0]
+    assert shelf["notes_total"] == 1 and shelf["notes"][0]["id"] == "0"
+
+
+async def test_layout_choices_are_independent(plugin):
+    await plugin.ui_save_layout("overview", "compact")
+    await plugin.ui_editor_write("schedule", "layout", '{"page":"schedule","choice":"routine"}')
+    assert (await plugin.ui_dashboard())["compact_map"]
+    assert plugin.store.get("runtime", "webui_layout")["schedule"] == "routine"
+
+
+async def test_timeline_reschedule_shows_local_ranges(plugin):
+    start = plugin.now().replace(hour=14, minute=44, second=19, microsecond=538069)
+    end = start + timedelta(minutes=30)
+    next_start = (start + timedelta(days=1)).replace(hour=9, minute=0, second=0, microsecond=0)
+    next_end = next_start + timedelta(minutes=30)
+    before = dict(start=start.isoformat(), end=end.isoformat(), location="住处")
+    after = dict(start=next_start.isoformat(), end=next_end.isoformat(), location="办公室")
+    plan = dict(id="moved", title="核对报销", created_at=start.isoformat(), motivation="整理发票",
+                changes=[dict(at=start.isoformat(), before=before, after=after)])
+    plugin.store.put("plan", plan)
+    event = (await plugin.ui_life_timeline("moved"))["events"][-1]
+    assert event["edits"][0]["before"].endswith("14:44–15:14")
+    assert event["edits"][0]["after"].endswith("09:00–09:30")
+    assert event["edits"][1] == dict(label="地点", before="住处", after="办公室")
+    assert "T14:" not in event["text"] and "+08:00" not in event["text"]
+    assert plugin.store.get("plan", "moved") == plan
+    changed = plugin.timeline_changes(dict(before=dict(start=start.isoformat()), after=dict(start=next_start.isoformat())), start)
+    assert changed[0]["label"] == "开始时间" and changed[0]["after"].endswith("09:00")
+    night = start.replace(hour=23, minute=45)
+    changed = plugin.timeline_changes(dict(before=before, after=dict(start=night.isoformat(), end=(night+timedelta(minutes=30)).isoformat())), start)
+    assert "23:45–" in changed[0]["after"] and changed[0]["after"].endswith("日 00:15")

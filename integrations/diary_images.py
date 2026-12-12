@@ -69,7 +69,7 @@ class DiaryImages:
         with self.store.db:
             for category in ("diary", "diary_publication", "experience_image", "image_test"):
                 for row in self.store.all(category):
-                    if row.get("image_status") == "生成中":
+                    if row.get("image_status") in {"等待生成", "生成中"}:
                         row.update(image_status="生成失败", image_error="配图已中断，可以重新生成", image_progress="")
                         self.store.put(category, row)
 
@@ -485,6 +485,8 @@ class DiaryImages:
                     full_prompt += "\n负面提示词（画面中避免）：" + config.image_negative_prompt.strip()
                 job = ComfyJob(config, graph, full_prompt, self.config.retention.image_max_mb * 1024 * 1024)
                 png = await asyncio.to_thread(self.reference_png, reference) if reference else None
+            if category == "image_test":
+                row.update(trial_prompt=full_prompt, trial_reference=bool(reference))
             retry_count = config.image_retry_count
             for attempt in range(retry_count + 1):
                 row["image_attempts"] = usage["attempts"] = attempt + 1

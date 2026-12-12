@@ -145,7 +145,7 @@ async def test_old_config_adds_retention_and_keeps_preferences(plugin):
     upgraded=rebuild_plugin_config_data(plugin.get_default_config(),old)
     assert upgraded['retention']['experience_count']==3000
     assert upgraded['proactive']['daily_limit']==7
-    assert upgraded['plugin']['config_version']=='0.13.6'
+    assert upgraded['plugin']['config_version']=='0.13.7'
 
 async def test_old_receipts_without_timezone(plugin):
     now=plugin.now()
@@ -281,13 +281,14 @@ async def test_image_cleanup_waits_for_publication(plugin):
         p.store.put("image_test", {"id": "recent", "image_file": "diary_images/publishing.png"})
     p.retention.clean(now)
     assert path.exists()
+    assert p.store.get("image_test", "recent")["image_file"] == "diary_images/publishing.png"
     with p.store.db:
         p.store.put("diary_publication", {**p.store.get("diary_publication", "old"), "status": "已发布"})
     p.retention.clean(now)
     assert not path.exists()
     assert p.store.get("diary_publication", "old")["status"] == "已发布"
     assert "image_file" not in p.store.get("diary_publication", "old")
-    assert "image_file" not in p.store.get("image_test", "recent")
+    assert p.store.find("image_test", "recent") is None
 
 
 async def test_wallet_retention_keeps_balances_order_and_delivery(plugin):
@@ -414,6 +415,6 @@ async def test_missing_picture_can_be_generated_again_after_cleanup(plugin):
     assert p.retention.clean(now)["removed"] == preview["total"]
     draft = p.store.get("diary_publication", "草稿")
     assert draft["image_prompt"] == "盘里的蛋包饭" and draft["content"] == "今天做了蛋包饭"
-    assert "image_file" not in draft and "image_file" not in p.store.get("image_test", "测试图")
+    assert "image_file" not in draft and p.store.find("image_test", "测试图") is None
     assert not p.store.find("experience_image", "已删除的经历")
     assert p.retention.preview(now)["total"] == 0

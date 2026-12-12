@@ -308,6 +308,7 @@ class LifeEngine:
                                   "details": dict(record["details"]), "evidence": record["evidence"],
                                   "revised_at": now.isoformat()})
         record["details"].update(details)
+        record.pop("share_point", None)
         if summary:
             record["summary"] = summary
         record["evidence"] = evidence

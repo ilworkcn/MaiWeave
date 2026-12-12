@@ -53,9 +53,17 @@ class ShiftScene(BaseModel):
     detail: str = Field(max_length=100)
     minutes: int = Field(ge=1)
     deadline_minutes: int | None = Field(default=None, ge=1, le=1440)
-    resolution: str = Field(min_length=1, max_length=100)
+    resolution: str = Field(min_length=1, max_length=180)
     payoff: Literal["平常", "有成就感", "有人搭手"] = "平常"
     next_shift: str = Field(default="", max_length=120)
+    related_shift: int | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def no_deadline(cls, value):
+        if isinstance(value, dict) and value.get("deadline_minutes") in (0, "0", ""):
+            return {**value, "deadline_minutes": None}
+        return value
 
 
 def tool_plan(plan):
@@ -209,10 +217,35 @@ class PhotoPromise(BaseModel):
     acceptance_index: int = Field(ge=1)
 
 
+class PrivateMoment(BaseModel):
+    kind: Literal["关心", "回应", "共同经历", "共同笑点"]
+    index: int
+    title: str = Field(max_length=60)
+    due_at: str = ""
+    reply_index: int = 0
+
+
 class ChatArrangements(BaseModel, extra="forbid"):
+    moments: list[PrivateMoment] = Field(default_factory=list, max_length=4)
+
     photos: list[PhotoPromise] = Field(default_factory=list, max_length=8)
     arrangements: list[ChatArrangement] = Field(default_factory=list, max_length=8)
     promises: list[PlanPromise] = Field(default_factory=list, max_length=8)
+
+    @model_validator(mode="before")
+    @classmethod
+    def optional_moments(cls, value):
+        # 可选的生活片刻格式有误时，仍然处理明确约定。
+        if isinstance(value, dict) and "moments" in value:
+            entries = value["moments"]
+            valid = []
+            for item in entries[:4] if isinstance(entries, list) else []:
+                try:
+                    valid.append(PrivateMoment.model_validate(item))
+                except ValueError:
+                    continue
+            return {**value, "moments": valid}
+        return value
 
 
 class RoutineInput(BaseModel):
@@ -245,6 +278,7 @@ class ActivityMeaning(BaseModel):
 
 
 class ActivityOutcome(ActivityMeaning, SharingScore):
+    share_point: str | None = Field(default=None, description="这次最想讲的一件具体小事，平常经过留空")
     meal_ready: bool = Field(default=False, description="这次做出了留给角色自己吃的一餐")
     hourly_pay: int = Field(default=0, ge=0, description="这次经历里遇到的临时工作时薪，按钱包单位填写")
     new_followup: str = Field(default="", max_length=300, description="上一件已收尾的事接着办完后，本次新发现的下一件事")
@@ -284,6 +318,7 @@ class ShareReaction(BaseModel):
 class ShareDecision(BaseModel):
     """结合已发送内容判断这次经历是否值得主动提起。"""
     send: bool
+    playful: bool = False
     image: bool = False
     expectation: Literal["随手分享", "想听回应", "想被安慰"] = "随手分享"
     candidate: int = Field(default=1, ge=1, le=3, description="所选候选的序号，单条候选为1")

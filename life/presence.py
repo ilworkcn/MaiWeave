@@ -144,15 +144,18 @@ class Presence:
                     now - self.engine.time(r["activity"][session]["at"]) < timedelta(minutes=30))}
                 for r in self.store.all("person_state") if r["id"] in people and self.engine.time(r["expires_at"]) > now]
 
-    async def pause(self, session, now, states=None):
-        """私聊暂停普通分享，群聊里的其他人照常交流。"""
+    def hold_state(self, session, now, states=None):
+        """取当前有效的近况，调用方负责区分私聊和群聊。"""
         if states is None:
             states = self.targets(session, now)
         states = [r for r in states if r["status"] in {"忙碌", "外出", "免打扰"}
                   or (r["status"] == "准备睡觉" and not r["active_here"])]
-        if not states or session not in await self.living.private_share_sessions():
-            return None
-        return max(states, key=lambda r: (r["status"] == "免打扰", self.engine.time(r["expires_at"])))
+        return max(states, key=lambda r: (r["status"] == "免打扰", self.engine.time(r["expires_at"])), default=None)
+
+    async def pause(self, session, now, states=None):
+        """私聊暂停普通分享，群聊里的其他人照常交流。"""
+        hold = self.hold_state(session, now, states)
+        return hold if hold and session in await self.living.private_share_sessions() else None
 
     async def observe_group(self, message, now):
         """把群里遇见同一人的机会留给当前群聊。"""

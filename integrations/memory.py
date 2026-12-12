@@ -1,6 +1,7 @@
 """通过 MaiBot 公开的 WebUI 接口访问 A_Memorix。"""
 
 import asyncio
+from contextvars import ContextVar
 import json
 import os
 from http.cookies import SimpleCookie
@@ -13,6 +14,20 @@ from urllib.parse import urlencode, quote, urlsplit
 from urllib.request import Request, urlopen
 
 from ..config import MemoryConfig
+
+
+# asyncio.to_thread 会把本轮分享的截止时间带到 HTTP 请求线程。
+share_deadline = ContextVar("share_deadline", default=None)
+
+
+def request_timeout():
+    deadline = share_deadline.get()
+    if deadline is None:
+        return 20
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError("本轮分享资料读取超时")
+    return remaining
 
 
 class NativeMemory:
@@ -53,7 +68,7 @@ class NativeMemory:
         request = Request(origin + "/api/webui/auth/verify",
                           data=json.dumps({"token": token}).encode(),
                           headers={"Content-Type": "application/json"}, method="POST")
-        with urlopen(request, timeout=20) as response:
+        with urlopen(request, timeout=request_timeout()) as response:
             result = json.load(response)
             if not result.get("valid"):
                 raise ValueError(result.get("message") or "MaiBot 登录失败")
@@ -97,7 +112,7 @@ class NativeMemory:
             data=json.dumps(payload, ensure_ascii=False).encode() if payload is not None else None,
             headers={"Content-Type": "application/json", "Cookie": cookie}, method=method)
         try:
-            with urlopen(request, timeout=20) as response:
+            with urlopen(request, timeout=request_timeout()) as response:
                 result = json.load(response)
         except HTTPError as error:
             if host_session and error.code == 401:
@@ -105,7 +120,7 @@ class NativeMemory:
                     if self.session == cookie:
                         self.login()
                 request.add_header("Cookie", self.session)
-                with urlopen(request, timeout=20) as response:
+                with urlopen(request, timeout=request_timeout()) as response:
                     result = json.load(response)
             else:
                 raise
@@ -134,6 +149,8 @@ class NativeMemory:
         return result
 
     def _request_retry(self, method, path, payload=None):
+        if share_deadline.get() is not None:
+            return self._once(method, path, payload)
         for attempt in range(3):
             try:
                 return self._once(method, path, payload)

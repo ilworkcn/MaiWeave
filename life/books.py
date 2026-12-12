@@ -239,8 +239,11 @@ class Books:
             store.put("book", book)
         return book
 
-    def notes(self, book_id="", page=0):
+    def notes(self, book_id="", page=0, query=""):
         rows = [n for n in self.engine.store.all("book_note") if n["status"] == "已完成" and (not book_id or n["book_id"] == book_id)]
+        if term := query.strip().casefold():
+            rows = [n for n in rows if any(term in str(n.get(k, "")).casefold() for k in
+                    ("book_title", "chapter_title", "summary", "thoughts", "quote", "question"))]
         rows.sort(key=lambda n: n["finished_at"], reverse=True)
         page = max(0, page)
         return {"items": rows[page * 10:(page + 1) * 10], "total": len(rows), "page": page}

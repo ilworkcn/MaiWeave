@@ -194,9 +194,11 @@ async def test_accepted_selfie_finishes_current_request(plugin):
     p.life_images.turn_notes["chat-a"] = ("msg-a", "我想看看你", "正在准备这张图", "发送")
     p.chat_context.messages["chat-a"] = "我想看看你"
     reply = [{"item_type": "FunctionCallItem", "tool_call": {"call_id": "reply1", "func_name": "reply", "args": {}}}]
+    reply[0]["meta"] = {"logical_turn_id": "turn-1"}
     done = await p.planner_receipt("chat-a", reply)
     assert [i["tool_call"]["func_name"] for i in done["modified_kwargs"]["output_items"]] == ["wait"]
     assert done["modified_kwargs"]["output_items"][0]["meta"]["item_id"]
+    assert done["modified_kwargs"]["output_items"][0]["meta"]["logical_turn_id"] == "turn-1"
     p.chat_context.messages["chat-a"] = "这张图是在哪拍的？"
     assert await p.planner_receipt("chat-a", reply) == {"action": "continue"}
 
@@ -510,3 +512,79 @@ def test_repeat_selfie_picture_only():
     for line in ("再给我发张自拍，只要图", "给我再发一张自拍，别配文"):
         assert asks_selfie(line) and only_picture(line)
     assert not asks_selfie("别再给我发张自拍")
+
+
+@pytest.mark.parametrize("case", ["快图", "超时后台", "只要图", "插话", "接话时插话", "旧图"])
+async def test_private_picture_followup(plugin, monkeypatch, case):
+    from types import SimpleNamespace
+    p = plugin
+    now, event = setup(p, monkeypatch)
+    images = p.life_images
+    session = "chat-a"
+    if case == "旧图":
+        await images.send(event["id"], session, now)
+        p.ctx.send.image.reset_mock()
+    text = "给我看看书签，只要图" if case == "只要图" else "给我看看书签，折成什么形状了？"
+    images.private_requests[session] = ("request", text)
+    async def reply(*args, **kwargs):
+        assert text in args[1]
+        if case == "接话时插话":
+            images.private_requests.pop(session)
+        return {"success": True, "text": "三角形的，正好夹书角。"}
+    p.ctx.maisaka.reply = SimpleNamespace(generate=AsyncMock(side_effect=reply))
+    p.ctx.send.text.return_value = {"sent": True}
+    if case in {"超时后台", "插话"}:
+        images.short_wait = 0
+    result = await p.show_life("send", event["id"], stream_id=session)
+    if case == "插话":
+        images.private_requests.pop(session)
+    await asyncio.gather(*list(p.jobs))
+    if case in {"超时后台", "插话"}:
+        assert result["status"] == "进行中"
+    row = p.store.all("image_delivery")[-1]
+    assert row["request_message_id"] == "request"
+    await images.follow_picture(session, "request", {"delivery_id": row["id"]})
+    await images.send(event["id"], session, now, request_id="request")
+    p.ctx.send.image.assert_awaited_once()
+    if case in {"只要图", "插话", "接话时插话"}:
+        p.ctx.send.text.assert_not_awaited()
+    else:
+        p.ctx.send.text.assert_awaited_once()
+        assert p.ctx.send.text.await_args.args[1] == session
+        assert row["followup"] == "已发送"
+
+
+async def test_breakfast_photo_matches_meal_and_resends_only_in_original_chat(plugin, monkeypatch):
+    p = plugin
+    now, _ = setup(p, monkeypatch)
+    at = (now - timedelta(days=1)).replace(hour=7)
+    for summary in ("前往街口早餐铺", "坐下吃了包子和热粥"):
+        event = p.engine.record_experience(ExperienceInput(summary=summary, source="simulated",
+            occurred_at=at.isoformat(), evidence="完成早餐", details={"计划": "吃了包子和热粥"}), "", now)
+    images = p.life_images
+    assert images.history_request("chat-a", "按昨天早上吃包子的经历配一张", now)[0] == event["id"]
+    await images.send(event["id"], "chat-a", now)
+    resend = "昨天早上吃包子的照片再发一次"
+    assert images.history_request("chat-a", resend, now)[0] == event["id"]
+    assert images.history_request("chat-b", resend, now) is None
+    assert images.history_request("chat-a", "给我看看昨天吃包子的照片，只要图", now)[0] == event["id"]
+    assert images.history_request("chat-a", "不用把" + resend, now) is None
+
+
+async def test_local_image_echo_keeps_request_until_next_message(plugin, monkeypatch):
+    p = plugin
+    setup(p, monkeypatch)
+    p.config.life.schedule_enabled = False
+    session = "chat-a"
+    p.chat_context.kinds[session] = "private"
+    text = "把书签照片再发一次"
+    p.chat_context.messages[session] = text
+    p.life_images.private_requests[session] = ("ask", text)
+    p.life_images.turn_notes[session] = ("ask", text, "正在准备照片", "发送")
+    item = {"item_type": "UserMessageItem", "parts": [{"type": "text", "text": '<message msg_id="echo">[图片]</message>'}]}
+    await p.planner_context(session_id=session, items=[item], tool_definitions=[])
+    assert p.life_images.private_requests[session] == ("ask", text)
+    assert p.life_images.turn_notes[session][0] == "ask"
+    p.life_images.pending_requests.add((session, "event"))
+    p.chat_context.messages[session] = "早餐吃的什么？"
+    assert "新话题" in p.chat_context.build(session, text="早餐吃的什么？", stage="回复")

@@ -56,16 +56,30 @@ class FeatureTools:
         key = (session, experience_id)
         if key in self.life_images.pending_requests:
             return {"status": "正在生成，请稍等", "instruction": FINISH_IMAGE}
-        if self.life_images.reusable(event, row):
-            result = await self.life_images.send(experience_id, session, self.now(), request_id=request_id)
-            return {**result, "instruction": SENT_IMAGE}
-        if not self.config.diary.image_service_enabled:
+        cached = self.life_images.reusable(event, row)
+        if not cached and not self.config.diary.image_service_enabled:
             raise ValueError("图片生成服务已关闭")
+        private = self.life_images.private_requests.get(session)
+        instruction = "照片已送达，接话由发图任务处理，本轮用 wait 结束。" if private else SENT_IMAGE
+        if private:
+            request_id, request_text = private
+            self.life_images.turn_notes[session] = (request_id, request_text, "正在准备照片，发完会接着聊。", "发送")
+        if cached:
+            result = await self.life_images.send(experience_id, session, self.now(), request_id=request_id)
+            if private:
+                self.start_job("发图后接话", self.life_images.follow_picture(session, request_id, result))
+            return {**result, "instruction": instruction}
         done = asyncio.Event()
         delivery = {}
+
+        def delivered(result):
+            delivery.update(result)
+            done.set()
+
         async def generate_and_send():
             try:
-                delivery.update(await self.life_images.requested(experience_id, session, self.now(), framing=framing or request_text, request_id=request_id))
+                await self.life_images.requested(experience_id, session, self.now(),
+                    framing=framing or request_text, request_id=request_id, delivered=delivered)
             finally:
                 done.set()
         job = self.start_job("生成生活图片，完成后发送到当前聊天", generate_and_send())
@@ -75,7 +89,7 @@ class FeatureTools:
         except TimeoutError:
             return {**job, "instruction": FINISH_IMAGE}
         if delivery:
-            return {**job, **delivery, "instruction": SENT_IMAGE}
+            return {**job, **delivery, "instruction": instruction}
         return {**job, "status": "失败", "instruction": "本次发图已结束，失败提示已由发图流程处理。本轮用 wait 结束。"}
 
     @Tool("maiweave_chat_arrangement", description="保存聊天中已确定的角色本人临时安排，如调休、请假。填写适用时间、原话依据，调休blocked_kinds填work；更新同一事项传record_id，取消限制时填空blocked_kinds。cancel_plan_ids用于取消已有日程；plan_updates按plan_id和patch改期，沿用日程与出行逻辑。用户自己的作息使用maiweave_person_state。成功后再向用户确认安排。", parameters=parameters({"arrangement": ChatArrangement.model_json_schema()}, ["arrangement"]))

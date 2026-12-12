@@ -28,6 +28,22 @@ class Store:
                                (*("$." + key for key in omit), category)).fetchall()
         return [json.loads(row[0]) for row in rows]
 
+    moment_window = 40
+
+    def shared_moments(self, session=None, limit=4, *, user=None):
+        """只读最近共同经历，聊天按原会话取，管理页可查看全部会话。"""
+        scope = "" if session is None else " AND json_extract(data, '$.session_id')=?"
+        args = [session] if session is not None else []
+        if user is not None:
+            scope += " AND json_extract(data, '$.details.共同经历')=?"
+            args.append(user)
+        rows = self.db.execute(
+            "SELECT json_remove(data, '$.history') FROM records WHERE category='experience' "
+            "AND json_extract(data, '$.details.共同经历') IS NOT NULL" + scope +
+            " ORDER BY json_extract(data, '$.occurred_at') DESC, rowid DESC LIMIT ?",
+            (*args, limit))
+        return [json.loads(row[0]) for row in rows]
+
     def count(self, category: str) -> int:
         return self.db.execute("SELECT count(*) FROM records WHERE category=?", (category,)).fetchone()[0]
 

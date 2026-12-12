@@ -90,7 +90,7 @@ async def test_similar_meal_waits_and_new_progress_sends(plugin, monkeypatch, mo
     assert not plugin.living.share_ready(row["record_id"],"chat-a",now+timedelta(minutes=1))
     prompt=plugin.ctx.llm.generate.await_args.args[0]
     assert "煮了一碗面，吃完了" in prompt
-    assert "本次经历发生时间=" in prompt and "当前时间=" in prompt
+    assert "本次经历发生时间=" in prompt and "当前时间=" in prompt and "约1小时前" in prompt
     assert "刚发生" not in prompt
     plugin.ctx.llm.generate.return_value={"success":True,"response":json.dumps({"send":True,"reason":"这次做法有具体新发现"})}
     await plugin.living.share(now+timedelta(minutes=plugin.config.proactive.retry_minutes))

@@ -248,3 +248,93 @@ def test_closed_and_casual_topic_rotation(plugin):
     row.pop("topic_echo")
     plugin.store.put("share_receipt", {**row, "followup": "closed"})
     assert pick() == book
+
+
+def test_mundane_shift_and_concrete_discovery(plugin):
+    now = plugin.now()
+    audience = {"场景": "私聊", "有效亲密度": 3}
+    plugin.config.proactive.share_threshold = 7
+    shift = event(plugin, now, "上班", 3)
+    shift.update(details={"结果": "给花换水"}, share_point="")
+    assert not plugin.living.share_candidates([shift], "a", now, audience)
+    shift["share_point"] = "来买花的人先挑中了丝带，拿着它比了半天才选花"
+    assert plugin.living.share_candidates([shift], "a", now, audience) == [shift]
+    assert not plugin.living.share_candidates([shift], "b", now, {"场景": "群聊"})
+
+
+@pytest.mark.parametrize("mode", ["主动表达", "自然交流"])
+async def test_story_only_follows_delivery_in_the_same_chat(plugin, monkeypatch, mode):
+    from test_proactive_modes import prepare
+    now = prepare(plugin, monkeypatch)
+    plugin.config.proactive.mode = mode
+    plugin.config.proactive.share_threshold = 5
+    for r in plugin.store.all("experience"):
+        plugin.store.put("experience", {**r, "importance": 2})
+    item = event(plugin, now, "编织", 5)
+    item.update(session_id="", summary="给兔子补好了围巾", share_point="兔子的围巾拆了两回，今天终于织对了")
+    plugin.store.put("experience", item)
+    plan = plugin.store.get("plan", item["id"])
+    plugin.store.put("plan", {**plan, "session_id": "", "status": "completed", "start": now.isoformat(),
+                       "end": now.isoformat(), "continuation_experience_id": "old"})
+    then = now - timedelta(days=3)
+    for session, line in [("chat-a", "上次围巾织反了"), ("other", "别的私聊内容")]:
+        plugin.store.put("share_receipt", {"id":session, "session":session, "experience_id":"old",
+            "sent_text":line, "sent_at":then.isoformat(), "created":then.isoformat(), "outcome":"实际已发送"})
+    audience = {"场景":"私聊", "有效亲密度":3}
+    assert "_previous" not in plugin.living.share_candidates([item], "new", now, audience)[0]
+    assert "_previous" not in plugin.living.share_candidates([item], "chat-a", now + timedelta(days=5), audience)[0]
+    plugin.ctx.llm.generate.side_effect = None
+    plugin.ctx.llm.generate.return_value = {"success": True, "response": '{"send":true,"reason":"围巾有新进展"}'}
+    await plugin.living.share(now)
+    target = plugin.ctx.maisaka.reply.generate if mode == "主动表达" else plugin.ctx.maisaka.proactive.trigger
+    for prompt in (plugin.ctx.llm.generate.await_args.args[0], target.await_args.args[1]):
+        assert "上次围巾织反了" in prompt and "今天终于织对了" in prompt
+        assert "别的私聊内容" not in prompt
+    assert "_previous" not in plugin.store.get("experience", item["id"])
+    assert plugin.ctx.llm.generate.await_count == 1
+
+
+def test_photo_feedback_only_for_requested_delivered_image(plugin):
+    now = plugin.now()
+    store = plugin.store
+    store.put("share_receipt", {"id":"story", "session":"a", "experience_id":"work",
+        "sent_text":"画好了", "response_text":"看不懂画的什么", "sent_at":(now-timedelta(minutes=10)).isoformat()})
+    delivery = {"id":"picture", "experience_id":"work", "status":"已发送", "session_id":"a",
+                "request_message_id":"ask", "at":now.isoformat()}
+    for patch in ({"session_id":"b"}, {"share_id":"story"}, {"status":"发送失败"}, {"experience_id":"other"},
+                  {"at":(now-timedelta(hours=1)).isoformat()}, {}):
+        store.put("image_delivery", {**delivery, **patch})
+        reply = plugin.living.receipts.share_feedback("a", now)[0]["回应"]
+        assert "看不懂" in reply
+        assert ("要过" in reply) == (not patch)
+
+
+async def test_editing_story_removes_stale_point(plugin):
+    now = plugin.now()
+    row = event(plugin, now, "花店", 5)
+    plugin.store.put("experience", {**row, "share_point":"上周的顾客回来了"})
+    updated = plugin.engine.revise_experience(row["id"], {}, "今天来的是新顾客", "记录更正", "a", now)
+    assert "share_point" not in updated
+
+
+@pytest.mark.parametrize("fields,eligible", [
+    ({}, True), ({"share_point": None}, False), ({"share_point": "  "}, False),
+    ({"share_point": "在桌缝里找到了丢了很久的发夹"}, True),
+])
+async def test_reflection_share_point(plugin, monkeypatch, fields, eligible):
+    from maiweave.core.models import ActivityOutcome
+    start = plugin.now()
+    end = start + timedelta(minutes=15)
+    plan = plugin.engine.create_plan(PlanInput(title="整理桌面", kind="leisure",
+        start=start.isoformat(), end=end.isoformat()), "a", start)
+    plugin.engine.advance(end)
+    result = ActivityOutcome(activity="收拾房间", subject="书桌", summary="把桌上的东西收好",
+        details={"结果": "擦干净了桌面"}, enjoyment=1, next_action="", importance=3,
+        score_reason="日常整理", **fields)
+    monkeypatch.setattr(plugin.continuity, "ask", AsyncMock(return_value=result))
+    await plugin.continuity.reflect(plan["id"], end)
+    event = plugin.store.get("experience", plugin.store.get("plan", plan["id"])["experience_id"])
+    assert ("share_point" in event) == bool(fields)
+    assert event["details"]
+    audience = {"场景": "私聊", "有效亲密度": 3}
+    assert bool(plugin.living.share_candidates([event], "a", end, audience)) == eligible

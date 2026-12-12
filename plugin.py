@@ -19,7 +19,7 @@ from .core.engine import LifeEngine, public_plan, read_life_status
 from .life.greetings import says_goodnight
 from .life.living import Living
 from .integrations.memory import NativeMemory
-from .integrations.life_images import LifeImages, asks_progress, asks_selfie, deferred_picture, incoming_photo_message, photo_turn, current_image_candidates, distinct_image_calls
+from .integrations.life_images import LifeImages, asks_progress, deferred_picture, incoming_photo_message, photo_turn, current_image_candidates, distinct_image_calls
 from .core.models import ExperienceInput, GoalInput, PlanInput, PlanPatch, RelationshipChange
 from .core.store import Store
 from .integrations.chat_context import ChatContext, discovered_tools, farewell_intent, without_sleep_tail
@@ -257,6 +257,9 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
                     self.store.put("job", {**job, "status": "已取消", "error": "任务随上次插件运行结束"})
         self.background = {}
         self.next_share_check = None
+        self.regular_share_check = None
+        self.promise_checks = {}
+        self.due_promises = None
         self.worker = asyncio.create_task(self.run_life(), name="maiweave-life")
         self.ctx.logger.info("MaiWeave 已加载")
 
@@ -336,9 +339,13 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
                           ("主动交流", self.share_cycle), ("生活日记", self.diary.process), ("日记发空间", self.diary_publisher.process), ("书籍阅读", self.books.process)]:
             if name not in self.background or self.background[name].done():
                 if name == "主动交流":
-                    if not self.config.proactive.enabled or (self.next_share_check and now < self.next_share_check):
+                    if not self.config.proactive.enabled:
                         continue
-                    self.next_share_check = now + timedelta(minutes=10)
+                    due = self.share_wakeup(now)
+                    if due is not None and not due:
+                        continue
+                    if due:
+                        job = lambda at, targets=due: self.share_cycle(at, due_sessions=targets)
                 task = asyncio.create_task(self.run_background(name, job), name="maiweave-" + name)
                 self.background[name] = task
                 self.jobs.add(task)
@@ -366,8 +373,30 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
             self.ctx.logger.exception("%s失败", name)
         self.last_error = "；".join(f"{label}：{error}" for label, error in self.last_errors.items())
 
-    async def share_cycle(self, now):
-        pending = await self.living.share(now)
+    def share_wakeup(self, now):
+        """普通轮询之间，只唤起刚到点的约定。改期后按新的到期时间判断。"""
+        scheduled = {(r["id"], r["due_at"]): r["session_id"] for r in self.living.timed_threads()}
+        due = {key for key in scheduled if self.engine.time(key[1]) <= now}
+        regular = not self.regular_share_check or self.regular_share_check <= now
+        if regular:
+            self.regular_share_check = now + timedelta(minutes=10)
+        # 按约定和到期时间分别计时，改期、取消或完成后自动丢弃旧时间。
+        self.due_promises = {key: scheduled[key] for key in due if self.promise_checks.get(key, now) <= now}
+        self.promise_checks = {key: self.regular_share_check if key in self.due_promises else self.promise_checks[key]
+                               for key in due}
+        future = [self.engine.time(key[1]) for key in scheduled.keys() - due]
+        self.next_share_check = min([self.regular_share_check, *future, *self.promise_checks.values()])
+        return None if regular else set(self.due_promises.values())
+
+    async def share_cycle(self, now, *, due_sessions=None):
+        retry = set()
+        due = self.due_promises
+        self.due_promises = None
+        pending = await self.living.share(now, due_sessions=due_sessions, due_keys=due, retry_sessions=retry)
+        for key, session in (due or {}).items():
+            if session in retry:
+                self.promise_checks[key] = now + timedelta(minutes=1)
+                self.next_share_check = min(self.next_share_check, self.promise_checks[key])
         # 配文和照片属于同一次分享，收到配文或静默回执就接着发图。
         for _ in range(30):
             if not pending or not self.config.proactive.enabled:
@@ -546,7 +575,7 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
                 "text": f"现在办本次日程「{receipt['topic']}」。先用 tool_search 搜具体事项的关键词，再调用命中工具取得今天的新结果。"}]})
             return {"action": "continue", "modified_kwargs": kwargs}
         thread = self.store.find("thread", receipt["thread_id"]) if receipt and receipt.get("thread_id") else None
-        stale_promise = thread and thread.get("plan_id") and not self.continuity.can_report(thread)
+        stale_promise = thread and (thread.get("plan_id") or thread.get("care_user")) and not self.continuity.can_report(thread)
         if receipt and not receipt.get("calls") and (stale_promise or not self.engine.wallet.current_notice(receipt, self.now())):
             kwargs["tool_definitions"] = [tool for tool in kwargs.get("tool_definitions", [])
                                           if tool.get("function", {}).get("name") in {"wait", "stop"}]
@@ -564,14 +593,21 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
         message_id, photo_text = incoming_photo_message(kwargs["items"])
         if text and text in photo_text:
             photo_text = text
+        # 本地聊天室会把刚发出的照片也放进下一轮输入，沿用原来信，直到收到新消息。
+        request = self.life_images.private_requests.get(session)
+        note = self.life_images.turn_notes.get(session)
+        if not task and not group and request and note and note[3] == "发送" and note[0] == request[0]:
+            message_id, photo_text = request
         if task or not message_id:
             self.life_images.turn_notes.pop(session, None)
         elif (self.config.diary.chat_images_enabled and self.chat_context.kinds.get(session) != "group"
               and not self.living.quiet_sleep(self.now(), session)):
             mode = self.life_images.prepare_request(session, message_id, photo_text, self.now(), self.start_job)
+            progress = self.life_images.progress_question(session, photo_text)
+            if not progress and (mode == "发送" or turn[0]):
+                self.life_images.private_requests[session] = (message_id, photo_text)
             pending = self.life_images.pending_requests
-            if (not mode and asks_progress(photo_text) and asks_progress(photo_text, standalone=True)
-                    and any(stream == session for stream, _ in pending)):
+            if not mode and progress:
                 mode = "进度"
                 self.life_images.turn_notes[session] = (message_id, photo_text, "正在准备照片。", mode)
                 note = await short_reply(self.ctx, session, "对方问照片好了没，你还在准备，跟对方说一声。", "再等我一下呀。")
@@ -650,12 +686,14 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
             return {"action": "continue", "modified_kwargs": {**kwargs, "output_items": output_items}}
         output_items = distinct_image_calls(output_items, self.life_images.planner_actions.pop(session_id, None))
         note = self.life_images.turn_notes.get(session_id)
-        if (note and note[3] == "发送" and asks_selfie(note[1])
+        if (not task and note and note[3] == "发送"
                 and note[1] == self.chat_context.messages.get(session_id)
                 and session_id not in self.chat_context.proactive_turns):
-            # 自拍任务负责回图或报错，本次单独要自拍的来信已经处理完毕。
+            # 发图任务负责接话。宿主校验工具调用时要求保留本轮编号。
+            turn_id = next((i["meta"]["logical_turn_id"] for i in original_items
+                            if i.get("meta", {}).get("logical_turn_id")), note[0])
             output_items = [{"item_type": "FunctionCallItem",
-                "meta": {"item_id": uuid4().hex, "logical_turn_id": None, "timestamp": self.now().isoformat()},
+                "meta": {"item_id": uuid4().hex, "logical_turn_id": turn_id, "timestamp": self.now().isoformat()},
                 "tool_call": {
                 "call_id": uuid4().hex, "func_name": "wait", "args": {}}}]
         for item in output_items:
@@ -701,7 +739,8 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
                     and not re.search(r"睡|困|晚安|熬夜|休息|累|晚了|早安|作息|道别|再见|明天见|晚点聊", incoming)
                     and not farewell_intent(kwargs.get("reply_reason"), args)):
                 kwargs["reply_tool_args"] = {**args, "maiweave_topic_reply": incoming.strip()[:120]}
-        kwargs["extra_prompt"] += self.chat_context.build(session, book_id, text, "回复", closing=closing)
+        kwargs["extra_prompt"] += self.chat_context.build(
+            session, book_id, text, "回复", closing=closing, chatting=kwargs.get("request_type") == "maisaka.replyer")
         return {"action": "continue", "modified_kwargs": kwargs}
 
     @HookHandler("maisaka.replyer.after_response")
@@ -950,6 +989,12 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
 
     @HookHandler("chat.receive.after_process", name="maiweave_status")
     async def management_message(self, message: dict, **kwargs):
+        session = message["session_id"]
+        if not self.life_images.progress_question(session, message.get("processed_plain_text") or ""):
+            self.life_images.private_requests.pop(session, None)
+        note = self.life_images.turn_notes.get(session)
+        if note and note[3] == "发送":
+            self.life_images.turn_notes.pop(session)
         self.chat_context.kinds[message["session_id"]] = "group" if message.get("message_info", {}).get("group_info") else "private"
         self.chat_context.speakers[message["session_id"]] = message.get("message_info", {}).get("user_info", {}).get("user_id", "")
         if not re.fullmatch(r"/(?:maiweave|织生活)(?:\s+状态)?", (message.get("processed_plain_text") or "").strip()):
@@ -1018,7 +1063,7 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
         activity = current["title"] if current and self.engine.visible(current, session) else "正在处理其他安排" if current else "空闲"
         state = self.engine.state()
         message = (
-            f"MaiWeave 0.13.6\n启用：{self.config.life.enabled}\n当前：{activity}\n"
+            f"MaiWeave 0.13.7\n启用：{self.config.life.enabled}\n当前：{activity}\n"
             f"精力：{state['energy']:.0f}；饥饿：{state['hunger']:.0f}；心情：{state['mood']:.0f}\n"
             f"聊天流：{session}\n原生记忆连接：{'已配置' if self.config.memory.enabled else '未配置'}\n"
             f"最近运行错误：{self.last_error or '无'}"

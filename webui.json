@@ -66,6 +66,14 @@
         }
       },
       "actions": {
+        "layout": {
+          "api": "ui_save_layout",
+          "version": "1",
+          "parameters": {
+            "page": {"type": "string", "required": true},
+            "choice": {"type": "string", "required": true}
+          }
+        },
         "plan_action": {
           "api": "ui_plan_action",
           "version": "1",
@@ -149,6 +157,8 @@
           "api": "ui_schedule",
           "version": "1",
           "parameters": {
+            "week_offset": {"type": "integer", "required": false, "minimum": -52, "maximum": 52},
+            "draft": {"type": "string", "required": false},
             "session_id": {
               "type": "string",
               "required": false
@@ -224,6 +234,14 @@
         }
       },
       "actions": {
+        "layout": {
+          "api": "ui_save_layout",
+          "version": "1",
+          "parameters": {
+            "page": {"type": "string", "required": true},
+            "choice": {"type": "string", "required": true}
+          }
+        },
         "plan": {
           "api": "ui_update_plan",
           "version": "1",
@@ -770,6 +788,14 @@
         }
       },
       "actions": {
+        "layout": {
+          "api": "ui_save_layout",
+          "version": "1",
+          "parameters": {
+            "page": {"type": "string", "required": true},
+            "choice": {"type": "string", "required": true}
+          }
+        },
         "change": {
           "api": "ui_change_begin",
           "version": "1",
@@ -1489,6 +1515,7 @@
           "api": "ui_books",
           "version": "1",
           "parameters": {
+            "query": {"type": "string", "required": false, "max_length": 120},
             "book_id": {
               "type": "string",
               "required": false
@@ -2122,6 +2149,14 @@
         }
       },
       "actions": {
+        "layout": {
+          "api": "ui_save_layout",
+          "version": "1",
+          "parameters": {
+            "page": {"type": "string", "required": true},
+            "choice": {"type": "string", "required": true}
+          }
+        },
         "place": {
           "api": "ui_save_place",
           "version": "1",

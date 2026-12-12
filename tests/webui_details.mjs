@@ -68,3 +68,20 @@ console.log('已发布可见范围与重复发布按钮状态通过');
  text.value='新写的文案';text.oninput();assert.equal(nodes(dialog).find(n=>n.textContent==='发布到空间').disabled,false);
 }
 console.log('草稿编辑、取消发布与按钮联动通过');
+
+// 看过历史试画后，键盘打开的仍是当前图片和对应说明。
+{
+ const html=readFileSync(new URL('../webui/character.html',import.meta.url),'utf8');
+ const elements={},$=id=>elements[id]??=new Element(id);
+ const handlers=html.slice(html.indexOf("$('trial-image').onclick"),html.indexOf('await maibot.ready'));
+ const enlarge=new Function('$','trialResult',html.slice(html.indexOf('function trialInfo'),html.indexOf('function trialHistory'))+handlers+';return enlargeTrial')($,{image:'current',trial_prompt:'新图'});
+ for(const key of ['Enter',' ']){
+  if(key===' ')enlarge({image:'old',trial_prompt:'旧图'});
+  $('trial-dialog').open=false;
+  $('trial-image').onkeydown({key,preventDefault(){}});
+  assert($('trial-dialog').open);
+  assert.equal($('trial-large').src,'data:image/jpeg;base64,current');
+  assert.equal($('largeText').textContent.trim(),'新图');
+ }
+}
+console.log('键盘查看当前试画与提示词通过');

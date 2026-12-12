@@ -45,6 +45,20 @@
   <a href="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/after-work-chat.png"><img src="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/after-work-chat.png" width="620" alt="本地聊天室实机记录：麦麦答应下班后再聊，19:39:55 主动回来告诉你，封底的署名核对无误。"></a>
 </p>
 
+### 锅底天文台，今天开张了吗？
+
+你和麦麦有个老梗，煎个蛋也能看天象。问起今早那两个蛋，她连锅铲压出来的缺口都记得。
+
+<p align="center">
+  <a href="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/observatory-eggs.webp"><img src="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/observatory-eggs.webp" width="720" alt="本地聊天室实机记录，麦麦把两个煎蛋比作满月和被啃了一角的月牙。"></a>
+</p>
+
+聊了一会儿别的，你让她拿「锅底天文台」讲个短笑话。几分钟前那道缺口，成了今晚的预报。
+
+<p align="center">
+  <a href="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/observatory-joke.webp"><img src="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/observatory-joke.webp" width="720" alt="麦麦的锅底天文台预报，今晚有一颗溏心星球，局部地区被锅铲铲出缺口，建议趁热观测。"></a>
+</p>
+
 ### 做好了，想给你看看
 
 刚做好猫咪蛋包饭、钩完围着紫色围巾的小兔子，都可以顺手发张图过来；你追问“长什么样”，她也会照着那段经历补图。
@@ -93,6 +107,8 @@
 
 | 你做了什么 | 麦麦怎么接 |
 | --- | --- |
+| 💬 **“明天下午有场面试，有点紧张。”** | 熟到「亲近」以后，她可能等面试结束再来问问。你先说了结果，她就接着这个好消息聊。 |
+| 🧶 **“咱们给这只毛线兔取名叫小团子吧。”** | 一起取的名字能留在这段私聊的经历里。过几天再问“小团子呢”，麦麦也有了回忆的线索。 |
 | 🌙 **私聊说“晚安，我去睡了”，转头又在群里冒泡** | 同一人的近况在群聊和私聊间同步，她可能在群里顺手抓包：“刚才不是说去睡了吗？” |
 | 🕰️ **到了睡点还在聊天** | 会聊完再睡、越晚越犯困，等安静下来或互道晚安后再去睡。 |
 | 🔕 **“我要专心写东西，今晚十点半前别找我”** | 记下免打扰时间，期间不主动打扰；说“去开会了 / 出门一趟”则只停日常闲聊，约好的提醒照常发。 |
@@ -103,22 +119,48 @@
 
 麦麦的一天按精力、心情、天气、钱包和之前的经历往下走。做饭发现调料快用完，下次出门可以顺路买；散步看到想逛的小店，会记着找时间再去；上班受了委屈心情会压低一阵，下班跟熟人聊完、被安慰到了才会慢慢缓过来。
 
-23:42，麦麦已经睡了。打开 WebUI「此刻生活」，地图上还能看到她明早 8:42 出门去公司的路线。右边列着最近的收支和影响她心情的小事，往下翻，还能对照一天的活动看**精力、心情、压力、饥饿四条曲线**。
-
-<p align="center">
-  <a href="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/life-overview.png"><img src="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/life-overview.png" width="800" alt="麦麦已在住处入睡，夜间地图标出明早去公司的路线，下方展示当天日程和四条状态曲线"></a>
-</p>
-
 - **有自己的身份和开销**：可以给她设初二学生、在读博士或自由译者，留空时首次运行从人设读取并生成周排班。坐公交扣车费，做完班次领工钱，按月交房租杂费；手头紧时可以在私聊借生活费，领了工钱按先后还上并回来报信。
 - **靠真实资料，不凭空胡编**：天气（Open-Meteo / 心知天气）、城市地点、书架正文和联网检索都有明确出处。学习和休闲涉及具体作品、展览或菜谱时可以顺手查资料；没查到资料就只写过程和感受，不瞎编章节、台词或数据。
 - **把一天写进日记，也能发到空间**：每天整理当天经历写第一人称日记，还能整理成随笔和配图，预览修改后手动或自动发到 QQ 空间（需搭配 MaiBot OneBot 适配器与 SnowLuma 或 NapCat）。[查看空间发布步骤 →](docs/使用手册.md#日记发空间)
+
+### 🥣 九点到公司，几点出门？
+
+昨天没补齐的发票，麦麦改到今天 **09:00** 去公司补交。从住处走到楼下街道要 3 分钟，再到公司要 15 分钟，她 **08:42** 就出门了。
+
+<p align="center">
+  <sub>「此刻生活」实机演示 · 示例日程</sub><br>
+  <a href="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/life-overview.webp"><img src="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/life-overview.webp" width="800" alt="08:43，麦麦出门 1 分钟，地图标出到公司还要走 17 分钟，最近收支里有 8 虚拟元的早餐"></a>
+</p>
+
+<table>
+  <tr>
+    <th width="60%">🥟 吃过早饭，肚子还饿吗？</th>
+    <th width="40%">🗓️ 这件事原来安排在哪天？</th>
+  </tr>
+  <tr>
+    <td align="center"><a href="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/life-trend.webp"><img src="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/life-trend.webp" width="468" alt="08:00，麦麦在读《朝花夕拾》，饥饿值从早餐时的 54 降到 1。图中可对照精力、心情、压力和饥饿的变化。"></a></td>
+    <td align="center"><a href="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/life-reschedule.webp"><img src="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/life-reschedule.webp" width="294" alt="补交发票的工作从 12 月 12 日 14:44 改到 12 月 13 日 09:00，详情保留了原先的打算和改期记录"></a></td>
+  </tr>
+</table>
+
+### 📚 周五的换书会，周一就开始忙了
+
+周一拟通知，周二登记同事带来的书，周三分类编目，周四布置换书角。到了周五，麦麦午休时还在跟同事聊想换哪本书。周末就换个节奏，去公园拍松枝上的霜，再到图书馆找沈从文的散文集。
+
+打开「日程与作息」里的**一周安排**，可以按周翻看日程，点开一项就能看到具体时间、地点和安排缘由。
+
+<p align="center">
+  <sub>「一周安排」实机演示 · 示例日程</sub><br>
+  <a href="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/life-week.webp"><img src="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/life-week.webp" width="800" alt="12 月 14 日至 20 日的一周安排，工作日筹备换书会，周末和朋友见面、去图书馆找书"></a>
+</p>
 
 ### 💞 越处越亲近，会有什么不同？
 
 关系随聊天互动和原生人物画像慢慢长，也可以在「人物与纪念日」手动设定。[查看亲密等级与日程说明 →](docs/使用手册.md#修改资料与亲密等级)
 
 - **愿意为你腾时间**：普通关系优先约在空闲；熟悉以后会为你让出休闲和休息；亲近了，连自主安排的学习、工作和日记都能改期；到了亲密，还能调整睡眠安排。
-- **小事也想跟你说**：普通、熟悉的朋友更适合聊共同兴趣和重要进展；亲近以后，饭做得没糊、听歌时冒出的一点念头、闲下来想知道你在干嘛，都会成为找你的理由。
+- **小事也想跟你说**：普通、熟悉的朋友更适合聊共同兴趣和重要进展；亲近以后，店里遇到的小插曲、听歌时冒出的一点念头，也会让她想起你。前几天说织歪了的围巾，今天拆了两行终于找到了漏针的地方，她还会想回来跟你讲。
+- **有了你们才懂的梗**：上次你俩把煎蛋叫作“锅底天文台”，这次锅铲碰破了蛋黄，她可能来报一句“今天观测到日偏食”。
 - **困了也能多陪一会儿**：半夜醒来后的陪伴时间会随亲密等级增加，互道晚安后再续睡。
 
 ### 🌇 窗外的街景
@@ -171,7 +213,7 @@
 | 板块 | 包含内容 |
 | --- | --- |
 | **生活与作息** | 自主日程与晨起洗漱 · 重复排班/课表与临时调班 · 精力、饥饿、压力、心情与睡眠债 · 钱包、房租、借还款与冰箱余粮 · 习惯学习与长期目标拆解 |
-| **关系与交流** | 四级亲密关系 · 主动分享与话题轮换 · 闲问近况与等回应的小情绪 · 早晚安问候与聊完再睡 · 群私聊近况同步、免打扰与抓包 · 定时约定提醒与到点调 MCP/工具 · 公历/农历纪念日 |
+| **关系与交流** | 四级亲密关系 · 共同经历与近况关心 · 主动分享与话题轮换 · 闲问近况与等回应的小情绪 · 早晚安问候与聊完再睡 · 群私聊近况同步、免打扰与抓包 · 定时约定提醒与到点调 MCP/工具 · 公历/农历纪念日 |
 | **外部资料与创作** | 真实天气与城市地点搜索 · 可编辑生活地图与逐段出行 · 书架阅读（TXT/MD/EPUB）与分书笔记 · 联网查资料并记出处 · 角色卡、参考图与 ComfyUI 聊天配图 · 日记、梦境与 QQ 空间随笔 |
 | **面板与接口** | 11 个中文 WebUI 页面 · 四曲线状态图与心情原因 · 主动交流判定记录与 Token 用量 · `/maiweave` 快捷查状态 · A_Memorix 原生记忆衔接 · [只读状态 API](docs/只读状态API.md)（可给衣橱等插件联动） |
 
@@ -180,7 +222,7 @@
 
 | 页面 | 可以做什么 |
 | --- | --- |
-| 此刻生活 | 城市地图与麦麦的位置、活动进度、每日轨迹、四条状态曲线、心情原因、存款冰箱与收支、阅读感想、日记与主动交流详情 |
+| 此刻生活 | 城市地图与麦麦的位置、活动进度、每日轨迹、四条状态曲线、心情原因、冰箱里的食材与留餐、本月收支、阅读感想、日记与主动交流详情 |
 | 日程与作息 | 安排活动、调整时间、管理重复规则与历史 |
 | 天气与见闻 | 查看天气、订阅 RSS/Atom 资讯、检索与阅读联网资料 |
 | 地点与移动 | 管理地点、上班地点、双向路线与单程车费 |
@@ -195,8 +237,6 @@
 </details>
 
 ## 🚀 安装与设置
-
-> 本页展示 `develop` 分支的生活地图、排班、钱包冰箱、四曲线面板与 ComfyUI 工作流。下载稳定版时，请在 [Release](https://github.com/ilworkcn/MaiWeave/releases/latest) 查看该版本说明。
 
 适配 **MaiBot 1.3.19–1.4.x**、**插件 SDK 2.21–2.23**，搭配支持 WebUI v2 页面协议的 WebUI。
 
