@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import re
 from datetime import timedelta
 
 from ..core.engine import ACTIVE
@@ -175,7 +176,8 @@ class ChatSchedule:
             extra = ("亲近私聊可选填moments，每项index为对方亲口说的消息编号，title为简短主题。"
                      "kind=关心：对方有明确时间的重要个人事件，如面试，due_at填预计结束后合适联系的日期时间。"
                      "只留一件，跳过猜测、第三方、已说结果、要求保密或不想被问的事、明确约好的提醒。"
-                     "kind=共同经历：双方已共同完成的特别小事或共同命名的物品，reply_index填角色回应编号，title保留原名，日常应声略过。"
+                     "kind=共同经历：双方已共同完成的特别小事或共同命名的物品。双方都接着玩过的梗用kind=共同笑点，title写清具体事物和梗的原词。"
+                     "这两类的reply_index填随后角色接话的编号。单方打趣、只回哈哈、尴尬或表示不喜欢的玩笑略过。"
                      )
             if concerns:
                 topic = concerns[0]
@@ -191,7 +193,7 @@ class ChatSchedule:
         prompt = extra + (
             "提取聊天中已经确定、会影响角色本人日程的临时安排，输出JSON对象，含arrangements、promises数组和上文涉及的其他数组。"
             "结合双方发言判断事情属于谁；用户自己的调休、请假记录在用户近况，arrangements填空数组。"
-            "只提取尚未结束且明确确定的安排；疑问、假设、愿望、引用和玩笑填空数组。角色本人实际说定的安排也提取。"
+            "只把尚未结束且明确确定的安排写进arrangements，疑问、假设、愿望、引用和玩笑都不算日程。角色本人实际说定的安排也提取。"
             "字段title、start、end（带时区ISO时间）、speaker_id（依据那条发言的发言人ID）、evidence（逐字引用该发言人的原话）、source（用户陈述reported，角色实际发言observed）、"
             "blocked_kinds（此时段明确取消的活动类别，如调休为work；仅有约定内容时填空数组）、"
             "record_id（修改同一已有事项时填其ID，否则空字符串）、cancel_plan_ids（明确取消的已有日程ID数组）、"
@@ -295,6 +297,11 @@ class ChatSchedule:
                        for r in p.store.shared_moments(session, 40)):
                     continue
                 if p.engine.time(reply["时间"]) <= now:
+                    details = {"共同经历": user, "对方": msg["内容"][:120], "麦麦": reply["内容"][:120]}
+                    if item.kind == "共同笑点":
+                        if any(re.fullmatch(r"(?:[哈嘿呵嘻噗]+|笑死我了)[\s。，！？!~～]*", line["内容"]) for line in (msg, reply)):
+                            continue
+                        details["共同笑点"] = item.title
                     p.engine.record_experience(ExperienceInput(summary=item.title, occurred_at=reply["时间"],
                         source="observed", evidence=msg["内容"][:180] + " / " + reply["内容"][:180],
-                        details={"共同经历": user, "对方": msg["内容"][:120], "麦麦": reply["内容"][:120]}), session, now)
+                        details=details), session, now)

@@ -328,3 +328,149 @@ async def test_receipt_retry_spans_regular_check(plugin, monkeypatch):
     assert p.next_share_check == due + timedelta(minutes=1)
     assert p.share_wakeup(due + timedelta(seconds=59)) == set()
     assert p.share_wakeup(due + timedelta(minutes=1)) == {"chat-a"}
+
+
+def save_joke(p, now, session="chat-a", user="alice"):
+    messages = [{"时间": (now - timedelta(minutes=2)).isoformat(), "角色本人": False,
+                 "发言人ID": user, "内容": "你这煎蛋是锅底天文台开张了"},
+                {"时间": (now - timedelta(minutes=1)).isoformat(), "角色本人": True,
+                 "发言人ID": "bot", "内容": "今天预报局部溏心"}]
+    moment = PrivateMoment(kind="共同笑点", title="煎蛋叫锅底天文台", index=1, reply_index=2)
+    p.chat_schedule.save_moments([moment], messages, session, user, [], now)
+
+
+@pytest.mark.parametrize("mode", ["自然交流", "主动表达"])
+async def test_playful_share_uses_local_joke_once(plugin, monkeypatch, mode):
+    p = plugin
+    now = prepare(p, monkeypatch)
+    await recipient_setup(p)
+    p.config.proactive.mode = mode
+    p.store.put("profile", {"id": "p", "user_id": "alice", "session_id": "chat-a",
+                            "intimacy_mode": "manual", "intimacy": 2})
+    for r in p.store.all("experience"):
+        p.store.put("experience", {**r, "summary": "今天的煎蛋像日食", "share_point": "咬了一口，变成月牙了"})
+    save_joke(p, now)
+    save_joke(p, now)
+    assert len(p.store.shared_moments("chat-a")) == 1
+    p.ctx.llm.generate.side_effect = None
+    p.ctx.llm.generate.return_value = {"success": True, "response": '{"send":true,"playful":true,"reason":"接上次的梗"}'}
+    await p.living.share(now)
+    target = p.ctx.maisaka.reply.generate if mode == "主动表达" else p.ctx.maisaka.proactive.trigger
+    for prompt in (p.ctx.llm.generate.await_args.args[0], target.await_args.args[1]):
+        assert "锅底天文台" in prompt
+    row, = p.store.all("share_receipt")
+    assert row["playful"] and row["experience_id"] != p.store.shared_moments("chat-a")[0]["id"]
+    assert "_joke" not in p.store.get("experience", row["experience_id"])
+    assert p.ctx.llm.generate.await_count == target.await_count == 1
+
+
+@pytest.mark.parametrize("kind", ["work", "study"])
+def test_shift_banter_after_finishing(plugin, kind):
+    from maiweave.core.models import ExperienceInput, PlanInput
+
+    p = plugin
+    now = p.now()
+    save_joke(p, now)
+    p.chat_context.kinds["chat-a"] = "private"
+    p.chat_context.speakers["chat-a"] = "alice"
+    p.store.put("profile", {"id": "p", "user_id": "alice", "session_id": "chat-a",
+                            "intimacy_mode": "manual", "intimacy": 2})
+    p.engine.record_experience(ExperienceInput(summary="校对完了", occurred_at=(now - timedelta(hours=2)).isoformat(),
+        source="observed", details={"手头工作": "校对"}, evidence="校对完了"), "chat-a", now)
+    prompt = p.chat_context.build("chat-a", text="煎蛋怎么样", stage="回复")
+    assert "刚才的进展：校对完了" in prompt
+    assert "闲聊口吻" in prompt and "锅底天文台" in prompt
+
+    shift = p.engine.create_plan(PlanInput(title="校对", start=now.isoformat(),
+        end=(now + timedelta(minutes=30)).isoformat(), kind=kind), "", now)
+    p.store.put("plan", {**shift, "routine_id": "weekly"})
+    prompt = p.chat_context.build("chat-a", text="煎蛋怎么样", stage="回复")
+    assert "闲聊口吻" not in prompt and "锅底天文台" not in prompt
+
+
+async def test_numeric_recipient_keeps_private_joke(plugin):
+    p = plugin
+    await recipient_setup(p)
+    p.ctx.chat.get_all_streams.return_value[0]["user_id"] = 42
+    p.store.put("profile", {"id": "p", "user_id": "42", "session_id": "chat-a",
+                            "intimacy_mode": "manual", "intimacy": 2})
+    save_joke(p, p.now(), user="42")
+    recipient, _, user = await p.living.local_recipient("chat-a")
+    assert user == "42" and recipient["有效亲密度"] == 2
+    assert p.store.shared_moments("chat-a", user=user)
+
+
+def test_shared_jokes_require_same_person_closeness_and_topic(plugin):
+    p = plugin
+    now = p.now()
+    save_joke(p, now)
+    p.config.context.private_chars = 1200
+    p.chat_context.kinds["chat-a"] = "private"
+    p.chat_context.speakers["chat-a"] = "alice"
+    for kind, level, user, topic, match in [
+        ("private", 2, "alice", "昨天煎蛋怎么样", True),
+        ("private", 2, "alice", "昨天工作怎么样", False),
+        ("private", 2, "other", "昨天煎蛋怎么样", False),
+        ("private", 1, "alice", "昨天煎蛋怎么样", False),
+        ("group", 3, "alice", "昨天煎蛋怎么样", False),
+    ]:
+        p.store.put("profile", {"id": "p", "user_id": user, "session_id": "chat-a",
+                                "intimacy_mode": "manual", "intimacy": level})
+        p.chat_context.kinds["chat-a"] = kind
+        p.chat_context.speakers["chat-a"] = user
+        text = p.chat_context.build("chat-a", text=topic, stage="回复")
+        assert ("锅底天文台" in text) == match
+        assert len(text) <= 1200
+        audience = {"场景": "私聊" if kind == "private" else "群聊", "有效亲密度": level}
+        item = {**p.store.shared_moments("chat-a")[0], "summary": topic, "importance": 8, "details": {}}
+        candidate, = p.living.share_candidates([item], "chat-a", now, audience, user=user)
+        assert ("_joke" in candidate) == match
+
+
+@pytest.mark.parametrize("change", [{"energy": 28}, {"stress": 70}, {"mood": -20}, {"missed": True}])
+async def test_playful_decision_respects_state_and_actual_engagement(plugin, change):
+    now = plugin.now()
+    if "missed" in change:
+        for i in (1, 2):
+            plugin.store.put("share_receipt", {"id": str(i), "session": "a", "playful": True,
+                "sent_at": (now - timedelta(hours=i)).isoformat(), "observed_at": now.isoformat()})
+    else:
+        plugin.store.put("state", {**plugin.engine.state(), **change})
+    plugin.ctx.llm.generate.side_effect = None
+    plugin.ctx.llm.generate.return_value = {"success": True, "response": '{"send":true,"playful":true,"reason":"有新鲜事"}'}
+    decision = await plugin.living.receipts.decide("a", ["新发现"], now, plugin.config)
+    assert decision.send and not decision.playful
+    assert "playful=true" not in plugin.ctx.llm.generate.await_args.args[0]
+    if "missed" in change:
+        plugin.store.put("share_receipt", {**plugin.store.get("share_receipt", "1"), "topic_echo": True})
+        assert (await plugin.living.receipts.decide("a", ["新发现"], now, plugin.config)).playful
+    else:
+        assert "闲聊口吻" not in plugin.chat_context.build("a", text="最近怎么样", stage="回复")
+
+
+async def test_jokes_stay_out_of_proactive_and_service_prompts(plugin):
+    p = plugin
+    now = plugin.now()
+    await recipient_setup(p)
+    p.chat_context.kinds["chat-a"] = "private"
+    p.chat_context.speakers["chat-a"] = "alice"
+    p.chat_context.messages["chat-a"] = p.chat_context.topics["chat-a"] = "煎蛋"
+    p.store.put("profile", {"id": "p", "user_id": "alice", "session_id": "chat-a",
+                            "intimacy_mode": "manual", "intimacy": 2})
+    save_joke(p, now)
+    for proactive, request, expected in [(False, "maisaka.replyer", True), (True, "maisaka.replyer", False),
+                                         (False, "plugin.replyer", False)]:
+        p.chat_context.proactive_turns = {"chat-a"} if proactive else set()
+        data = await p.reply_context(session_id="chat-a", request_type=request, extra_prompt="")
+        prompt = data["modified_kwargs"]["extra_prompt"]
+        assert ("闲聊口吻" in prompt) == expected
+        assert ("锅底天文台" in prompt) == expected
+
+
+def test_laughter_alone_does_not_make_an_inside_joke(plugin):
+    now = plugin.now()
+    lines = [{"时间": now.isoformat(), "角色本人": False, "发言人ID": "alice", "内容": "哈哈哈！"},
+             {"时间": now.isoformat(), "角色本人": True, "发言人ID": "bot", "内容": "这次是日偏食"}]
+    moment = PrivateMoment(kind="共同笑点", title="日偏食", index=1, reply_index=2)
+    plugin.chat_schedule.save_moments([moment], lines, "chat-a", "alice", [], now)
+    assert not plugin.store.shared_moments("chat-a")

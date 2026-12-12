@@ -106,7 +106,10 @@ class ShareReceipts:
             at = photos.get(row.get("experience_id"))
             if at and self.time(row["sent_at"], now.tzinfo) <= self.time(at, now.tzinfo) <= now:
                 reply = "后来要过这件东西的图。" + reply
-            feedback.append({"内容": (row.get("sent_text") or row.get("topic", ""))[:110], "回应": reply[:60]})
+            item = {"内容": (row.get("sent_text") or row.get("topic", ""))[:110], "回应": reply[:60]}
+            if row.get("playful"):
+                item["打趣后接话"] = row.get("followup") in {"answered", "closed"} or bool(row.get("topic_echo"))
+            feedback.append(item)
         return feedback
 
     async def decide(self, session, intents, now, config, recipient=None):
@@ -129,8 +132,17 @@ class ShareReceipts:
                      f"当前时间={now.isoformat()}。")
         elif config.diary.chat_images_enabled and config.diary.image_service_enabled:
             guide += "image 为是否配图。对方曾追问同类作品的样子，且这次有成品时优先考虑配图。问候、提醒和抽象感受为false。"
+        state = self.engine.state()
+        sent = self.share_feedback(session, now)
+        missed = len(sent) >= 2 and all(item.get("打趣后接话") is False for item in sent[:2])
+        playful = (not recipient.get("闲聊") and not missed and state["energy"] > 30
+                   and state["stress"] < 60 and state["mood"] >= -15)
+        if playful:
+            guide += ("你心情不错。" if state["mood"] > 15 else "你心情平静。")
+            guide += ("符合人设和气氛，且经历里有具体反差或能讲清的笑话时，偶尔选playful=true，其余省略。"
+                      "只拿自己的事打趣，亲近私聊可接双方玩过的梗。对方也接梗才延续，没接就收，倾诉或求助时别逗。")
         if recipient["场景"] == "私聊" and not recipient.get("闲聊"):
-            guide += "私聊发送时写 expectation：通常是随手分享；真想听对方的意见、很期待对方看见作品时选想听回应；遇到委屈，想向这个人倾诉时选想被安慰。结合麦麦的人设和双方关系判断。"
+            guide += "私聊expectation通常填随手分享；真想听意见选想听回应；受委屈想倾诉选想被安慰。"
         budget = config.context.group_chars if recipient["场景"] == "群聊" else config.context.private_chars
         labels = ("\n本次分享：", "\n接收对象：", "\n相关记忆：", "\n最近聊天：")
         available = budget - len(guide) - sum(map(len, labels))
@@ -142,7 +154,6 @@ class ShareReceipts:
         portions = [f"候选{i}：" for i in range(1, len(intents) + 1)]
         per_item = (sizes[0] - sum(map(len, portions)) - len(intents)) // len(intents)
         choices = "\n".join(label + intent[:per_item] for label, intent in zip(portions, intents))
-        sent = self.share_feedback(session, now)
         sent_size = (sizes[3] - len("实际分享：；聊天：")) // 2
         recent = ("实际分享：" + json.dumps(sent, ensure_ascii=False)[:sent_size]
                   + "；聊天：" + json.dumps(history, ensure_ascii=False))
@@ -152,7 +163,10 @@ class ShareReceipts:
         def validate(decision):
             if decision.send and decision.candidate > len(intents):
                 raise ValueError(f"请选择1至{len(intents)}之间的候选序号")
-        return await generate(self.ctx, self.store, config, "分享判断", prompt, ShareDecision, validate=validate, max_chars=budget)
+        decision = await generate(self.ctx, self.store, config, "分享判断", prompt, ShareDecision, validate=validate, max_chars=budget)
+        if not playful or decision.expectation == "想被安慰":
+            decision.playful = False
+        return decision
 
     async def express(self, session, intent, row, now, *, can_report=None):
         """通过原生 Replyer 生成分享，发送回执用于结算额度。"""

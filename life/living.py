@@ -20,7 +20,7 @@ from .presence import Presence
 from ..core.models import tool_plan
 from ..integrations.usage import generate
 from ..integrations.memory import share_deadline
-from ..integrations.chat_context import brief, select_fields
+from ..integrations.chat_context import brief, matching_moments, select_fields
 from ..integrations.share_receipts import ShareReceipts, short_reply
 from ..integrations.life_images import only_picture
 
@@ -956,7 +956,7 @@ class Living:
             return event, f"优先选择近24小时向本聊天流较少分享且有接话的活动：{activity}，重复权重{counts.get(activity, 0)}；尚待回应的话题留出更多间隔"
         return None, ""
 
-    def share_candidates(self, available, session, now, recipient):
+    def share_candidates(self, available, session, now, recipient, *, user=""):
         """沿用重要度和话题轮换，亲近私聊补充有细节的日常经历。"""
         close = recipient["场景"] == "私聊" and recipient.get("有效亲密度", 0) >= 2
         pool, candidates = [], []
@@ -974,6 +974,14 @@ class Living:
                 break
             candidates.append(event)
             pool.remove(event)
+        if candidates and close and user and self.config.context.people:
+            store = self.engine.store
+            jokes = [r for r in store.shared_moments(session, store.moment_window, user=user)
+                     if r["details"].get("共同笑点")]
+            for i, item in enumerate(candidates):
+                related = matching_moments(jokes, item["summary"] + " " + (item.get("share_point") or ""), jokes=True)
+                if related:
+                    candidates[i] = {**item, "_joke": related[0]["summary"][:60]}
         return candidates
 
     @staticmethod
@@ -1059,7 +1067,7 @@ class Living:
         return result
 
     async def share_recipient(self, session, topic):
-        result, person = await self.local_recipient(session)
+        result, person, _ = await self.local_recipient(session)
         await self.add_share_memory(result, person, session, topic)
         return result
 
@@ -1074,7 +1082,7 @@ class Living:
             style = select_fields(personality, ("personality", "behavior_style")) if isinstance(personality, dict) else personality
             result["麦麦的性格"] = str(style or "")[:180]
             result["生活背景"] = self.config.life.background[:160]
-        user = stream.get("user_id", "")
+        user = str(stream.get("user_id") or "")
         if not group and user:
             person = await self.ctx.person.get_id(platform=stream["platform"], user_id=user)
             result["称呼"] = stream.get("user_nickname", "")
@@ -1085,7 +1093,7 @@ class Living:
             relation = self.engine.relationship(session, user)
             result["有效亲密度"] = self.intimacy(session, user, person_id=person)
             result["本聊天互动"] = {key: relation[key] for key in ("familiarity", "trust", "closeness")}
-        return result, person
+        return result, person, user
 
     async def add_share_memory(self, result, person, session, topic):
         """画像与话题检索共用等待时间，保留已取得的资料。"""
@@ -1200,7 +1208,8 @@ class Living:
                         and e.get("plan_id") not in plans_sent
                         and not (e.get("plan_id") and e["summary"].strip() in summaries and not e["details"])]
             available = [e for e in finished if self.share_ready(e["id"], session, now)]
-            tired = engine.state()["energy"] <= 25
+            state = engine.state()
+            tired = state["energy"] <= 25
             resting_events = [e for e in available if tired and e["importance"] < 7]
             if tired:
                 available = [e for e in available if e["importance"] >= 7]
@@ -1221,7 +1230,7 @@ class Living:
                     continue
                 streams = await self.ctx.chat.get_all_streams(platform="all_platforms")
                 peer = next((s for s in streams if s["stream_id"] == session), {})
-                user = peer.get("user_id")
+                user = str(peer.get("user_id") or "")
                 if user and not (peer.get("group_id") or peer.get("is_group_session")) and self.intimacy(session, user) >= 2:
                     notice = wallet.notice(request, session, user)
                     if notice:
@@ -1377,8 +1386,8 @@ class Living:
                 personal = self.receipts.personal_turn(session, now, not event)
             if ordinary_hours and not notices and (available or personal):
                 try:
-                    recipient, person = await self.local_recipient(session)
-                    candidates = self.share_candidates(available, session, now, recipient)
+                    recipient, person, user = await self.local_recipient(session)
+                    candidates = self.share_candidates(available, session, now, recipient, user=user)
                     if recipient["场景"] != "私聊" or recipient.get("有效亲密度", 0) < 2 or (
                             candidates and personal and personal[0] == "问近况"):
                         personal = None
@@ -1429,8 +1438,14 @@ class Living:
                         "有前情就带一句来由，讲这次的变化；第一次提起要交代谁做了什么。"
                         "称呼和开头随语境变化，想听意见再问。"
                         + story(item) + f"分享缘由={item['score_reason'][:160]}。")
+                if decision.playful:
+                    text += "按你的性格，把这件事好笑的地方留在句尾。可以自嘲或讲个从这件事想到的短笑话，别编新经历。"
+                    if item.get("_joke"):
+                        text += f"贴切时可以接你们一起玩过的梗「{item['_joke']}」。"
                 if recipient["场景"] == "私聊":
-                    text += f"选题依据（仅供判断）：{decision.reason[:160]}。对方说过相关的事时，顺着那句话聊。"
+                    text += "对方说过相关的事时，顺着那句话聊。"
+                    if not item.get("_joke") or decision.playful:
+                        text += f"选题依据（仅供判断）：{decision.reason[:160]}。"
                     if not (decision.image and self.config.diary.chat_images_enabled and self.config.diary.image_service_enabled):
                         text += "这次只发文字，用话描述眼前的细节。"
                 return text + context
@@ -1446,7 +1461,8 @@ class Living:
                 if shared_notice and tired:
                     intent += "现在有些累，表达简短自然。"
             else:
-                choices = [story(item) for item in candidates]
+                choices = [story(item) + (f"你们一起玩过的梗：{item['_joke']}。" if item.get("_joke") else "")
+                           for item in candidates]
                 decision = await self.receipts.decide(session, choices, now, self.config, recipient)
                 event = candidates[decision.candidate - 1] if decision.send else candidates[0]
                 intent = sharing_intent(event)
@@ -1486,6 +1502,8 @@ class Living:
             if promised or shared_notice:
                 row["plan_promise"] = True
             if not notices:
+                if decision.send and decision.playful:
+                    row["playful"] = True
                 if decision.send and "麦麦的性格" in recipient:
                     row["expectation"] = decision.expectation
                     if decision.expectation != "随手分享":

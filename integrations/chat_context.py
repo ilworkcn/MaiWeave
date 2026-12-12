@@ -99,6 +99,21 @@ def select_fields(row, names):
     return {key: row[key] for key in names if key in row and row[key] not in ("", None, [], {})}
 
 
+def matching_moments(rows, text, *, continuing=False, jokes=False):
+    """明确提到的往事优先。共同笑点只随相关话题出现。"""
+    terms = set(re.findall(r"(?=([\w]{2}))", text[:300]))
+    terms.difference_update(("继续", "上次", "昨天", "目标", "进度", "后来", "今天", "这次", "那个", "这个"))
+    matches = []
+    for row in rows:
+        joke = row["details"].get("共同笑点")
+        if joke and not jokes:
+            continue
+        score = sum(word in row["summary"] for word in terms)
+        if score or (continuing and not joke):
+            matches.append((score, row))
+    return [row for _, row in sorted(matches, key=lambda item: -item[0])]
+
+
 def deduplicate(snapshot):
     """只对已选入上下文的经历去重，独立接续保留背景。"""
     result = deepcopy(snapshot)
@@ -138,13 +153,13 @@ class ChatContext:
             streams = await self.plugin.ctx.chat.get_all_streams(platform="all_platforms")
             self.kinds.update({s["stream_id"]: "group" if s.get("group_id") or s.get("is_group_session") else "private" for s in streams})
 
-    def build(self, session, book_id="", text="", stage="Planner", *, followup_ids=None, closing=""):
+    def build(self, session, book_id="", text="", stage="Planner", *, followup_ids=None, closing="", chatting=True):
         p = self.plugin
         cfg, now = p.config.context, p.now()
         group = self.kinds.get(session) == "group"
         mode = {1: "精简", 2: "均衡", 3: "丰富"}[cfg.group_mode if group else cfg.private_mode]
         reply = stage == "回复"
-        guide = "\n【此刻的生活】这是你的经历和感受，顺着对方的话聊。计划用将来时，梦境说梦见。聊到作品时，具体情节和引文以读过的原文或查到的资料为准。\n" if reply else GUIDE
+        guide = "\n【此刻的生活】这是你的经历和感受，顺着对方的话聊。计划用将来时，只有记下的梦才说梦见。聊到作品时，具体情节和引文以读过的原文或查到的资料为准。\n" if reply else GUIDE
         budget = (cfg.group_chars if group else cfg.private_chars) - len(closing)
         count, chars = {"精简": (1, 180), "均衡": (3, 300), "丰富": (6, 600)}[mode]
         engine, store = p.engine, p.store
@@ -153,6 +168,8 @@ class ChatContext:
         if current and not engine.visible(current, session):
             current = {"summary": "正在处理其他安排", "end": current["end"]}
         work = work_now(current or {}, now)
+        working = bool(current and (work or current.get("kind") == "work"
+                                    or current.get("kind") == "study" and current.get("routine_id")))
         current = select_fields(current or {}, ("id", "title", "summary", "kind", "status", "end", "location", "book_id", "goal_step_id", "continuation_id", "simulation"))
         awake = p.living.awake_until(now) if p.config.life.schedule_enabled else None
         snapshot = {"now": now.isoformat(timespec="minutes"), "timezone": engine.timezone,
@@ -241,7 +258,7 @@ class ChatContext:
         identity = p.config.life.occupation.strip() or (store.find("runtime", "occupation") or {}).get("name")
         if identity and identity != "未设定":
             add("日常身份", identity, current.get("kind") in {"study", "work"})
-        if not work and current.get("kind") != "work":
+        if not working:
             recent_work = next((e for e in engine.experiences(session, limit=8)
                                 if "手头工作" in e["details"] and
                                 0 <= (now - engine.time(e["occurred_at"])).total_seconds() < 3 * 3600), None)
@@ -271,8 +288,11 @@ class ChatContext:
             tone.append("有些紧绷，先接眼前的话")
         if state["mood"] < -15:
             tone.append("心里低落，语气收一点")
+        speaker = self.speakers.get(session, "")
+        close = private and bool(speaker) and cfg.people and p.living.intimacy(session, speaker) >= 2
+        relaxed = (chatting and session not in self.proactive_turns and not tone and not working
+                   and not closing and not awake and "道别" not in snapshot and "睡意" not in snapshot)
         if work:
-            close = private and p.living.intimacy(session, self.speakers.get(session, "")) >= 2
             if stage == "回复":
                 tone.insert(0, "这是你自己的近况。对方问候时，用第一人称挑一件事随口聊一两句")
             tone.append("对方关心时可以说说心里话" if close else "对方问起再简短说说手头的事")
@@ -312,15 +332,6 @@ class ChatContext:
         if not reply and not group and cfg.sharing and p.config.proactive.enabled and re.search(
                 r"别找|别打扰|别联系|别主动|免打扰|不要.*(?:联系|消息|打扰)|忙|开会|出差|没空|有空|再聊|静静|独处|再找我|可以联系", text):
             add("联系时间", "对方说明何时没空、恢复联系或想暂停主动消息时，用 maiweave_person_state 记录状态和结束时间 until。要求别主动发消息选免打扰，忙碌保留约定。允许恢复联系只是解除限制，只有明确约好到时联系才另建跟进。", True)
-        if cfg.people and self.kinds.get(session) == "private" and text:
-            terms = set(re.findall(r"(?=([\w]{2}))", text[:300]))
-            terms.difference_update(("继续", "上次", "昨天", "目标", "进度", "后来"))
-            shared = store.shared_moments(session, store.moment_window)
-            scores = {r["id"]: sum(word in r["summary"] for word in terms) for r in shared}
-            shared = [r for r in shared if continuation_topic or scores[r["id"]]]
-            shared.sort(key=lambda r: scores[r["id"]], reverse=True)
-            if shared:
-                add("一起经历过", [{"事情": r["summary"], "原话": r["evidence"][:150]} for r in shared[:2]], True)
         if cfg.people:
             states = people(p.presence.context(session, now))
             if reply:
@@ -335,6 +346,16 @@ class ChatContext:
                     if topic["id"] == handled:
                         topic["本句接话已记录"] = True
                 add("shared_topics", topics, True)
+        if cfg.people and private and text:
+            shared = matching_moments(store.shared_moments(session, store.moment_window, user=speaker or None),
+                                      text, continuing=continuation_topic, jokes=close and relaxed)
+            if shared:
+                add("一起经历过", [{"过去一起玩过的梗": r["summary"]} if r["details"].get("共同笑点")
+                                else {"事情": r["summary"], "原话": r["evidence"][:150]} for r in shared[:2]], True)
+        if reply and relaxed:
+            add("闲聊口吻", "对方倾诉或求助先认真听。轻松时按性格偶尔自嘲、接梗，对方没接就收。"
+                + ("熟人间可以顺着玩笑逗一句。" if close else "")
+                + "接梗时沿用刚说过的事实，旧梗只借说法，别另编经历或梦。", True)
         if p.config.diary.chat_images_enabled:
             add("已展示图片", [{"描述": r["description"], "发送时间": r["at"]} for r in p.life_images.context(session)], True)
         if cfg.reading and (reading_topic or mode != "精简"):
@@ -381,7 +402,7 @@ class ChatContext:
                 add("goals", [g for g in rows("goal") if g["status"] == "active"], continuation_topic)
         if cfg.experiences and (experience_topic or mode != "精简"):
             add("experiences", [select_fields(e, ("id", "summary", "occurred_at", "source", "evidence", "details"))
-                                for e in engine.experiences(session, limit=12) if "书名" not in e["details"]][:count], experience_topic)
+                                for e in engine.experiences(session, limit=12) if "书名" not in e["details"] and not e["details"].get("共同笑点")][:count], experience_topic)
         if cfg.environment and (world_topic or mode != "精简"):
             environment = p.world.context(now)
             environment["discoveries"] = discoveries

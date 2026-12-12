@@ -218,7 +218,7 @@ class PhotoPromise(BaseModel):
 
 
 class PrivateMoment(BaseModel):
-    kind: Literal["关心", "回应", "共同经历"]
+    kind: Literal["关心", "回应", "共同经历", "共同笑点"]
     index: int
     title: str = Field(max_length=60)
     due_at: str = ""
@@ -318,6 +318,7 @@ class ShareReaction(BaseModel):
 class ShareDecision(BaseModel):
     """结合已发送内容判断这次经历是否值得主动提起。"""
     send: bool
+    playful: bool = False
     image: bool = False
     expectation: Literal["随手分享", "想听回应", "想被安慰"] = "随手分享"
     candidate: int = Field(default=1, ge=1, le=3, description="所选候选的序号，单条候选为1")

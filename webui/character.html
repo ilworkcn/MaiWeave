@@ -82,7 +82,7 @@ function trialHistory(r){
  }
 }
 function trialStatus(){const r=trialResult;if(!r)return;const busy=['等待生成','生成中'].includes(r.status);const elapsed=busy?Math.max(0,Math.floor((Date.now()-Date.parse(r.tested_at))/1000)):r.seconds;const timing=elapsed==null?'':` · 用时 ${elapsed} 秒`;$('trial-status').textContent=`${r.progress||r.status}${timing} · 每次请求超时 ${r.timeout} 秒`+(r.tested_at?`\n${new Date(r.tested_at).toLocaleString()} · ${trialInfo(r)}`:'')+(r.error?`\n${r.error}`:'');$('trial-status').style.whiteSpace='pre-wrap';}
-async function watchTrial(){clearTimeout(trialTimer);clearInterval(trialClock);try{const r=await maibot.query('trial');trialResult=r;trialStatus();trialHistory(r);const busy=['等待生成','生成中'].includes(r.status);$('trial-start').disabled=busy||!r.enabled;$('trial-image').hidden=!r.image;$('trial-empty').hidden=!!r.image;if(r.image){$('trial-image').src='data:image/jpeg;base64,'+r.image;$('trial-large').src=$('trial-image').src;}else{$('trial-image').removeAttribute('src');$('trial-large').removeAttribute('src');}$('trial-empty').textContent=busy?'正在绘制，请稍等…':!r.enabled?'请在模型设置中开启图片生成服务':'生成后在这里看效果';if(busy){trialClock=setInterval(trialStatus,1000);trialTimer=setTimeout(watchTrial,2000);}}catch(e){$('trial-status').textContent=e.message;$('trial-start').disabled=false;}}
+async function watchTrial(){clearTimeout(trialTimer);clearInterval(trialClock);try{const r=await maibot.query('trial');trialResult=r;trialStatus();trialHistory(r);const busy=['等待生成','生成中'].includes(r.status);$('trial-start').disabled=busy||!r.enabled;$('trial-image').hidden=!r.image;$('trial-empty').hidden=!!r.image;if(r.image){$('trial-image').src='data:image/jpeg;base64,'+r.image;}else{$('trial-image').removeAttribute('src');}$('trial-empty').textContent=busy?'正在绘制，请稍等…':!r.enabled?'请在模型设置中开启图片生成服务':'生成后在这里看效果';if(busy){trialClock=setInterval(trialStatus,1000);trialTimer=setTimeout(watchTrial,2000);}}catch(e){$('trial-status').textContent=e.message;$('trial-start').disabled=false;}}
 $('trial-start').onclick=async()=>{$('trial-start').disabled=true;try{
  if(!$('trial-prompt').value.trim())throw Error('请先填写场景描述');
  if($('save').disabled)throw Error('请等上一次保存完成');
@@ -91,6 +91,6 @@ $('trial-start').onclick=async()=>{$('trial-start').disabled=true;try{
  if(JSON.stringify(settings())!==saved)throw Error('设置又有变化，请确认后再试画');
  await maibot.action('trial',{scene:$('trial-scene').value,prompt:$('trial-prompt').value});await watchTrial();}catch(e){$('trial-status').textContent=e.message;$('trial-start').disabled=false;}};
 $('trial-image').onclick=()=>enlargeTrial(trialResult);
-$('trial-image').onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();$('trial-dialog').showModal();}};
+$('trial-image').onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();enlargeTrial(trialResult);}};
 await maibot.ready;try{const initial=await refresh(true);await watchTrial();if(initial.generating)await watchDraft();}catch(e){$('status').textContent=e.message;}
 </script></body></html>

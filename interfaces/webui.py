@@ -581,9 +581,9 @@ class WebUI:
         decisions = []
         for p in choices:
             if "decision" in p:
-                decisions.append(p["decision"])
+                decisions.append({**p["decision"], "plan_id": p["id"]})
             else:
-                decisions.append({"at": self.engine.time(p["created_at"]).strftime("%m-%d %H:%M"),
+                decisions.append({"plan_id": p["id"], "at": self.engine.time(p["created_at"]).strftime("%m-%d %H:%M"),
                                   "source": "已有自主日程", "title": p["title"], "place": p["location"],
                                   "minutes": round((self.engine.time(p["end"]) - self.engine.time(p["start"])).total_seconds()/60),
                                   "reason": p["motivation"]})

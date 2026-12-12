@@ -45,6 +45,20 @@
   <a href="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/after-work-chat.png"><img src="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/after-work-chat.png" width="620" alt="本地聊天室实机记录：麦麦答应下班后再聊，19:39:55 主动回来告诉你，封底的署名核对无误。"></a>
 </p>
 
+### 锅底天文台，今天开张了吗？
+
+你和麦麦有个老梗，煎个蛋也能看天象。问起今早那两个蛋，她连锅铲压出来的缺口都记得。
+
+<p align="center">
+  <a href="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/observatory-eggs.webp"><img src="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/observatory-eggs.webp" width="720" alt="本地聊天室实机记录，麦麦把两个煎蛋比作满月和被啃了一角的月牙。"></a>
+</p>
+
+聊了一会儿别的，你让她拿「锅底天文台」讲个短笑话。几分钟前那道缺口，成了今晚的预报。
+
+<p align="center">
+  <a href="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/observatory-joke.webp"><img src="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/observatory-joke.webp" width="720" alt="麦麦的锅底天文台预报，今晚有一颗溏心星球，局部地区被锅铲铲出缺口，建议趁热观测。"></a>
+</p>
+
 ### 做好了，想给你看看
 
 刚做好猫咪蛋包饭、钩完围着紫色围巾的小兔子，都可以顺手发张图过来；你追问“长什么样”，她也会照着那段经历补图。
@@ -146,6 +160,7 @@
 
 - **愿意为你腾时间**：普通关系优先约在空闲；熟悉以后会为你让出休闲和休息；亲近了，连自主安排的学习、工作和日记都能改期；到了亲密，还能调整睡眠安排。
 - **小事也想跟你说**：普通、熟悉的朋友更适合聊共同兴趣和重要进展；亲近以后，店里遇到的小插曲、听歌时冒出的一点念头，也会让她想起你。前几天说织歪了的围巾，今天拆了两行终于找到了漏针的地方，她还会想回来跟你讲。
+- **有了你们才懂的梗**：上次你俩把煎蛋叫作“锅底天文台”，这次锅铲碰破了蛋黄，她可能来报一句“今天观测到日偏食”。
 - **困了也能多陪一会儿**：半夜醒来后的陪伴时间会随亲密等级增加，互道晚安后再续睡。
 
 ### 🌇 窗外的街景
@@ -222,8 +237,6 @@
 </details>
 
 ## 🚀 安装与设置
-
-> 本页展示 `develop` 分支的生活地图、排班、钱包冰箱、四曲线面板与 ComfyUI 工作流。下载稳定版时，请在 [Release](https://github.com/ilworkcn/MaiWeave/releases/latest) 查看该版本说明。
 
 适配 **MaiBot 1.3.19–1.4.x**、**插件 SDK 2.21–2.23**，搭配支持 WebUI v2 页面协议的 WebUI。
 

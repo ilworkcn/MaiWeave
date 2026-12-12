@@ -739,7 +739,8 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
                     and not re.search(r"睡|困|晚安|熬夜|休息|累|晚了|早安|作息|道别|再见|明天见|晚点聊", incoming)
                     and not farewell_intent(kwargs.get("reply_reason"), args)):
                 kwargs["reply_tool_args"] = {**args, "maiweave_topic_reply": incoming.strip()[:120]}
-        kwargs["extra_prompt"] += self.chat_context.build(session, book_id, text, "回复", closing=closing)
+        kwargs["extra_prompt"] += self.chat_context.build(
+            session, book_id, text, "回复", closing=closing, chatting=kwargs.get("request_type") == "maisaka.replyer")
         return {"action": "continue", "modified_kwargs": kwargs}
 
     @HookHandler("maisaka.replyer.after_response")
@@ -1062,7 +1063,7 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
         activity = current["title"] if current and self.engine.visible(current, session) else "正在处理其他安排" if current else "空闲"
         state = self.engine.state()
         message = (
-            f"MaiWeave 0.13.6\n启用：{self.config.life.enabled}\n当前：{activity}\n"
+            f"MaiWeave 0.13.7\n启用：{self.config.life.enabled}\n当前：{activity}\n"
             f"精力：{state['energy']:.0f}；饥饿：{state['hunger']:.0f}；心情：{state['mood']:.0f}\n"
             f"聊天流：{session}\n原生记忆连接：{'已配置' if self.config.memory.enabled else '未配置'}\n"
             f"最近运行错误：{self.last_error or '无'}"
