@@ -39,7 +39,7 @@ dialog{top:calc(var(--maibot-viewport-top,0px) + 88px);bottom:auto;margin:0 auto
 @container(max-width:360px){.map-pin{min-height:20px;padding:0;border-width:1px}.map-pin::before{width:18px;height:18px;font-size:13px}.map-mai{width:21px;height:21px}}
 .feel{margin:6px 0 0;padding:7px 0 0;justify-content:flex-start;flex-wrap:wrap;gap:4px 10px;font-size:13px}.feel strong{font-size:14px}.feel small{margin-left:auto}
 .wallet{margin-top:12px;padding:14px;border:1px solid var(--line);border-radius:10px;background:color-mix(in srgb,var(--accent) 5%,var(--card))}
-.wallet h3,.wallet h4{margin:0}.wallet h3{font-size:17px}.wallet b{font-size:26px;color:var(--accent);font-variant-numeric:tabular-nums}
+.wallet h3,.wallet h4{margin:0}.wallet h3{font-size:17px}#walletBalance{font-size:26px;color:var(--accent);font-variant-numeric:tabular-nums}
 .pantry-stock{margin-top:8px;gap:6px 12px;flex-wrap:wrap;font-size:13px}.pantry-stock span{font-variant-numeric:tabular-nums}
 .ledger{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;margin-top:10px;padding-top:10px;border-top:1px solid var(--line)}
 .ledger h4{font-size:13px}.ledger ul{padding:0;margin:5px 0 0;list-style:none;max-height:4.8rem;line-height:1.45;overflow-y:auto;overscroll-behavior-y:contain;scrollbar-width:thin;font-size:13px;overflow-wrap:anywhere}.ledger li+li{border-top:1px solid var(--line);margin-top:4px;padding-top:4px}
@@ -119,6 +119,21 @@ dialog{top:calc(var(--maibot-viewport-top,0px) + 88px);bottom:auto;margin:0 auto
 .chart-card .tabs .btn[aria-pressed=true]{opacity:1;background:color-mix(in srgb,var(--series) 14%,var(--card));border-color:color-mix(in srgb,var(--series) 55%,var(--line))}
 .chart-card .section-title{flex-wrap:wrap;gap:8px}
 .chartHint{font-variant-numeric:tabular-nums;background:color-mix(in srgb,var(--accent) 7%,var(--card));padding:8px 10px;border-radius:9px;color:var(--ink);line-height:1.6}
+.cash-bar{height:5px;border-radius:5px;background:var(--warm);overflow:hidden;margin:6px 0;flex-basis:100%}.cash-bar i{display:block;background:var(--accent);height:100%}
+#budget:not([hidden]){display:flex;justify-content:space-between;align-items:center;gap:4px;flex-wrap:wrap;color:var(--muted);font-size:12px}
+#fridge{margin:6px 0 0;background:transparent;padding:0;border:0}#fridge summary{cursor:pointer;font-size:13px;align-items:center}#budget .chip{white-space:normal;overflow-wrap:anywhere}#fridge summary b:after{content:' ⌄';color:var(--muted)}
+#fridge[open] summary b:after{content:' ⌃'}#foodNotes{overflow-wrap:anywhere}
+.legend{gap:6px;align-items:center}.legend button{font:inherit;color:inherit;border:1px solid transparent;border-radius:22px;padding:4px 9px;background:color-mix(in srgb,var(--ink) 5%,transparent)}
+.legend button:hover,.legend button[aria-pressed=true]{border-color:var(--accent);color:var(--ink)}#backNow{margin-left:auto;border-color:var(--line)}.segment.dim{opacity:.22}
+.btn.cancel-plan{color:var(--maibot-destructive,#b64038);border-color:currentColor}
+#shareSummary .share-recipient{padding:0;margin:9px 0;background:transparent}
+.share-recipient summary{display:grid;grid-template-columns:auto minmax(0,1fr) auto auto auto;cursor:pointer;padding:13px 16px;list-style:none}
+.share-recipient summary:after{content:'⌄';color:var(--muted)}.share-recipient[open] summary:after{transform:rotate(180deg)}
+.share-recipient summary:hover,.share-recipient[open] summary{background:color-mix(in srgb,var(--accent) 6%,transparent);border-radius:12px}
+.share-copy{min-width:0}.share-copy>span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:13px;color:var(--muted)}
+.share-body{margin:0;padding:16px 20px}.share-pending p:last-child{margin-top:8px;font-size:12px}.share-quota strong{font-size:18px}
+.share-recipient summary .chip{max-width:100%;white-space:normal}
+@media(max-width:640px){.share-recipient summary{grid-template-columns:auto minmax(0,1fr) auto auto;gap:6px;padding:10px}.share-recipient .chip{grid-column:2/4;grid-row:2;justify-self:start}.share-copy small{display:block}.share-body{padding:12px}#pantryStock{display:flex;flex-wrap:wrap;gap:4px}}
 </style></head><body><div class="wrap">
 <header class="top"><div class="row brand"><img id="brandIcon" alt="MaiWeave 图标"><div><div class="eyebrow">MAIWEAVE · 麦织</div><h1>此刻，生活正在继续</h1></div></div><div class="toolbar"><span id="refreshTime" class="muted"></span><button id="refresh" class="btn">刷新实况</button></div></header>
 <p id="error" class="error" role="status" hidden></p><div id="loading" class="loading">正在翻开今天的生活…</div>
@@ -128,7 +143,8 @@ dialog{top:calc(var(--maibot-viewport-top,0px) + 88px);bottom:auto;margin:0 auto
 <section class="wallet"><div class="between"><h3>存款</h3><span><b id="walletBalance"></b> <span id="walletUnit"></span></span></div>
 <p id="rentNote" hidden></p>
 <div id="monthFlow" class="pantry-stock" hidden></div>
-<div class="between pantry-stock"><h4>麦麦的冰箱</h4><span id="pantryStock"></span></div><small class="muted" id="foodNotes" hidden></small>
+<div id="budget" hidden></div>
+<details id="fridge"><summary class="between pantry-stock"><b>麦麦的冰箱</b><span id="pantryStock"></span></summary><small class="muted" id="foodNotes"></small></details>
 <div class="ledger"><div><h4>最近收支</h4><ul id="paymentList" aria-label="最近收支" tabindex="0"></ul></div><div><h4>私聊借还</h4><ul id="loanList" aria-label="私聊借还" tabindex="0"></ul></div></div></section></section>
 <section class="card wide"><div class="section-title"><h2>生活地图</h2><button class="btn" data-page="space">管理地点与路线 →</button></div>
 <div class="map-layout"><div class="map-board" id="mapBoard" role="group" aria-label="生活地点"><canvas id="mapScenery" aria-hidden="true"></canvas></div>
@@ -153,7 +169,13 @@ const colors={sleep:'#8a78a3',cook:'#d47755',meal:'#bc7844',work:'#a46784',study
 let data,day=0,busy=false,received=0;
 const time=value=>value?.slice(11,16)||'—';
 const clockNow=()=>new Date(new Date(data.now).getTime()+Date.now()-received);
-async function detail(plan){const id=plan.id;$('detailContent').dataset.plan=id;$('detailContent').innerHTML=`<small>${esc(plan.kind_label)} · ${esc(plan.status_label)} · ${esc(plan.source_label)}</small><h2>${esc(plan.title)}</h2><p>${esc(time(plan.start))}–${esc(time(plan.end))} · ${esc(plan.location||'未指定地点')}</p><div id="explanation">正在读取活动经过…</div>`;const actions=document.createElement('div');actions.className='tabs';$('detailContent').append(actions);if(['scheduled','active','paused','blocked','awaiting_confirmation'].includes(plan.status)){const button=document.createElement('button');button.className='btn';button.textContent='取消日程';button.onclick=async()=>{button.disabled=true;try{await maibot.action('plan_action',{plan_id:id,action:'cancel'});$('detail').close();await refresh()}catch(e){button.disabled=false;$('explanation').textContent=e.message}};actions.append(button)}const manage=document.createElement('button');manage.className='btn';manage.textContent='管理日程与历史';manage.onclick=()=>maibot.navigate('schedule');actions.append(manage);$('detail').showModal();try{const r=await overviewQuery('timeline',{plan_id:id});if($('detailContent').dataset.plan!==id)return;$('explanation').innerHTML=r.events.map(e=>`<article class="moment"><small>${esc(e.at.replace('T',' ').slice(5,16))} · ${esc(e.title)}</small><p>${esc(e.text)}</p></article>`).join('')+(r.balance?`<p class="muted">安排时的今日节奏：${esc(r.balance.totals.map(x=>x.activity+' '+x.minutes+'分钟').join('、')||'刚开始今天的生活')} · 最近连续 ${r.balance.consecutive} 次${esc(r.balance.last_activity)}</p>`:'')}catch(e){if($('detailContent').dataset.plan===id)$('explanation').textContent='读取失败：'+e.message}}
+async function detail(plan){const id=plan.id;$('detailContent').dataset.plan=id;$('detailContent').innerHTML=`<small>${esc(plan.kind_label)} · ${esc(plan.status_label)} · ${esc(plan.source_label)}</small><h2>${esc(plan.title)}</h2><p>${esc(time(plan.start))}–${esc(time(plan.end))} · ${esc(plan.location||'未指定地点')}</p><div id="explanation">正在读取活动经过…</div>`;const actions=document.createElement('div');actions.className='tabs';$('detailContent').append(actions);if(['scheduled','active','paused','blocked','awaiting_confirmation'].includes(plan.status)){const button=document.createElement('button');button.className='btn';button.textContent='取消日程';button.classList.add('cancel-plan');
+ const confirmPlan=document.createElement('div');confirmPlan.hidden=true;
+ confirmPlan.innerHTML='<p>确认取消这次安排？</p><button class="btn">保留日程</button> <button class="btn cancel-plan">确认取消</button>';
+ actions.append(confirmPlan);
+ button.onclick=()=>{confirmPlan.hidden=false;button.hidden=true;confirmPlan.querySelector('button').focus()};
+ confirmPlan.querySelector('button').onclick=()=>{confirmPlan.hidden=true;button.hidden=false;button.focus()};
+ confirmPlan.lastElementChild.onclick=async()=>{const button=confirmPlan.lastElementChild;button.disabled=true;try{await maibot.action('plan_action',{plan_id:id,action:'cancel'});$('detail').close();await refresh()}catch(e){button.disabled=false;$('explanation').textContent=e.message}};actions.append(button)}const manage=document.createElement('button');manage.className='btn';manage.textContent='管理日程与历史';manage.onclick=()=>maibot.navigate('schedule');actions.append(manage);$('detail').showModal();try{const r=await overviewQuery('timeline',{plan_id:id});if($('detailContent').dataset.plan!==id)return;$('explanation').innerHTML=r.events.map(e=>`<article class="moment"><small>${esc(e.at.replace('T',' ').slice(5,16))} · ${esc(e.title)}</small><p>${esc(e.text)}</p></article>`).join('')+(r.balance?`<p class="muted">安排时的今日节奏：${esc(r.balance.totals.map(x=>x.activity+' '+x.minutes+'分钟').join('、')||'刚开始今天的生活')} · 最近连续 ${r.balance.consecutive} 次${esc(r.balance.last_activity)}</p>`:'')}catch(e){if($('detailContent').dataset.plan===id)$('explanation').textContent='读取失败：'+e.message}}
 
 function mapLight(hour){return hour<6||hour>=23?'late':hour>=18?'evening':'day'}
 // 首页数据、头像和地图画稿共用宿主的请求通道。
@@ -371,11 +393,28 @@ const settings=d.share_settings,stamp=v=>v?esc(v.replace('T',' ').slice(0,16)):'
 $('shareMode').textContent='当前主动交流模式：'+settings.mode;
 $('shareSettings').innerHTML=[['允许主动交流',settings.hours],['发送间隔',settings.interval+' 分钟'],['预计下次检查',settings.next_check]].map(([label,value])=>`<div><small>${esc(label)}</small><b>${esc(value)}</b></div>`).join('');
 $('shareContext').textContent=(settings.mode==='自然交流'?'选好话题后，由 MaiBot 判断是否开口；可能选择静默，本轮不发送消息':'选好话题后，生成内容并发送')+' · 当前：'+d.sleep+'，'+d.activity;
+const open=new Set([...$('shareSummary').querySelectorAll('details[open]')].map(box=>box.dataset.key));
 $('shareSummary').innerHTML=d.share_summary.map(r=>{
-const remaining=Math.max(0,r.limit-r.sent),percent=r.limit>0?Math.min(100,r.sent/r.limit*100):0;
-const cooldown=Math.ceil((Date.parse(r.last_sent)+settings.interval*60000-Date.parse(d.now))/60000);
-const wait=!remaining?'今日额度已用完':cooldown>0?'冷却中 · 还需 '+cooldown+' 分钟':'';
-return `<article class="share-recipient"><div class="share-top"><div class="share-person"><span class="share-avatar" aria-hidden="true">${esc([...r.session_name][0])}</span><div><h3>${esc(r.session_name)}</h3><small>${esc(r.session_detail)}</small></div></div><div class="share-quota"><strong>${esc(r.sent)}</strong> / ${esc(r.limit)}<small>今日已用额度</small></div></div><div class="progress"><span style="width:${percent}%"></span></div><div class="between"><span class="muted">今日剩余 ${remaining} 次</span><span class="chip ${wait?"warn":"good"}">${wait||'今日额度可用'}</span></div><div class="share-body"><ol class="share-history"><li><b>上次发送</b><time>${stamp(r.last_sent)}</time>${r.share_mood?.topic?`<small>最近分享 · ${esc(r.share_mood.topic)}</small>`: ''}${shareMood(r.share_mood)}</li><li><b>最近判断 <span class="chip ${/失败/.test(r.last_outcome)?'bad':/已发送/.test(r.last_outcome)?'good':'warn'}">${esc(r.last_outcome||'等待判断')}</span></b><time>${stamp(r.last_at)}</time><p>${esc(r.last)}</p></li></ol><div class="share-pending"><h3>待跟进${r.pending.length?' · '+r.pending.length:''}</h3>${r.pending.length?r.pending.map(t=>`<div class="share-task"><b>${esc(t.title)}</b><small>${t.status==='等待发送回执'?'等待发送回执':'最早判断：'+stamp(t.next_at)}</small><small>截止：${stamp(t.expires_at)}</small></div>`).join(''):'<p class="muted">暂无待跟进事项</p>'}</div></div></article>`;
+ const remaining=Math.max(0,r.limit-r.sent),m=r.share_mood||{};
+ const cooldown=Math.ceil((Date.parse(r.last_counted)+settings.interval*60000-Date.parse(d.now))/60000);
+ const wait=settings.enabled===false?'已关闭':r.group_disabled?'群聊已关闭':r.hold?r.hold.status+' 至 '+stamp(r.hold.expires_at).slice(5):!remaining?'今日额度已用完':cooldown>0?'冷却中 · '+cooldown+' 分钟':'';
+ const summary=m.sent_text||m.topic||r.last||'等待首次分享';
+ const response=m.followup==='answered'?'已接话':m.followup==='closed'?'已聊完':m.observed_at?'对方有新消息':m.sent_at?'暂未收到回应':'';
+ const state=wait||(r.pending.length?r.pending.length+' 件待跟进':r.last_outcome||'等待判断');
+ const tone=wait?'warn':/失败/.test(state)?'bad':/已发送/.test(state)?'good':'';
+ return `<details class="share-recipient" data-key="${esc(r.session)}" ${open.has(r.session)||d.share_summary.length===1&&!$('shareSummary').children.length?'open':''}>
+ <summary class="share-top"><span class="share-avatar" aria-hidden="true">${esc([...r.session_name][0])}</span>
+ <span class="share-copy"><b role="heading" aria-level="3">${esc(r.session_name)}</b> <small>${esc(r.session_detail)}</small><span>${m.feeling?'<strong>'+esc(m.feeling)+' · </strong>':''}${esc(summary)}</span></span>
+ <span class="share-quota"><strong>${r.sent}</strong> / ${r.limit}<small>今天已发送</small></span>
+ <span class="chip ${tone}">${esc(state)}</span></summary>
+ <div class="share-body"><ol class="share-history"><li><b>最近分享</b> ${response?'<span class="chip">'+response+'</span>':''}
+ <time>${stamp(m.sent_at)}</time><p>${esc(m.sent_text||m.topic)}</p>
+ ${m.share_reason?'<small>'+esc(m.share_reason)+'</small>':''}${shareMood(m)}
+ ${m.response?'<p>对方的回应 · '+esc(m.response)+'</p>':''}</li>
+ <li><b>最近判断 · ${esc(r.last_outcome||'等待判断')}</b><time>${stamp(r.last_at)}</time><p>${esc(r.last)}</p></li></ol>
+ <div class="share-pending"><h3>待跟进${r.pending.length?' · '+r.pending.length:''}</h3>
+ ${r.pending.length?r.pending.map(t=>`<div class="share-task"><b>${esc(t.title)}</b><small>${t.status==='等待发送回执'?'等待发送回执':'最早判断 · '+stamp(t.next_at)}</small><small>截止 · ${stamp(t.expires_at)}</small></div>`).join(''):'<p class="muted">暂无待跟进事项</p>'}
+ <p class="muted">今日剩余 ${remaining} 次 · 上次发送 ${stamp(r.last_sent)}</p></div></div></details>`;
 }).join('')||'<p class="empty">在个人资料中选择交流聊天流，开启主动交流。</p>';
 }
 let chosenPlace='', navigation=null,accountAvatar='',loadingAvatar=false;
@@ -676,7 +715,17 @@ function paintWallet(d){
   $('monthFlow').hidden=!flow;
   if(flow)$('monthFlow').innerHTML=`本月 <span class="chip good">收入 +${esc(flow.income)}</span> <span class="chip bad">支出 −${esc(flow.spent)}</span> 净收支 ${esc(flow.income-flow.spent)} ${esc(d.currency_name)}`;
   const food=[notes?.raw?.length?'采购 · '+notes.raw.join('、'):'',notes?.ready?.length?'留餐 · '+notes.ready.join('、'):''].filter(Boolean).join('　');
-  $('foodNotes').textContent=food;$('foodNotes').hidden=!food;
+  $('foodNotes').textContent=food||((d.pantry?.raw||d.pantry?.ready)?'这批餐食只记录了数量。':'冰箱空了。');
+  const budget=d.spending_room;
+  $('budget').hidden=!budget;
+  if(budget){
+   const left=budget['预留后余款'];
+   $('budget').innerHTML=`<span>7 天内应缴 ${budget['近期账单']} · 一周饭钱约 ${budget['一周饭钱估计']}</span><b class="chip ${left<0?'bad':'good'}">${left<0?'还差':'预留后剩'} ${Math.abs(left)} ${esc(unit)}</b>`;
+  }
+  if(flow&&flow.income+flow.spent){
+   const ratio=100*flow.income/(flow.income+flow.spent);
+   $('monthFlow').insertAdjacentHTML('beforeend',`<div class="cash-bar" title="本月收入与支出占比"><i style="width:${ratio}%"></i></div>`);
+  }
   $('sharedMoments').hidden=!moments.length;
   $('momentList').innerHTML=moments.map(m=>`<p><time>${esc(m.at)}</time> · ${esc(m.name)}　${esc(m.title)}</p>`).join('');
  }
@@ -716,6 +765,41 @@ function paintWeather(d){
   item.append(label,day.low+'～'+day.high+'℃');$('weatherDays').append(item);
  }
 }
+const agendaState=new Map();
+let visibleDay='';
+function paintAgenda(d,locate=false){
+ const list=$('agenda'), key=d.day, today=d.now.slice(0,10)===key;
+ const first=!agendaState.has(key);
+ if(first)agendaState.set(key,{kind:'',top:0,fold:true});
+ if(agendaState.size>5)agendaState.delete(agendaState.keys().next().value);
+ const state=agendaState.get(key);
+ if(visibleDay===key)state.top=list.scrollTop;
+ visibleDay=key;
+ const kinds=new Map(d.timeline.map(p=>[p.kind,p.kind_label]));
+ if(!kinds.has(state.kind)||locate)state.kind='';
+ const rows=d.timeline.map((p,i)=>({p,i}));
+ const target=rows.find(({p})=>p.id===d.current?.id)||rows.find(({p})=>p.status==='active')||rows.find(({p})=>Date.parse(p.start)>Date.parse(d.now))||rows.at(-1);
+ const short=rows.filter(({p})=>p.short_move&&p.status==='completed').length;
+ const fold=state.fold&&!state.kind&&short>0&&short<rows.length;
+ const shown=rows.filter(({p})=>state.kind?p.kind===state.kind:!(fold&&p.short_move&&p.status==='completed'));
+ const bar=$('legend');
+ bar.innerHTML=[['','全部'],...kinds].map(([kind,label])=>`<button data-kind="${esc(kind)}" aria-pressed="${kind===state.kind}">${kind?'<i style="--segment:'+colors[kind]+'"></i>':''}${esc(label)}</button>`).join('')+
+ (short&&short<rows.length&&!state.kind?`<button id="shortMoves">${fold?'展开':'收起'} ${short} 段室内短途</button>`:'')+
+ (today&&target?'<button id="backNow">回到现在</button>':'');
+ bar.querySelectorAll('[data-kind]').forEach(b=>b.onclick=()=>{state.kind=b.dataset.kind;list.scrollTop=0;paintAgenda(d)});
+ if($('shortMoves'))$('shortMoves').onclick=()=>{state.fold=!state.fold;paintAgenda(d)};
+ if($('backNow'))$('backNow').onclick=()=>paintAgenda(d,true);
+ $('timeline').querySelectorAll('[data-plan]').forEach(b=>b.classList.toggle('dim',!!state.kind&&d.timeline[Number(b.dataset.plan)].kind!==state.kind));
+ list.innerHTML=shown.length?shown.map(({p,i})=>`<button class="agenda-item ${p.status==='active'?'active':''}" style="--segment:${colors[p.kind]}" data-plan="${i}"><small>${esc(p.time_label)} <span class="chip ${p.status==='active'?'good':p.status==='blocked'?'bad':p.status==='completed'?'':'warn'}">${esc(p.status_label)}</span></small><b>${esc(p.title)}</b><small>${esc(p.location||'当前地点')} · <span style="color:var(--segment)" aria-hidden="true">●</span> ${esc(p.kind_label)}</small></button>`).join(''):'<p class="empty">这一天还没有安排。</p>';
+ $('timelineNote').textContent=d.timeline_total>200?'展示前200项，完整记录可到日程页翻阅。':'点击时间条或活动，查看安排详情。';
+ document.querySelectorAll('[data-plan]').forEach(b=>b.onclick=()=>detail(d.timeline[Number(b.dataset.plan)]));
+ list.scrollTop=state.top;
+ if(today&&(first||locate)&&target){
+  const card=list.querySelector('[data-plan="'+target.i+'"]')||list.lastElementChild;
+  list.scrollTop+=card.getBoundingClientRect().top-list.getBoundingClientRect().top-(list.clientHeight-card.offsetHeight)/2;
+ }
+ list.onscroll=()=>{state.top=list.scrollTop};
+}
 function paintNext(d){
  const box=$('next'), first=d.upcoming;
  box.innerHTML='<div class="next-heading"><b>接下来</b><small id="nextIn"></small></div>';
@@ -740,12 +824,14 @@ function paintNext(d){
 }
 function render(){const d=data;paintWeather(d);paintMap(d.map,d.currency_name);paintWallet(d);$('content').hidden=false;$('diagnostics').hidden=false;$('loading').hidden=true;$('refreshTime').textContent='更新于 '+time(d.now);$('activity').textContent=d.activity;$('tags').innerHTML=`<span class="pill"><span class="dot"></span>${esc(d.sleep)}</span><span class="pill">${esc(d.enabled)}</span><span class="pill">${esc(d.current?.kind_label||'自在时刻')}</span>`;$('where').textContent=d.location;$('reason').textContent=d.current?.motivation||d.planning_status;paintNext(d);paintProgress();$('sleepMode').textContent=d.schedule_mode;
 $('vitals').innerHTML=[['精力',d.state.energy,'--accent',d.state.energy<30?'想歇一会儿':'还有余力'],['饥饿',d.state.hunger,'--warm',d.state.hunger>70?'该吃点东西了':'肚子还舒服'],['压力',d.state.stress,'--violet',d.state.stress>70?'需要放松':'节奏平稳']].map(([label,value,color,hint])=>`<div class="vital"><div class="vital-head"><span>${label} <small>· ${hint}</small></span><b>${Math.round(value)}<small> /100</small></b></div><div class="progress"><span style="width:${value}%;background:var(${color})"></span></div></div>`).join('');$('moodLabel').className=d.state.mood<0?'bad':'good';$('sleepDebt').className=d.state.sleep_debt>=6?'bad':d.state.sleep_debt>=2?'warn':'good';$('moodLabel').textContent=d.mood_label;$('moodValue').textContent=(d.state.mood>0?'+':'')+Math.round(d.state.mood)+' / 100';$('sleepDebt').textContent='睡眠债 '+d.state.sleep_debt.toFixed(1)+' 小时';
-$('moodReasons').innerHTML=(d.mood_reasons||[]).map(r=>`<details><summary title="${r.active?'仍在影响心情':'近期心情变化'}"><b style="color:var(${r.positive?'--accent':'--warm'})">${r.positive?'↑':'↓'}</b><span class="brief" title="${esc(r.reason)}">${esc(r.reason.split(/[，。；]/)[0]||r.reason)}</span><span class="full">${esc(r.reason)}</span></summary></details>`).join('');
-$('timelineTitle').textContent=d.day+' · '+['昨天留下的轨迹','今天正在发生','明天已有的安排'][day+1];document.querySelectorAll('[data-day]').forEach(b=>b.setAttribute('aria-pressed',Number(b.dataset.day)===day));$('timeline').innerHTML=d.timeline.map((p,i)=>`<button class="segment" style="left:${p.start_minute/14.4}%;width:${(p.end_minute-p.start_minute)/14.4}%;--segment:${colors[p.kind]}" data-plan="${i}" aria-label="${esc(p.time_label+' '+p.title)}" title="${esc(p.time_label+' '+p.title)}"></button>`).join('')+(day===0?`<span class="now-line" style="left:${(Number(d.now.slice(11,13))*60+Number(d.now.slice(14,16)))/14.4}%"></span>`:'');$('legend').innerHTML=[...new Map(d.timeline.map(p=>[p.kind,p.kind_label]))].map(([kind,label])=>`<span><i style="--segment:${colors[kind]}"></i>${esc(label)}</span>`).join('');$('agenda').innerHTML=d.timeline.length?d.timeline.map((p,i)=>`<button class="agenda-item ${p.status==='active'?'active':''}" style="--segment:${colors[p.kind]}" data-plan="${i}"><small>${esc(p.time_label)} <span class="chip ${p.status==='active'?'good':p.status==='blocked'?'bad':p.status==='completed'?'':'warn'}">${esc(p.status_label)}</span></small><b>${esc(p.title)}</b><small>${esc(p.location||'当前地点')} · <span style="color:var(--segment)" aria-hidden="true">●</span> ${esc(p.kind_label)}</small></button>`).join(''):'<p class="empty">这一天还没有安排。</p>';$('timelineNote').textContent=d.timeline_total>200?'展示前200项，完整记录可到日程页翻阅。':'点击时间条或活动，查看安排详情。';document.querySelectorAll('[data-plan]').forEach(b=>b.onclick=()=>detail(d.timeline[Number(b.dataset.plan)]));paintChart();
+const opened=new Set([...document.querySelectorAll('details[data-keep][open]')].map(box=>box.dataset.keep));
+const keep=key=>'data-keep="'+esc(key)+'"'+(opened.has(key)?' open':'');
+$('moodReasons').innerHTML=(d.mood_reasons||[]).map(r=>`<details ${keep('心情'+r.reason)}><summary title="${r.active?'仍在影响心情':'近期心情变化'}"><b style="color:var(${r.positive?'--accent':'--warm'})">${r.positive?'↑':'↓'}</b><span class="brief" title="${esc(r.reason)}">${esc(r.reason.split(/[，。；]/)[0]||r.reason)}</span><span class="full"><small class="chip">${r.active?'还在影响':'近期变化'}</small> ${esc(r.reason)}</span></summary></details>`).join('');
+$('timelineTitle').textContent=d.day+' · '+['昨天留下的轨迹','今天正在发生','明天已有的安排'][day+1];document.querySelectorAll('[data-day]').forEach(b=>b.setAttribute('aria-pressed',Number(b.dataset.day)===day));$('timeline').innerHTML=d.timeline.map((p,i)=>`<button class="segment" style="left:${p.start_minute/14.4}%;width:${(p.end_minute-p.start_minute)/14.4}%;--segment:${colors[p.kind]}" data-plan="${i}" aria-label="${esc(p.time_label+' '+p.title)}" title="${esc(p.time_label+' '+p.title)}"></button>`).join('')+(day===0?`<span class="now-line" style="left:${(Number(d.now.slice(11,13))*60+Number(d.now.slice(14,16)))/14.4}%"></span>`:'');paintAgenda(d);paintChart();
 $('moments').innerHTML=d.moments.length?d.moments.map(m=>`<article class="moment"><small>${esc(m.time.slice(5,16))} <span class="chip">${esc(m.source)} · ${m.importance}分</span></small><p>${esc(m.summary)}</p></article>`).join(''):'<p class="empty">今天的小事，会慢慢留在这里。</p>';
 $('book').innerHTML=d.book?`<small>${esc(d.book.status)} · 已读 ${d.book.progress}%${d.book.chapter_count?` · 第 ${d.book.chapter}/${d.book.chapter_count} 章`:""}</small><h3 class="shelf-title">${esc(d.book.title)}</h3><div class="progress"><span style="width:${d.book.progress}%"></span></div><p class="excerpt">${esc(d.book.thoughts||'下一次阅读后，这里会留下新的感想。')}</p>${d.book.question?`<p class="question">还在想：${esc(d.book.question)}</p>`:''}`:'<p class="empty">书架还没有选定读物。放一本喜欢的书，让下一段闲暇有个去处。</p>';$('diary').innerHTML=d.diary?`<small>${esc(d.diary.day)}</small><p class="excerpt" style="margin-top:10px">${esc(d.diary.content)}</p>`:'<p class="empty">日记会随写作日程慢慢积累，记录一天去了哪里、做了什么。</p>';
 $('summary').innerHTML=`<div><b>${d.experience_count}</b><small>段生活经历</small></div><div><b>${d.habit_count}</b><small>个近期习惯 · ${d.dream_count}场梦</small></div><div><b>${d.usage.known_calls?d.usage.total.toLocaleString():'—'}</b><small>今日已知 Token · ${d.usage.calls}次调用${d.usage.missing_calls?' · '+d.usage.missing_calls+'次未返回用量':''}</small></div>`;
-$('diagnosticTitle').textContent='交流与运行详情 · '+(d.errors==='无运行错误'?'运行正常':'有运行错误');$('shareStatus').textContent=d.share_status;paintShares(d);$('shares').innerHTML=d.share_decisions.length?d.share_decisions.map(r=>`<details class="log"><summary>${esc(r.at)} · ${esc(r.mode)} · ${esc(r.outcome)} · ${esc(r.delivery)}</summary>${shareMood(r)}<p>${esc(r.session_name)} · ${esc(r.session_detail)}\n${esc(r.score)}\n${esc(r.reason)}\n${esc(r.followup==='answered'?'已接话：'+r.response:r.followup==='closed'?'已聊完：'+r.response:r.sent_at?'等待接话':'')}\n${esc(r.observation||'')}</p></details>`).join(''):'<p class="empty">还没有主动交流判定。</p>';$('planningStatus').textContent=d.planning_status;$('planning').innerHTML=d.planning_history.map(r=>`<details class="log"><summary>${esc(r.at)} · ${esc(r.title)} · ${r.minutes}分钟</summary><p>${esc(r.source)} · ${esc(r.place)}\n${esc(r.reason)}\n${esc(r.followup==='answered'?'已接话：'+r.response:r.followup==='closed'?'已聊完：'+r.response:r.sent_at?'等待接话':'')}\n${esc(r.observation||'')}</p></details>`).join('');$('runtime').textContent=d.errors+' · 最后推进 '+d.updated_at+'\n'+d.travel+' · '+d.awake_until+'\n最近规划错误：'+d.planning_failure;$('jobs').innerHTML=d.jobs.map(j=>`<div class="log">${esc(j.label)} · ${esc(j.status)}${j.error?' · '+esc(j.error):''}</div>`).join('');}
+$('diagnosticTitle').textContent='交流与运行详情 · '+(d.errors==='无运行错误'?'运行正常':'有运行错误');$('shareStatus').textContent=d.share_status;paintShares(d);$('shares').innerHTML=d.share_decisions.length?d.share_decisions.map(r=>`<details class="log" ${keep("交流"+r.session+r.at+r.outcome)}><summary>${esc(r.at)} · ${esc(r.mode)} · ${esc(r.outcome)} · ${esc(r.delivery)}</summary>${shareMood(r)}<p>${esc(r.session_name)} · ${esc(r.session_detail)}\n${esc(r.score)}\n${esc(r.reason)}\n${esc(r.followup==='answered'?'已接话：'+r.response:r.followup==='closed'?'已聊完：'+r.response:r.sent_at?'等待接话':'')}\n${esc(r.observation||'')}</p></details>`).join(''):'<p class="empty">还没有主动交流判定。</p>';$('planningStatus').textContent=d.planning_status;$('planning').innerHTML=d.planning_history.map(r=>`<details class="log" ${keep("交流"+r.session+r.at+r.outcome)}><summary>${esc(r.at)} · ${esc(r.title)} · ${r.minutes}分钟</summary><p>${esc(r.source)} · ${esc(r.place)}\n${esc(r.reason)}\n${esc(r.followup==='answered'?'已接话：'+r.response:r.followup==='closed'?'已聊完：'+r.response:r.sent_at?'等待接话':'')}\n${esc(r.observation||'')}</p></details>`).join('');$('runtime').textContent=d.errors+' · 最后推进 '+d.updated_at+'\n'+d.travel+' · '+d.awake_until+'\n最近规划错误：'+d.planning_failure;$('jobs').innerHTML=d.jobs.map(j=>`<div class="log">${esc(j.label)} · ${esc(j.status)}${j.error?' · '+esc(j.error):''}</div>`).join('');}
 async function refresh(){if(busy)return;busy=true;$('refresh').disabled=true;document.querySelectorAll('[data-day]').forEach(b=>b.disabled=true);try{data=await overviewQuery('data',{day_offset:day});received=Date.now();render();void loadMapAvatar();$('error').hidden=true}catch(e){$('error').textContent='刷新失败：'+e.message;$('error').hidden=false;$('loading').hidden=true}finally{busy=false;$('refresh').disabled=false;document.querySelectorAll('[data-day]').forEach(b=>b.disabled=false)}}
 $('refresh').onclick=refresh;$('close').onclick=()=>$('detail').close();document.querySelectorAll('[data-day]').forEach(b=>b.onclick=()=>{day=Number(b.dataset.day);refresh()});document.querySelectorAll('[data-chart]').forEach(b=>b.onclick=()=>{const k=b.dataset.chart;if(hiddenMetrics.has(k))hiddenMetrics.delete(k);else if(hiddenMetrics.size<3)hiddenMetrics.add(k);paintChart()});document.querySelectorAll('[data-page]').forEach(b=>b.onclick=()=>maibot.navigate(b.dataset.page));await maibot.ready;overviewQuery('map_layer',{layer:'brand'}).then(r=>{$('brandIcon').src=r.src}).catch(console.error);await refresh();document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()});setInterval(()=>{if(!document.hidden)refresh()},30000);setInterval(paintProgress,1000);
 </script></body></html>

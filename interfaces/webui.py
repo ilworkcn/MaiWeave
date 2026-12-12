@@ -369,6 +369,7 @@ class WebUI:
                 row["effective_intimacy"] = self.living.intimacy(session, user)
                 relation = self.engine.relationship(session, user)
                 row["interaction"] = {k: relation[k] for k in ("familiarity", "trust", "closeness")}
+                row["recent_changes"] = relation["history"][-3:][::-1]
         if category == "plan":
             rows = [row for row in rows if not row.get("activity_id") and row["status"] in {"scheduled", "active", "paused", "blocked", "awaiting_confirmation", "cancelled"}]
         if query.strip():
@@ -377,8 +378,19 @@ class WebUI:
             index = next((i for i, row in enumerate(reversed(rows)) if row["id"] == record_id), None)
             if index is not None:
                 page = index // 20 + 1
-        return page_tables({"currency_name": self.engine.wallet.currency_name, "today": self.now().date().isoformat(), "records": rows[::-1], "total": len(rows), "profiles": [{"id": p["id"], "name": p["name"]} for p in self.store.all("profile")],
+        result = page_tables({"currency_name": self.engine.wallet.currency_name, "today": self.now().date().isoformat(), "records": rows[::-1], "total": len(rows), "profiles": [{"id": p["id"], "name": p["name"]} for p in self.store.all("profile")],
                 "places": [{"id": p["id"], "name": p["name"]} for p in self.store.all("place")], "memory_enabled": self.config.memory.enabled}, page, ['records'])
+        if category == "profile":
+            dates = self.anniversaries.upcoming(self.now().date())
+            for row in result["records"]:
+                session, user = row["session_id"], row["user_id"]
+                row["next_date_info"] = next(({k: d[k] for k in ("title", "next_date", "days_left")}
+                                               for d in dates if d["profile_id"] == row["id"]), None)
+                if not session or not user:
+                    continue
+                row["moments"] = [{"date": e["occurred_at"][:10], "title": e["summary"][:160]}
+                                  for e in self.store.shared_moments(session, 3, user=user)]
+        return result
 
     @API("ui_anniversaries", description="个人资料和纪念日")
     async def ui_anniversaries(self) -> dict:
@@ -480,7 +492,13 @@ class WebUI:
             for row in [*share_summary, *share_decisions]:
                 session = row["session"]
                 stream = streams.get(session, {})
-                group = bool(stream.get("group_id"))
+                group = bool(stream.get("group_id") or stream.get("is_group_session"))
+                if "pending" in row and stream and not group:
+                    hold = self.living.presence.hold_state(session, self.now())
+                    if hold:
+                        row["hold"] = {key: hold[key] for key in ("status", "expires_at")}
+                if "pending" in row and group and not self.config.proactive.group_enabled:
+                    row["group_disabled"] = True
                 if session == "全部":
                     row["session_name"] = "全部聊天"
                 else:
@@ -494,7 +512,7 @@ class WebUI:
                     ("群号 " if group else "账号 ") + str(target) if target else ""] if part)
         now, state = self.now(), self.engine.state()
         cfg = self.config.proactive
-        share_settings = {"mode": cfg.mode, "hours": f"{cfg.start_hour:02}:00—{cfg.end_hour:02}:00" if cfg.start_hour != cfg.end_hour else "全天",
+        share_settings = {"enabled": cfg.enabled and self.config.life.enabled, "mode": cfg.mode, "hours": f"{cfg.start_hour:02}:00—{cfg.end_hour:02}:00" if cfg.start_hour != cfg.end_hour else "全天",
                           "interval": cfg.cooldown_minutes, "retry": cfg.retry_minutes,
                           "next_check": (display_time(self.next_share_check.isoformat()) if self.next_share_check and self.next_share_check > now else "下一轮生活更新时")
                               if cfg.enabled and self.config.life.enabled else "主动交流已关闭" if not cfg.enabled else "生活引擎已关闭"}
@@ -608,6 +626,7 @@ class WebUI:
             and self.engine.time(p["end"]) > since and self.engine.time(p["start"]) < now
         ]
         data.update(self.wallet_summary())
+        data["spending_room"] = self.engine.wallet.spending_room(now, (p for p in plans if p["status"] == "completed"))
         unnamed = [loan for loan in data["loans"] if loan.get("user") and not loan["lender"]]
         if unnamed:
             streams = {s["stream_id"]: s for s in await self.ctx.chat.get_all_streams(platform="all_platforms")}
@@ -617,6 +636,7 @@ class WebUI:
         data["map"] = self.life_map(sorted(plans, key=lambda p: self.engine.time(p["start"])))
         daily = sorted((p for p in plans if p["status"] != "cancelled" and self.engine.time(p["start"]) < end
                         and self.engine.time(p["end"]) > start), key=lambda p: self.engine.time(p["start"]))
+        indoors = {p["name"] for p in self.store.all("place") if not p["outdoor"]}
         def brief(plan):
             return {**{key: plan[key] for key in ("id", "title", "kind", "location", "status", "start", "end", "motivation")},
                     "kind_label": KIND[plan["kind"]], "status_label": STATUS[plan["status"]],
@@ -648,6 +668,10 @@ class WebUI:
         data.update(now=now.isoformat(timespec="seconds"), day=start.date().isoformat(), day_offset=day_offset,
             current=brief(current) if current else None, upcoming=brief(upcoming) if upcoming else None,
             timeline=[{**brief(plan),
+                "short_move": plan["kind"] == "travel" and bool(plan.get("route"))
+                    and plan["route"]["minutes"] <= 2 and bool(plan["route"].get("legs"))
+                    and all(leg["origin"] in indoors and leg["destination"] in indoors and leg["mode"] == "步行"
+                            for leg in plan["route"]["legs"]),
                 "start_minute": max(0, (self.engine.time(plan["start"]) - start).total_seconds()/60),
                 "end_minute": min(1440, (self.engine.time(plan["end"]) - start).total_seconds()/60),
                 "time_label": self.engine.time(plan["start"]).strftime("%H:%M") + "–" + self.engine.time(plan["end"]).strftime("%H:%M")}

@@ -50,3 +50,45 @@ async def test_dashboard_activity_band_follows_trend_not_selected_day(plugin):
     with plugin.store.db:
         plugin.store.put("plan", plan)
     assert not (await plugin.ui_dashboard())["activity_bands"]
+
+
+async def test_person_card_matches_both_session_and_user(plugin):
+    from maiweave.core.models import RelationshipChange
+    now = plugin.now()
+    profile = plugin.anniversaries.save_profile("小满", "room", "one")
+    plugin.anniversaries.save_date(profile["id"], "相识", "solar", now.month, now.day)
+    plugin.engine.relate("room", "one", RelationshipChange(trust=1, reason="如约回来"), now)
+    with plugin.store.db:
+        for i in range(6):
+            plugin.store.put("experience", {"id": str(i), "summary": str(i), "occurred_at": now.isoformat(),
+                "session_id": "other" if i == 5 else "room", "details": {"共同经历": "two" if i == 4 else "one"}})
+    row = (await plugin.ui_editor_records("profile"))["records"][0]
+    assert [m["title"] for m in row["moments"]] == ["3", "2", "1"]
+    assert row["recent_changes"][0]["reason"] == "如约回来"
+    assert row["next_date_info"]["days_left"] == 0
+
+
+async def test_dashboard_short_walk_and_food_budget(plugin):
+    now = plugin.now().replace(hour=9, minute=0, second=0, microsecond=0)
+    plan = plugin.engine.create_plan(PlanInput(title="前往厨房", kind="travel", location="厨房",
+        start=now.isoformat(), end=(now+timedelta(minutes=1)).isoformat()), "", now)
+    with plugin.store.db:
+        plugin.store.put("plan", {**plan, "route": plugin.spatial.route("住处", "厨房")})
+    data = await plugin.ui_dashboard()
+    assert next(p for p in data["timeline"] if p["id"] == plan["id"])["short_move"]
+    assert data["spending_room"] == plugin.engine.wallet.spending_room(now, [])
+
+
+def test_share_card_separates_notices_and_cooldown(plugin):
+    now = plugin.now()
+    plugin.config.proactive.session_ids = ["private"]
+    with plugin.store.db:
+        for i in range(2):
+            at = (now - timedelta(minutes=1-i)).isoformat()
+            plugin.store.put("share_receipt", {"id": str(i), "session": "private", "created": at,
+                "sent_at": at,"sent_text": ["上次的小兔子织好了","约好的提醒"][i],
+                "outcome": "实际已发送", "notice": bool(i), "plan_promise": bool(i)})
+    row = plugin.living.share_summary(now)[0]
+    assert row["share_mood"]["sent_text"] == "上次的小兔子织好了"
+    assert row["last_counted"] == (now-timedelta(minutes=1)).isoformat()
+    assert row["last_sent"] == now.isoformat()

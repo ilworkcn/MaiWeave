@@ -1030,7 +1030,9 @@ class Living:
             times = self.receipts.sent_times(session, now.tzinfo)
             history = sorted([r for r in [*self.share_decisions, *store.all("share_receipt")] if r["session"] in {session, "全部"}], key=lambda r: self.receipts.time(r["created"], now.tzinfo), reverse=True)
             latest = next((r for r in history if r["session"] in {session, "全部"}), {})
-            share = next((r for r in history if r["session"] == session and r.get("sent_at") and r.get("expectation")), {})
+            share = max((r for r in history if r["session"] == session and r.get("sent_at")
+                         and r.get("mode") != "群聊接话" and not r.get("notice") and not r.get("plan_promise")),
+                        key=lambda r: self.receipts.time(r["sent_at"], now.tzinfo), default={})
             pending = []
             for item in store.all("thread"):
                 end = self.engine.time(item.get("expires_at") or item["due_at"]) + (timedelta() if item.get("expires_at") else timedelta(days=1))
@@ -1046,12 +1048,14 @@ class Living:
                     at = max(at, max(times) + timedelta(minutes=cfg.cooldown_minutes))
                 pending.append({"title": ("想问问 · " if item.get("care_user") else "") + item["title"], "next_at": at.isoformat(), "expires_at": end.isoformat(), "status": "等待发送回执" if waiting else "等待判断"})
             result.append({"session": session, "sent": sum(t.date() == now.date() for t in times), "limit": cfg.daily_limit,
-                           "share_mood": {k: share[k] for k in ("topic", "expectation", "feeling") if k in share},
+                           "share_mood": {k: share[k] for k in ("topic", "expectation", "feeling", "sent_at", "sent_text",
+                               "share_reason", "followup", "response", "observed_at") if k in share},
+                           "last_counted": max(times).isoformat() if times else "",
                            "pending": sorted(pending, key=lambda r: r["next_at"]),
                            "last_at": latest.get("created", ""), "last_outcome": latest.get("outcome", ""),
                            "last_sent": max((r["sent_at"] for r in history if r.get("sent_at") and r["session"] == session
                                              and r.get("mode") != "群聊接话"), key=lambda t: self.receipts.time(t, now.tzinfo), default=""),
-                           "last": latest.get("delivery") or latest.get("reason") or "等待首次判断"})
+                           "last": latest.get("delivery") or latest.get("reason") or latest.get("share_reason") or latest.get("outcome") or "等待首次判断"})
         return result
 
     async def share_recipient(self, session, topic):

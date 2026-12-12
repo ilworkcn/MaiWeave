@@ -35,6 +35,11 @@ progress{accent-color:var(--accent);width:100%;height:9px}
 #shelfCards button[aria-pressed=true]{background:color-mix(in srgb,var(--accent) 12%,var(--card));color:inherit;border-color:var(--accent)}
 #bookNotes blockquote{border-left:3px solid var(--accent);margin:8px 0;padding:8px 12px;background:color-mix(in srgb,var(--accent) 8%,transparent)}
 #bookNotes p,#bookNotes blockquote{white-space:pre-wrap;overflow-wrap:anywhere}
+#profileOverview{border:1px solid var(--line,var(--maibot-border));border-radius:12px;background:color-mix(in srgb,var(--accent) 6%,var(--card));padding:14px;margin:12px 0;overflow-wrap:anywhere}
+#profileOverview h3,#profileOverview h4{margin:6px 0;font-size:14px}#profileOverview p{font-size:13px;margin:5px 0}
+#profileOverview time{font-size:12px;color:var(--muted);margin-right:8px}
+#profileOverview .scores{gap:14px}#profileOverview .scores label{min-width:60px;font-size:13px}
+#unsaved{background:color-mix(in srgb,#dc9236 22%,var(--card))}
 </style></head>
 <body class="maibot-page">
 <template id="editorTemplate">
@@ -69,7 +74,7 @@ progress{accent-color:var(--accent);width:100%;height:9px}
 </section>
 <div class="toolbar"><select id="category" class="maibot-select" style="width:auto"></select><input id="query" class="maibot-input" placeholder="搜索标题、姓名或记录内容"><button id="search" class="maibot-button">查找</button><button id="new" class="maibot-button">新建</button></div>
 <p id="status" role="status" aria-live="polite"></p>
-<main class="workspace"><section class="panel"><h2 id="count">记录</h2><div id="records"></div><div id="recordPages" class="actions"></div></section><section class="panel"><h2 id="formTitle">编辑内容</h2><div id="form"><section id="personLink" hidden><label>选择 MaiBot 人物画像（必选）</label><div class="toolbar"><input id="personKeyword" class="maibot-input" placeholder="搜索姓名、昵称或人物 ID"><button id="personSearch" type="button" class="maibot-button">搜索人物</button></div><select id="personChoice" class="maibot-select"><option value="">请选择人物画像</option></select><p id="personHint" class="maibot-muted">沿用「原生记忆连接」配置，选择长期记忆中对应的人物。</p><pre id="personPreview"></pre><label>画像人工补充<textarea id="personOverride" class="maibot-input" placeholder="填写要补充到 MaiBot 人物画像的信息"></textarea></label><button id="personSave" class="maibot-button" type="button">保存到原生画像</button><p class="maibot-muted">在下方选择此人的交流与提醒聊天流，填写生活备注。开启主动交流后，这个聊天流同时接收主动消息与纪念日提醒。</p><button id="openDates" type="button" class="maibot-button">管理此人的生日与纪念日</button></section><div id="fields" class="fields"></div><div class="actions"><button id="save" class="maibot-button maibot-button-primary" type="button">保存</button><button id="cancelPlan" class="maibot-button" type="button" hidden>取消日程</button><button id="deletePlan" class="maibot-button" type="button" hidden>删除已取消日程</button><button id="remove" class="maibot-button" type="button">删除</button></div></div><pre id="details" class="maibot-muted"></pre></section></main>
+<main class="workspace"><section class="panel"><h2 id="count">记录</h2><div id="records"></div><div id="recordPages" class="actions"></div></section><section class="panel"><h2 id="formTitle">编辑内容</h2><span class="tag" id="unsaved" hidden>有未保存的修改</span><section id="profileOverview" hidden></section><div id="form"><section id="personLink" hidden><label>选择 MaiBot 人物画像（必选）</label><div class="toolbar"><input id="personKeyword" class="maibot-input" placeholder="搜索姓名、昵称或人物 ID"><button id="personSearch" type="button" class="maibot-button">搜索人物</button></div><select id="personChoice" class="maibot-select"><option value="">请选择人物画像</option></select><p id="personHint" class="maibot-muted">沿用「原生记忆连接」配置，选择长期记忆中对应的人物。</p><pre id="personPreview"></pre><label>画像人工补充<textarea id="personOverride" class="maibot-input" placeholder="填写要补充到 MaiBot 人物画像的信息"></textarea></label><button id="personSave" class="maibot-button" type="button">保存到原生画像</button><p class="maibot-muted">在下方选择此人的交流与提醒聊天流，填写生活备注。开启主动交流后，这个聊天流同时接收主动消息与纪念日提醒。</p><button id="openDates" type="button" class="maibot-button">管理此人的生日与纪念日</button></section><div id="fields" class="fields"></div><div class="actions"><button id="save" class="maibot-button maibot-button-primary" type="button">保存</button><button id="cancelPlan" class="maibot-button" type="button" hidden>取消日程</button><button id="deletePlan" class="maibot-button" type="button" hidden>删除已取消日程</button><button id="remove" class="maibot-button" type="button">删除</button></div></div><pre id="details" class="maibot-muted"></pre></section></main>
 <aside id="saveProgress" hidden aria-label="操作进度"><header><strong>资料保存进度</strong><button id="closeSaveProgress" class="maibot-button" type="button">收起</button></header><p id="saveStage" role="status" aria-live="polite"></p><progress id="saveActivity" aria-label="正在处理资料"></progress><small id="saveElapsed"></small></aside>
 </template>
 <div id="editorView"></div>
@@ -133,10 +138,58 @@ function readable(value){
 }
 function message(text){$('status').textContent=text}
 function labelFor(row){return row.person ? `${row.person} · ${row.title}` : row.name||row.title||row.summary||`${row.origin} → ${row.destination}`}
+let baseline='',overrideBase='';
+function formState(){
+ return JSON.stringify([$('personChoice').value,...[...$('fields').querySelectorAll('input,select,textarea')].map(el=>
+  el.multiple?[...el.selectedOptions].map(o=>o.value):el.type==='checkbox'?el.checked:el.value)]);
+}
+function dirty(){
+ const changed=!!baseline&&(baseline!==formState()||overrideBase!==$('personOverride').value);
+ $('unsaved').hidden=!changed;
+ return changed;
+}
+function canLeave(){
+ return !dirty()||confirmPublication('有修改还没保存，放弃这些修改并继续？');
+}
+$('form').addEventListener('input',dirty);
+$('form').addEventListener('change',dirty);
+function profileOverview(row){
+ const box=$('profileOverview');
+ box.replaceChildren();box.hidden=!row?.interaction;
+ if(box.hidden)return;
+ function add(tag,text,parent=box,cls=''){
+  const el=document.createElement(tag);el.textContent=text;el.className=cls;parent.append(el);return el;
+ }
+ const level=row.effective_intimacy??row.intimacy??0;
+ const head=add('h3',row.name+'　');
+ const intimacy=['普通','熟悉','亲近','亲密'][level];
+ add('span',row.relationship&&row.relationship!=='普通关系'?row.relationship+' · '+intimacy:intimacy,head,'tag').dataset.level=level;
+ add('span',row.intimacy_mode==='manual'?'手动设置':'自动判断',head,'tag');
+ const date=row.next_date_info;
+ if(date)add('p',date.title+' · '+date.next_date+' · '+(date.days_left?date.days_left+' 天后':'今天'));
+ const scores=add('div','',box,'scores');
+ for(const [k,title] of [['familiarity','熟悉'],['trust','信任'],['closeness','亲近']]){
+  const value=row.interaction[k],label=add('label',title+' '+Math.round(value),scores);
+  const bar=add('progress','',label);bar.max=100;bar.value=value;
+ }
+ if(row.recent_changes?.length)add('h4','最近的变化');
+ for(const change of row.recent_changes||[]){
+  const line=add('p','');add('time',change.at.slice(5,10),line);
+  for(const [key,name] of [['familiarity','熟悉'],['trust','信任'],['closeness','亲近']]){
+   const n=change[key];if(n)add('span',name+' '+(n>0?'+':'')+n,line,'tag');
+  }
+  line.append(change.reason);
+ }
+ if(row.moments?.length)add('h4','一起经历过');
+ for(const moment of row.moments||[]){
+  const line=add('p','');add('time',moment.date.slice(5),line);line.append(moment.title);
+ }
+}
 async function edit(row){
+ profileOverview(category==='profile'?row:null);
  $('personSearch').disabled=!data.memory_enabled;
  $('personHint').textContent=data.memory_enabled?'搜索并选择 MaiBot 已有的人物画像。':'请在插件配置的「交流与记忆」中开启原生记忆连接。';
- selected=row;$('personLink').hidden=category!=='profile';$('personChoice').replaceChildren(new Option('请选择人物画像',''));if(row?.person_id)$('personChoice').add(new Option(`${row.name} · ${row.person_id}`,row.person_id));$('personChoice').value=row?.person_id||'';$('personPreview').textContent='';$('personOverride').value='';$('personSave').disabled=true;const schema=schemas[category];$('fields').replaceChildren();$('formTitle').textContent=row?`编辑${schema.label}`:schema.editOnly?`选择要编辑的${schema.label}`:`新建${schema.label}`;
+ selected=row;$('personChoice').dataset.loaded='';$('personLink').hidden=category!=='profile';$('personChoice').replaceChildren(new Option('请选择人物画像',''));if(row?.person_id)$('personChoice').add(new Option(`${row.name} · ${row.person_id}`,row.person_id));$('personChoice').value=row?.person_id||'';$('personPreview').textContent='';$('personOverride').value='';$('personSave').disabled=true;const schema=schemas[category];$('fields').replaceChildren();$('formTitle').textContent=row?`编辑${schema.label}`:schema.editOnly?`选择要编辑的${schema.label}`:`新建${schema.label}`;
  for(const [name,label,type,initial,source] of schema.fields){
   const wrapper=document.createElement('label');wrapper.textContent=['pay','fare'].includes(name)?label+'（'+data.currency_name+'）':label;if(type==='textarea')wrapper.className='wide';
   let value=row?.[source||name]??initial;if(name==='anchor_date'&&!value)value=data.today;
@@ -159,7 +212,7 @@ async function edit(row){
    for(const option of input.options){
     const day=document.createElement('button');day.type='button';day.className='maibot-button';day.textContent=option.text;
     day.setAttribute('aria-pressed',option.selected);
-    day.onclick=()=>{option.selected=!option.selected;day.setAttribute('aria-pressed',option.selected)};
+    day.onclick=()=>{option.selected=!option.selected;dirty();day.setAttribute('aria-pressed',option.selected)};
     week.append(day);
    }
    wrapper.append(week);
@@ -179,14 +232,6 @@ async function edit(row){
  }
  if(category==='profile'){
   const hint=document.createElement('p');hint.className='maibot-muted wide';$('fields').append(hint);
-  if(row?.interaction){
-   const scores=document.createElement('div');scores.className='scores wide';
-   for(const [k,title] of [['familiarity','熟悉'],['trust','信任'],['closeness','亲近']]){
-    const label=document.createElement('label'),bar=document.createElement('progress');bar.max=100;bar.value=row.interaction[k];
-    label.textContent=title+' '+Math.round(bar.value);label.append(bar);scores.append(label);
-   }
-   $('fields').append(scores);
-  }
   const update=()=>{const auto=$('field_intimacy_mode').value==='auto';$('field_intimacy').disabled=auto;$('field_relationship').disabled=auto;hint.textContent=auto?'亲密等级和关系状态由模型根据画像与互动判断，保存后显示结果。':'选择亲密等级和关系状态，保存后使用你的设置。'};
   $('field_intimacy_mode').onchange=update;update();$('openDates').disabled=!row;$('openDates').textContent=row?'管理'+row.name+'的生日与纪念日':'保存个人资料后添加生日与纪念日';
  }
@@ -198,13 +243,14 @@ async function edit(row){
  if(category==='experience'){$('keepExperience').disabled=!row||Boolean(row.keep);$('releaseExperience').disabled=!row||!row.keep;$('details').textContent+=(row?'\n保留方式：'+(row.keep?'长期保留':row.importance>=7?'重要经历长期保留':'按数据保留规则'):'')}
  if(row){const key={plan:'plan',routine:'rule',experience:'record',thread:'thread',place:'place',route:'route'}[category];if(key)viewSelection[key]=row;}
  if($('pageDetails'))drawView($('pageDetails'));
+ baseline=formState();overrideBase='';dirty();
  if(category==='profile'&&row?.person_id&&data.memory_enabled)await loadPerson();
 }
 async function refresh(keepId=''){
  for(const tab of document.querySelectorAll('button[data-category]'))tab.setAttribute('aria-pressed',tab.dataset.category===category);
  data=await maibot.query('records',{category,query:$('query').value,page:editorPage,record_id:keepId});
  editorPage=data.pagination.page;
- renderPager($('recordPages'),data.pagination,async page=>{editorPage=page;await refresh()});$('records').replaceChildren();$('count').textContent=`${schemas[category].label} · ${data.total} 条`;
+ renderPager($('recordPages'),data.pagination,async page=>{if(!await canLeave())return;editorPage=page;await refresh()});$('records').replaceChildren();$('count').textContent=`${schemas[category].label} · ${data.total} 条`;
  for(const row of data.records){const button=document.createElement('button');button.type='button';button.className='maibot-button record';button.dataset.id=row.id;const title=document.createElement('span');title.className='record-title';title.textContent=labelFor(row);button.append(title);
  const hint=document.createElement('small');hint.textContent=category==='plan'?`${({scheduled:'未开始',active:'进行中',paused:'已暂停',blocked:'需要调整',awaiting_confirmation:'等待确认',cancelled:'已取消'})[row.status]} · ${row.start.replace('T',' ').slice(0,16)}`:row.next_date?`${row.calendar_label} ${row.date_label} · ${row.next_date}`:category==='profile'?`${row.relationship||'普通关系'} · ${['普通','熟悉','亲近','亲密'][row.effective_intimacy??row.intimacy??0]} · ${row.relationship_reason||'按当前设置'}`:row.session_id||row.description||row.id;if(row.next_date||category==='profile'||category==='plan'){
   const badge=document.createElement('span');badge.className='tag';
@@ -216,8 +262,8 @@ async function refresh(keepId=''){
   if(category==='profile')badge.dataset.level=row.effective_intimacy??row.intimacy??0;
   if(category==='plan')badge.dataset.state=row.status;
   button.append(badge);
- }button.append(hint);button.onclick=()=>run(()=>edit(row));$('records').append(button)}
- if(!data.records.length){const p=document.createElement('p');p.className='empty';p.textContent='这里还没有记录，可以先新建一条。';$('records').append(p)}
+ }button.append(hint);button.onclick=()=>run(async()=>{if(await canLeave())await edit(row)});$('records').append(button)}
+ if(!data.records.length){const p=document.createElement('p');p.className='empty';p.textContent=$('query').value?'没找到匹配的记录，换个关键词试试。':schemas[category].editOnly&&category!=='plan'?'这里还没有记录。':'这里还没有记录，点击「新建」开始。';$('records').append(p)}
  await edit(data.records.find(row=>row.id===keepId)||null);
 }
 async function run(work){message('处理中…');try{await work();if($('status').textContent==='处理中…')message('已加载')}catch(error){message(error.message)}}
@@ -231,7 +277,7 @@ $('save').onclick=()=>run(async()=>{
  if(category==='plan'&&Object.keys(args).length===1){message('内容与当前记录一致');return}
  $('save').disabled=true;try{const saved=['profile','anniversary'].includes(category)?await reviewed(schema.save,args):await maibot.action(schema.save,args);if(!saved)return;$('query').value='';editorPage=1;await refresh(saved.id||selected?.id||'');if(pageMeta.view)await renderView();message('已保存')}finally{$('save').disabled=false}
  });
-$('cancelPlan').onclick=()=>run(async()=>{const id=selected.id;await maibot.action('view_operate',{plan_id:id,action:'cancel'});await refresh(id);await renderView();message('日程已取消')});
+$('cancelPlan').onclick=()=>run(async()=>{const id=selected.id;if(!await confirmPublication('取消「'+selected.title+'」这次日程？'+(dirty()?'未保存的修改会丢失。':'')))return;await maibot.action('view_operate',{plan_id:id,action:'cancel'});await refresh(id);await renderView();message('日程已取消')});
 $('deletePlan').onclick=()=>run(async()=>{if(!await confirmPublication('删除这条已取消的日程？已保存的经历、阅读笔记和日记继续保留。'))return;await maibot.action('view_operate',{plan_id:selected.id,action:'delete'});viewSelection={};await refresh();await renderView();message('日程记录已删除')});
 $('remove').onclick=()=>run(async()=>{
  const schema=schemas[category],args={[schema.id]:selected.id};
@@ -241,10 +287,11 @@ $('remove').onclick=()=>run(async()=>{
   if(!result.deleted){message(result.reason);return}
   viewSelection={};await refresh();await renderView();message('地点已删除');return;
  }
+ if(!await confirmPublication('删除这条'+schema.label+'记录？'))return;
  const removed=await reviewed(schema.remove,args);if(!removed)return;await refresh();message('已删除')
 });
-$('new').onclick=()=>run(async()=>{if(category==='plan'){const host=$('pageDetails');host.open=true;for(const box of host.querySelectorAll('details'))if(box.querySelector('summary')?.textContent==='新增安排'||box.querySelector('summary')?.textContent==='日程操作与历史')box.open=true;host.querySelector('[name=title]').focus();host.querySelector('[name=title]').scrollIntoView({block:'center'});message('填写新增安排后保存');return}await edit(null);message('填写后点击保存')});$('search').onclick=()=>run(async()=>{editorPage=1;await refresh();message('已更新')});
-$('category').onchange=()=>run(async()=>{category=$('category').value;selected=null;viewSelection={};$('query').value='';editorPage=1;await refresh();message('')});
+$('new').onclick=()=>run(async()=>{if(category==='plan'){const host=$('pageDetails');host.open=true;for(const box of host.querySelectorAll('details'))if(box.querySelector('summary')?.textContent==='新增安排'||box.querySelector('summary')?.textContent==='日程操作与历史')box.open=true;host.querySelector('[name=title]').focus();host.querySelector('[name=title]').scrollIntoView({block:'center'});message('填写新增安排后保存');return}if(!await canLeave())return;await edit(null);message('填写后点击保存')});$('search').onclick=()=>run(async()=>{if(!await canLeave())return;editorPage=1;await refresh();message('已更新')});
+$('category').onchange=()=>run(async()=>{if(!await canLeave()){$('category').value=category;return}category=$('category').value;selected=null;viewSelection={};$('query').value='';editorPage=1;await refresh();message('')});
 let people=[];
 $('personSearch').onclick=()=>run(async()=>{
  const result=await maibot.query('people',{query:$('personKeyword').value});people=result.items;
@@ -254,12 +301,16 @@ $('personSearch').onclick=()=>run(async()=>{
  $('personChoice').value=previous;message(`找到 ${people.length} 位人物，请选择对应的人物`);
 });
 async function loadPerson(){
- const id=$('personChoice').value;$('personSave').disabled=true;
- if(!id){$('personPreview').textContent='';$('personOverride').value='';return}
- const person=await maibot.query('person',{person_id:id});$('personPreview').textContent=person.profile_text||'当前画像内容为空';$('personOverride').value=person.override_text;$('personSave').disabled=false;
+ const id=$('personChoice').value;$('personChoice').dataset.loaded=id;$('personSave').disabled=true;
+ if(!id){$('personPreview').textContent='';$('personOverride').value=overrideBase='';dirty();return}
+ const person=await maibot.query('person',{person_id:id});if(id!==$('personChoice').value)return;$('personPreview').textContent=person.profile_text||'当前画像内容为空';$('personOverride').value=overrideBase=person.override_text||'';dirty();$('personSave').disabled=false;
 }
-$('personChoice').onchange=()=>run(async()=>{await loadPerson();message('已读取原生人物画像')});
-$('personSave').onclick=()=>run(async()=>{const saved=await reviewed('edit_person',{person_id:$('personChoice').value,text:$('personOverride').value});if(saved)message('已保存到 MaiBot 原生人物画像')});
+$('personChoice').onchange=()=>run(async()=>{
+ if(overrideBase!==$('personOverride').value&&!await confirmPublication('原生画像的补充内容还没保存，放弃修改并切换人物？')){
+  $('personChoice').value=$('personChoice').dataset.loaded||'';dirty();return;
+ }
+ await loadPerson();message('已读取原生人物画像')});
+$('personSave').onclick=()=>run(async()=>{const saved=await reviewed('edit_person',{person_id:$('personChoice').value,text:$('personOverride').value});if(saved){overrideBase=$('personOverride').value;dirty();message('已保存到 MaiBot 原生人物画像')}});
 
 $('closeSaveProgress').onclick=()=>{$('saveProgress').hidden=true};
 async function reviewed(action,payload){
@@ -400,7 +451,7 @@ async function renderDiaryPublication(dialog,row){
 function drawView(host){
  if(host.contains($('saveProgress')))host.after($('saveProgress'));
  const opened=new Set([...host.querySelectorAll('details[open]')].map(x=>x.querySelector('summary')?.textContent));
- host.replaceChildren();const heading=document.createElement('summary');heading.textContent=pageMeta.categories.length?'历史记录与更多操作':'记录与操作';host.append(heading);const refreshButton=document.createElement('button');refreshButton.className='maibot-button';refreshButton.textContent='刷新页面记录';refreshButton.onclick=()=>run(async()=>{if(pageMeta.categories.length)await refresh(selected?.id);await renderView();message('已更新')});host.append(refreshButton);
+ host.replaceChildren();const heading=document.createElement('summary');heading.textContent=pageMeta.categories.length?'历史记录与更多操作':'记录与操作';host.append(heading);const refreshButton=document.createElement('button');refreshButton.className='maibot-button';refreshButton.textContent='刷新页面记录';refreshButton.onclick=()=>run(async()=>{if(!await canLeave())return;if(pageMeta.categories.length)await refresh(selected?.id);await renderView();message('已更新')});host.append(refreshButton);
 
  function draw(item,parent){
   if(item.when&&!condition(item.when))return;
@@ -436,6 +487,8 @@ function drawView(host){
    }
    button.onclick=()=>run(async()=>{const binding=pageMeta.view.actions[item.action],args={};
     for(const key of Object.keys(binding.parameters||{})){const value=binding.arguments?.[key]?valueOf(binding.arguments[key]):viewInputs[key];if(value!==undefined&&value!==null)args[key]=value}
+    if(pageMeta.categories.length&&!await canLeave())return;
+    if(binding.api==='ui_plan_action'&&args.action==='cancel'&&!await confirmPublication('确认取消这次日程？'))return;
     if(binding.api==='ui_sync_record'){const result=await reviewed('sync',args);if(!result)return;viewSelection={};await refresh();await renderView();const current=[...document.querySelectorAll('button')].find(b=>b.textContent===item.label);current.after($('saveProgress'));$('saveProgress').scrollIntoView({block:'nearest'});return}
     await tracked(button,item.label,async show=>{if(binding.api==='ui_research'&&!args.query?.trim()&&!args.url?.trim())throw new Error('请填写检索词或网页地址');if(binding.api==='ui_plan_action'&&args.action==='delete'&&!await confirmPublication('删除这条已取消的日程记录？'))return '已保留记录';const result=await maibot.action('view_'+item.action,args);const outcome=await waitOperation(result,show);viewSelection={};if(pageMeta.categories.length)await refresh();await renderView();return outcome});
    });parent.append(button);return;
@@ -456,7 +509,7 @@ function drawView(host){
      tr.tabIndex=0;tr.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();tr.click()}};
      const selected=viewSelection[item.selection];tr.setAttribute('aria-selected',String(selected===row||!!row.id&&selected?.id===row.id));
     }
-    tr.onclick=()=>run(async()=>{if(item.selection)viewSelection[item.selection]=row;const target={plan:'plan',rule:'routine',record:'experience',thread:'thread',place:'place',route:'route'}[item.selection];if(target&&pageMeta.categories.includes(target)){category=target;$('category').value=target;$('query').value='';await refresh(row.id)}if(item.selection)viewSelection[item.selection]=row;drawView(host);
+    tr.onclick=()=>run(async()=>{const target={plan:'plan',rule:'routine',record:'experience',thread:'thread',place:'place',route:'route'}[item.selection];if(target&&pageMeta.categories.includes(target)){if(!await canLeave())return;category=target;$('category').value=target;$('query').value='';await refresh(row.id)}if(item.selection)viewSelection[item.selection]=row;drawView(host);
      if(item.detail)await showDetail(findDialog(pageMeta.view.content,item.detail),row)
     });
    }wrap.append(table);parent.append(wrap);
@@ -497,15 +550,15 @@ async function watchCityPlaces(){
  let result=await showCityPlaces();
  if(result.status!=='搜索中')return;
  do{await new Promise(resolve=>setTimeout(resolve,1500));result=await showCityPlaces()}while(result.status==='搜索中');
- await refresh(selected?.id);if(pageMeta.view)await renderView();
+ if(!dirty()){await refresh(selected?.id);if(pageMeta.view)await renderView()}
 }
 async function findCityPlaces(){
  await tracked($('findCityPlaces'),'地点搜索进度',async show=>{
   const result=await maibot.action('discover_places',{activity:$('cityActivity').value,force:$('forceCityPlaces').checked});
-  const outcome=await waitOperation(result,show);await showCityPlaces();await refresh(selected?.id);if(pageMeta.view)await renderView();return outcome;
+  const outcome=await waitOperation(result,show);await showCityPlaces();if(!dirty()){await refresh(selected?.id);if(pageMeta.view)await renderView()}return outcome;
  });
 }
-$('openDates').onclick=()=>run(async()=>{const id=selected.id;category='anniversary';$('category').value=category;$('query').value='';editorPage=1;await refresh();$('field_profile_id').value=id;message('已选择人物，填写生日或纪念日后保存')});
+$('openDates').onclick=()=>run(async()=>{if(!await canLeave())return;const id=selected.id;category='anniversary';$('category').value=category;$('query').value='';editorPage=1;await refresh();$('field_profile_id').value=id;baseline=formState();message('已选择人物，填写生日或纪念日后保存')});
 $('checkMemory').onclick=()=>run(checkMemory);
 $('findCityPlaces').onclick=()=>run(findCityPlaces);
 $('manualPlace').onclick=()=>maibot.navigate('space');
@@ -630,16 +683,16 @@ async function showRetention(){
  $('retentionCounts').replaceChildren(table);$('cleanup').disabled=data.total===0;return data;
 }
 $('previewCleanup').onclick=()=>run(showRetention);
-$('cleanup').onclick=()=>tracked($('cleanup'),'清理旧记录',async()=>{const result=await maibot.action('cleanup');await showRetention();await refresh();await renderView();return '清理完成，共清理 '+result.removed+' 项'});
-for(const [id,keep] of [['keepExperience',true],['releaseExperience',false]])$(id).onclick=()=>run(async()=>{if(!selected)throw new Error('请先选中一条经历');await maibot.action('keep_experience',{experience_id:selected.id,keep});await refresh(selected.id);await showRetention();message(keep?'所选经历已设为长期保留':'所选经历已恢复按规则保留')});
-const nav=document.createElement('nav');nav.className='page-nav';nav.setAttribute('aria-label','生活页面');for(const [id,title] of [["overview", "此刻生活"], ["schedule", "日程与作息"], ["anniversaries", "人物与纪念日"], ["records", "经历与记忆"], ["continuity", "成长与接续"], ["books", "书架与阅读"], ["diary", "日记与梦境"], ["world", "天气与见闻"], ["space", "地点与移动"], ["usage", "模型用量"], ["character", "角色与图片"]]){const button=document.createElement('button');button.className='maibot-button';button.textContent=title;if(id===maibot.page.id){button.setAttribute('aria-current','page');button.disabled=true}else button.onclick=()=>maibot.navigate(id);nav.append(button)}document.querySelector('header').after(nav);
+$('cleanup').onclick=async()=>{if(!await canLeave()||!await confirmPublication('按预览清理旧记录？清理后无法撤销。'))return;await tracked($('cleanup'),'清理旧记录',async()=>{const result=await maibot.action('cleanup');await showRetention();await refresh();await renderView();return '清理完成，共清理 '+result.removed+' 项'})};
+for(const [id,keep] of [['keepExperience',true],['releaseExperience',false]])$(id).onclick=()=>run(async()=>{if(!selected)throw new Error('请先选中一条经历');if(!await canLeave())return;await maibot.action('keep_experience',{experience_id:selected.id,keep});await refresh(selected.id);await showRetention();message(keep?'所选经历已设为长期保留':'所选经历已恢复按规则保留')});
+const nav=document.createElement('nav');nav.className='page-nav';nav.setAttribute('aria-label','生活页面');for(const [id,title] of [["overview", "此刻生活"], ["schedule", "日程与作息"], ["anniversaries", "人物与纪念日"], ["records", "经历与记忆"], ["continuity", "成长与接续"], ["books", "书架与阅读"], ["diary", "日记与梦境"], ["world", "天气与见闻"], ["space", "地点与移动"], ["usage", "模型用量"], ["character", "角色与图片"]]){const button=document.createElement('button');button.className='maibot-button';button.textContent=title;if(id===maibot.page.id){button.setAttribute('aria-current','page');button.disabled=true}else button.onclick=async()=>{if(await canLeave())maibot.navigate(id)};nav.append(button)}document.querySelector('header').after(nav);
 if(maibot.page.id==='records'){$('retentionPanel').hidden=false;await showRetention().catch(error=>{$('retentionStatus').textContent='读取失败：'+error.message});}
 const pageMeta=PAGE_METADATA[maibot.page.id];
 $('heading').textContent=pageMeta.title;$('intro').textContent='选中记录即可修改。固定选项可以直接选择，资料冲突会在保存前提示。';
 for(const key of pageMeta.categories)$('category').add(new Option(schemas[key].label,key));
 if(maibot.page.id==='anniversaries'){
  const tabs=document.createElement('div');tabs.className='toolbar';
- for(const key of pageMeta.categories){const button=document.createElement('button');button.className='maibot-button';button.dataset.category=key;button.textContent=schemas[key].label;button.onclick=()=>run(async()=>{category=key;$('category').value=key;$('query').value='';editorPage=1;await refresh()});tabs.append(button)}
+ for(const key of pageMeta.categories){const button=document.createElement('button');button.className='maibot-button';button.dataset.category=key;button.textContent=schemas[key].label;button.onclick=()=>run(async()=>{if(!await canLeave())return;category=key;$('category').value=key;$('query').value='';editorPage=1;await refresh()});tabs.append(button)}
  $('category').hidden=true;document.querySelector('.toolbar').before(tabs);
 } 
 if(maibot.page.id==='books'){$('bookPanel').hidden=false;await showBooks();setInterval(()=>showBooks().catch(e=>{$('bookStatus').textContent=e.message}),15000)}
