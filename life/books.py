@@ -256,14 +256,14 @@ class Books:
             self.engine.store.put("runtime", {"id": "current_book", "book_id": book_id})
         return book
 
-    def chapters(self, book_id, page=0):
+    def chapters(self, book_id, page=0, *, page_size=20):
         book = self.engine.store.get("book", book_id)
         chapters = json.loads((self.directory / (book_id + ".json")).read_text("utf-8"))
         directory = directory_sections(chapters)
-        page = min(max(0, page), (len(chapters) - 1) // 20)
+        page = min(max(0, page), max(0, len(chapters) - 1) // page_size)
         return {"book_id": book_id, "chapter": book["chapter"], "total": len(chapters), "page": page,
                 "items": [{"index": i, "title": c["title"], "preview": c["text"][:300], "directory": i in directory}
-                          for i, c in enumerate(chapters) if page * 20 <= i < (page + 1) * 20]}
+                          for i, c in enumerate(chapters) if page * page_size <= i < (page + 1) * page_size]}
 
     def navigate(self, action, book_id, chapter, spatial, now, session="", user_id=None):
         """换读使用当前阅读窗口；跳章保留笔记，并记录新的正文起点。"""

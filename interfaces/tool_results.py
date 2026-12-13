@@ -62,6 +62,38 @@ def bounded(value):
     return result
 
 
+def book_page(result, page_size, *, key="items"):
+    """先缩短预览，保留整页条目、章节序号与书籍编号。"""
+    total = result.get("total", result.get("total_books"))
+    if (result["page"] + 1) * page_size < total:
+        result["next_page"] = result["page"] + 1
+    for length in (180, 100, 60, 30, 12):
+        if size(result) <= LIMIT:
+            break
+        for row in result[key]:
+            for name, value in row.items():
+                if name not in {"id", "book_id"} and isinstance(value, str) and len(value) > length:
+                    row[name] = value[:length] + "…"
+    return result
+
+
+def web_excerpt(record, offset):
+    """正文按原文位置续读，给来源、时间和 JSON 转义预留空间。"""
+    text = record["content"]
+    offset = min(max(offset, 0), len(text))
+    result = {**record, "title": (record.get("title") or "")[:160], "offset": offset, "total": len(text)}
+    end = min(offset + 1800, len(text))
+    result.update(content=text[offset:end], next_offset=end)
+    if size({**result, "content": ""}) > LIMIT - 200:
+        result["url"] = record["url"][:240] + "…"
+    while size(result) > LIMIT and end > offset:
+        end = offset + (end - offset) // 2
+        result.update(content=text[offset:end], next_offset=end)
+    if end == len(text):
+        result.pop("next_offset")
+    return result
+
+
 def bounded_tool(function):
     @wraps(function)
     async def invoke(*args, **kwargs):

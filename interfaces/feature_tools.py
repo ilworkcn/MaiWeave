@@ -4,7 +4,7 @@ import asyncio
 
 from maibot_sdk import Tool
 
-from .tool_results import bounded_tool
+from .tool_results import book_page, bounded_tool, web_excerpt
 from ..core.models import RoutineInput, ChatArrangement
 from ..integrations.life_images import FINISH_IMAGE, SENT_IMAGE, asks_selfie
 
@@ -100,7 +100,7 @@ class FeatureTools:
         self.require_life()
         return self.chat_schedule.save(ChatArrangement.model_validate(arrangement), kwargs["stream_id"], kwargs.get("user_id", ""), self.now())
 
-    @Tool("maiweave_books", description="list按page分页查看书目，notes按book_id与page查询已读笔记；page从0开始。select选择下次读物；switch立即换读并沿用剩余时间，chapters分页查看章节，seek从chapter指定的章节读起，skip跳过当前章；chapter从0开始。用户要求换书或跳章时调用对应操作。schedule安排阅读日程，location可指定已有地点，start留空时先出行再阅读。", parameters=parameters({
+    @Tool("maiweave_books", description="list按page分页查看书目，notes按book_id与page查询已读笔记；page从0开始。select选择下次读物；switch立即换读并沿用剩余时间，chapters每页5章，有next_page时可继续翻页，seek从chapter指定的章节读起，skip跳过当前章；chapter从0开始。用户要求换书或跳章时调用对应操作。schedule安排阅读日程，location可指定已有地点，start留空时先出行再阅读。", parameters=parameters({
         "action": {"type": "string", "enum": ["list", "notes", "select", "schedule", "switch", "chapters", "seek", "skip"]}, "book_id": {"type": "string"},
         "location": {"type": "string", "description": "阅读地点名称，留空使用当前地点"},
         "chapter": {"type": "integer", "minimum": 0},
@@ -109,15 +109,21 @@ class FeatureTools:
     @bounded_tool
     async def books_tool(self, action: str, book_id: str = "", start: str = "", minutes: int = 30, page: int = 0, location: str = "", chapter: int = 0, **kwargs):
         self.require_life()
+        page = max(0, page)
         if action == "list":
             books = [b for b in self.store.all("book") if not b.get("archived")]
-            return {"total_books": len(books), "page": max(0, page), "books": [{k: (b[k][:100] if isinstance(b[k], str) else b[k]) for k in ("id", "title", "author", "status", "chapter", "chapter_count")} for b in books[max(0,page)*5:(max(0,page)+1)*5]]}
+            keys = ("id", "title", "author", "status", "chapter", "chapter_count")
+            items = [{k: b[k][:100] if isinstance(b[k], str) else b[k] for k in keys}
+                     for b in books[page * 5:(page + 1) * 5]]
+            return book_page({"total_books": len(books), "page": page, "books": items}, 5, key="books")
         if action == "notes":
             rows = [n for n in self.store.all("book_note") if n["status"] == "已完成" and (not book_id or n["book_id"] == book_id)]
             rows.sort(key=lambda n: n["finished_at"], reverse=True)
-            return {"total": len(rows), "page": max(0, page), "items": [{k: n[k][:500] for k in ("book_id", "book_title", "chapter_title", "summary", "thoughts", "quote", "question")} for n in rows[max(0,page)*2:(max(0,page)+1)*2]]}
+            keys = ("book_id", "book_title", "chapter_title", "summary", "thoughts", "quote", "question")
+            items = [{k: n[k][:500] for k in keys} for n in rows[page * 2:(page + 1) * 2]]
+            return book_page({"total": len(rows), "page": page, "items": items}, 2)
         if action == "chapters":
-            return self.books.chapters(book_id, page)
+            return book_page(self.books.chapters(book_id, page, page_size=5), 5)
         if action in {"switch", "seek", "skip"}:
             return self.books.navigate(action, book_id, chapter, self.spatial, self.now(), kwargs["stream_id"], kwargs.get("user_id", ""))
         if action == "select":
@@ -160,12 +166,12 @@ class FeatureTools:
             return self.continuity.resolve_thread(record_id, session, now)
         raise ValueError("未知生活接续操作")
 
-    @Tool("maiweave_world", description="查询真实天气和外部资料。status 查看已有数据；weather 刷新天气；search 使用 MaiBot 联网搜索；read 读取网页。外部资料带有来源与采集时间，供了解环境和讨论话题使用；工具操作按当前对话的需求执行。", parameters=parameters({
+    @Tool("maiweave_world", description="查询真实天气和外部资料。status 查看已有数据；weather 刷新天气；search 使用 MaiBot 联网搜索；read 读取网页，返回 next_offset 时可用原 url 和该 offset 续读。外部资料带有来源与采集时间，供了解环境和讨论话题使用；工具操作按当前对话的需求执行。", parameters=parameters({
         "action": {"type": "string", "enum": ["status", "weather", "search", "read"]},
-        "query": {"type": "string"}, "url": {"type": "string"},
+        "query": {"type": "string"}, "url": {"type": "string"}, "offset": {"type": "integer", "minimum": 0},
     }, ["action"]))
     @bounded_tool
-    async def world_tool(self, action: str, query: str = "", url: str = "", **kwargs):
+    async def world_tool(self, action: str, query: str = "", url: str = "", offset: int = 0, **kwargs):
         self.require_life()
         if action == "status":
             return {**self.world.context(self.now()), "discoveries": self.world.discoveries(kwargs.get("stream_id", ""), query)}
@@ -174,7 +180,7 @@ class FeatureTools:
         if action == "search":
             return await self.world.search(query, self.now())
         if action == "read":
-            return await self.world.read(url, self.now())
+            return web_excerpt(await self.world.read(url, self.now()), offset)
         raise ValueError("未知外部世界操作")
 
     @Tool("maiweave_routine", description="管理每天、每周或每月的重复日程。save 提供完整规则；rule_id 为空表示创建，否则修改整条规则。skip 跳过指定日期，cancel 停止今后重复。周一为0，周日为6。", parameters=parameters({

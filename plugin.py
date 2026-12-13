@@ -298,7 +298,13 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
             await self.run_background("身份与日程", self.initialize_occupation)
         while True:
             if self.config.life.enabled:
-                await self.tick()
+                try:
+                    self.last_errors.pop("生活循环", None)
+                    await self.tick()
+                except Exception as error:
+                    self.last_errors["生活循环"] = str(error)
+                    self.last_error = f"生活循环：{error}"
+                    self.ctx.logger.exception("本轮生活调度失败，下轮继续")
             await asyncio.sleep(self.config.life.tick_seconds)
 
     async def initialize_occupation(self, now):

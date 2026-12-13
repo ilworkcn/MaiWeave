@@ -65,7 +65,7 @@ class Store:
               AND (json_extract(data,'$.details.群聊') IS NOT NULL)=?
               AND (json_extract(data,'$.details.共同经历')=? OR (? AND json_extract(data,'$.details.群聊')='全群')
                    OR (?='' AND NOT ?))
-            ORDER BY json_extract(data,'$.occurred_at') DESC, rowid DESC
+            ORDER BY COALESCE(json_extract(data,'$.replayed_at'), json_extract(data,'$.occurred_at')) DESC, rowid DESC
         """, (session, group, str(user), group, str(user), group))
 
     def count(self, category: str) -> int:

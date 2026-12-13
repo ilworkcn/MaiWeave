@@ -195,7 +195,7 @@ class Greetings:
             return None
         messages = await query(self.living.ctx, "Messages", filters={"session_id": session, "is_command": False},
                                                 order_by="-timestamp", limit=30)
-        recent = [m for m in messages if timedelta() <= now - self.engine.time(m["timestamp"]) <= timedelta(hours=36)]
+        recent = [m for m in messages or [] if timedelta() <= now - self.engine.time(m["timestamp"]) <= timedelta(hours=36)]
         if group:
             if not any((m.get("is_mentioned") or m.get("is_at"))
                        and now - self.engine.time(m["timestamp"]) <= timedelta(minutes=30) for m in recent):

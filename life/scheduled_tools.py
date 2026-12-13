@@ -143,7 +143,11 @@ class ScheduledTools:
         for call_id, name in row["calls"].items():
             if name in {"tool_search", "stop", "wait"}:
                 continue
-            record = await query(self.p.ctx, "ToolRecord", filters={"session_id": row["session"], "tool_id": call_id}, single_result=True)
+            try:
+                record = await query(self.p.ctx, "ToolRecord", filters={"session_id": row["session"], "tool_id": call_id}, single_result=True)
+            except (RuntimeError, OSError, TimeoutError) as error:
+                self.p.ctx.logger.warning("到点办事回执查询失败，下轮继续核对：%s", error)
+                return
             if not record or record["tool_name"] != name:
                 break
             data = json.loads(record["tool_data"])

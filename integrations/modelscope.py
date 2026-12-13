@@ -52,6 +52,21 @@ class ModelScopeJob:
                           headers={"Content-Type": "application/json", "X-ModelScope-Async-Mode": "true"})
         try:
             result = self.request(request, timeout)
+        except HTTPError as error:
+            # 已拒绝的提交可交给外层重试；网关中断时任务可能已经创建。
+            try:
+                with error:
+                    detail = error.read(4096).decode("utf-8", "replace").lower()
+            except (OSError, IncompleteRead) as interrupted:
+                raise ValueError("魔搭提交响应中断，未确认任务提交，请先查看任务记录") from interrupted
+            if any(word in detail for word in ("insufficient_quota", "insufficient_balance", "quota_exceeded",
+                                                "余额不足", "额度不足", "配额已用尽")):
+                raise ValueError(f"魔搭提交任务返回 HTTP {error.code}，请检查余额和可用额度") from error
+            rejected = error.code == 503 and any(
+                word in detail for word in ("queue_full", "queue is full", "队列已满", "未受理"))
+            if "task_id" not in detail and (error.code == 429 or rejected):
+                raise ConnectionError(f"魔搭提交任务受限（HTTP {error.code}）") from error
+            raise ValueError(f"魔搭提交返回 HTTP {error.code}，未确认任务提交，请先查看任务记录") from error
         except (OSError, json.JSONDecodeError) as error:
             raise ValueError(f"魔搭未确认任务提交，请先查看任务记录：{error}") from error
         task = result.get("task_id")

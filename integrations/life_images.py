@@ -472,7 +472,7 @@ class LifeImages:
         scene = "对方想看你的自拍，你正要拍一张。" if selfie else "你正在准备对方想看的那张图。"
         text = await short_reply(self.ctx, session, scene + "应一声，让对方稍等一会儿。")
         if text and self.turn_notes.get(session) == note:
-            await self.ctx.send.text(text, session, storage_message=True, sync_to_maisaka_history=True)
+            await send_details(self.ctx, text, session)
 
     async def follow_picture(self, session, request_id, result):
         """只在原私聊仍等着这张图时接一句，复用图片的投递回执。"""
