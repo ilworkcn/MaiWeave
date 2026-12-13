@@ -121,7 +121,7 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
             ("sleep", "life", "日常作息", "关闭作息可全天候交流；开启后按 24 小时制安排睡眠。", ["schedule_enabled", "nap_quiet", "sleep_skip_private_planner", "sleep_skip_group_planner", "sleep_hour", "wake_hour"]),
             ("sleep_defer", "life", "睡前聊天", "聊得晚了，麦麦会慢慢犯困，起床时间照旧。", ["sleep_defer_enabled", "sleep_defer_minutes", "sleep_defer_decay_minutes", "sleep_defer_notify"]),
             ("wake", "life", "睡眠唤醒", "设置私聊唤醒概率、唤醒词语和醒来后留给聊天的时间。", ["wake_enabled", "private_wake_probability", "wake_minutes", "wake_keywords"]),
-            ("economy", "life", "经济设置", "设置麦麦的存款、货币和每月账单。", ["opening_balance", "currency_name", "monthly_rent", "monthly_utilities", "rent_day"]),
+            ("economy", "life", "经济设置", "设置麦麦的存款、货币和每月账单。", ["opening_balance", "currency_name", "monthly_allowance", "monthly_rent", "monthly_utilities", "rent_day"]),
             ("planning", "life", "更新与规划", "设置生活推进和自主规划的检查间隔。", ["tick_seconds", "planning_interval_minutes"]),
             ("weather", "world", "实时天气", "填写城市，查看当地天气和预报。", ["weather_enabled", "weather_provider", "weather_api_key", "city", "country_code"]),
             ("explore", "world", "自主见闻", "安排时间了解感兴趣的事，再把发现带回生活。", ["explore_enabled", "explore_topics", "explore_daily_limit", "explore_interval_minutes"]),
@@ -225,7 +225,8 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
         wallet.currency_name = self.config.life.currency_name.strip()
         if wallet.account()["opening"] != self.config.life.opening_balance and not self.store.count("payment"):
             wallet.set_opening(self.config.life.opening_balance)
-        wallet.configure_rent(self.config.life.monthly_rent, self.config.life.rent_day, self.now(), self.config.life.monthly_utilities)
+        wallet.configure_rent(self.config.life.monthly_rent, self.config.life.rent_day, self.now(),
+                              self.config.life.monthly_utilities, self.config.life.monthly_allowance)
         self.retention = Retention(self.store, self.config, self.ctx.paths.data_dir)
         self.spatial = Spatial(self.engine)
         self.world = World(self.engine, self.ctx, self.config)
@@ -351,6 +352,9 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
                 self.jobs.add(task)
                 task.add_done_callback(self.jobs.discard)
         self.last_error = "；".join(f"{name}：{error}" for name, error in self.last_errors.items())
+        self.record_state(now)
+
+    def record_state(self, now):
         state = self.engine.state()
         key = now.strftime("%Y-%m-%dT%H:") + f"{now.minute // 10 * 10:02d}"
         with self.store.db:
@@ -771,11 +775,16 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
         if kind != "private":
             raise ValueError("请在私聊里处理虚拟钱包")
         now = self.now()
+        gift = self.living.receipts.incoming.get((session, user), {}).get("gift")
+        if gift and action == "give":
+            return {"status": "零花钱已入账", "amount": gift, "currency_name": wallet.currency_name}
+        if gift and action != "list":
+            raise ValueError(f"这条消息的零花钱已入账 {gift}{wallet.currency_name}，无需重复办理")
         if request_id.startswith("通勤:"):
             self.spatial.reconcile(now)
         if action == "list":
             return {"payments": wallet.recent_payments(session, user), "commutes": wallet.commute_requests(session, user, now)[:3], "currency_name": wallet.currency_name, "balance": wallet.account()["balance"], "requests": [
-                r for r in self.store.all("money_request") if r["session"] == session and r["user"] == user][-5:]}
+                r for r in wallet.request_summaries() if r["session"] == session and r["user"] == user][-5:]}
         result = wallet.respond(request_id, session, user, action, now, amount)
         if request_id.startswith("通勤:") and action in {"lend", "give"}:
             self.spatial.reconcile(now)
@@ -1022,8 +1031,14 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
                         and (says_goodnight(text) or re.search(r"我(?:先|要|准备|去)?睡了|准备睡觉|困了.{0,6}睡|明天见", text))):
                     self.chat_context.pending_goodnight[session] = observed_at
                 if self.chat_context.kinds[session] == "private" and text and not text.startswith("/"):
+                    receipt_id = message.get("message_id") or message.get("timestamp") or message.get("received_at")
+                    gift = self.engine.wallet.pocket_money(session, user, text, receipt_id, observed_at)
+                    if gift:
+                        self.spatial.reconcile(observed_at)
                     received = await self.living.receipts.receive_private(session, user, text, observed_at,
                         self.config.proactive.enabled and not self.living.quiet_sleep(observed_at, session))
+                    if gift:
+                        received["gift"] = gift
                 else:
                     received = self.living.receipts.receive(session, user, text, observed_at)
                 self.presence.receive(message["session_id"], message.get("message_info", {}).get("user_info", {}).get("user_id", ""),

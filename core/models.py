@@ -147,6 +147,8 @@ class LifeState(BaseModel):
     mood: float = 0
     stress: float = 10
     sleep_debt: float = 0
+    cycle_seconds: float = 0
+    sleep_seconds: float = 0
     location: str = ""
     updated_at: str
 

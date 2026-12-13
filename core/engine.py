@@ -468,14 +468,25 @@ class LifeEngine:
         return state
 
     def _evolve(self, state: dict, hours: float, kind: str):
+        # 按实际经过的完整 24 小时结算，午睡和夜间睡眠共用一个周期。
+        remaining = round(hours * 3600, 6)
+        elapsed, slept = state.get("cycle_seconds", 0), state.get("sleep_seconds", 0)
+        while remaining > 0:
+            step = min(remaining, 86400 - elapsed)
+            elapsed = round(elapsed + step, 6)
+            remaining = round(remaining - step, 6)
+            if kind == "sleep":
+                slept = round(slept + step, 6)
+            if elapsed >= 86400:
+                state["sleep_debt"] = bounded(state["sleep_debt"] + 7 - slept / 3600, 0, 24)
+                elapsed = slept = 0
+        state.update(cycle_seconds=elapsed, sleep_seconds=slept)
         if kind == "sleep":
-            state["sleep_debt"] = bounded(state["sleep_debt"] - hours, 0, 24)
             rested = 100 - 2 * state["sleep_debt"]
             state["energy"] = bounded(state["energy"] + 10 * hours, high=max(state["energy"], rested))
         else:
             drain = {"work": 5, "study": 6, "travel": 6}.get(kind, 3)
             state["energy"] = bounded(state["energy"] + (self.REST_RECOVERY if kind == "rest" else -drain) * hours)
-            state["sleep_debt"] = bounded(state["sleep_debt"] + hours / 2, 0, 24)
         state["hunger"] = bounded(state["hunger"] + (2 if kind == "sleep" else self.AWAKE_HUNGER) * hours)
         state["mood"] = round(state["mood"] * (0.94 ** hours), 3)
         stress_rate = {"work": 1.5, "study": 3}.get(kind, -2)

@@ -142,7 +142,7 @@ async def test_working_week(plugin, monkeypatch, sleep_hours, situation):
         assert evenings[5]["energy"] > evenings[4]["energy"]
         assert mornings[-1]["stress"] == 0
     else:
-        assert [s["sleep_debt"] for s in mornings] == [3, 6, 9, 12, 15, 18, 18]
+        assert [s["sleep_debt"] for s in mornings] == [1, 2, 3, 4, 5, 6, 7]
         assert mornings[4]["energy"] < mornings[0]["energy"]
 
 

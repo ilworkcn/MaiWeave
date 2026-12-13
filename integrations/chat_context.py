@@ -304,8 +304,17 @@ class ChatContext:
             if private:
                 ledger["余额"] = engine.wallet.account()["balance"]
             add("已入账收支", ledger, True)
-        if private:
-            requests = [r for r in store.all("money_request") if r["session"] == session
+        if (private and chatting and session not in self.proactive_turns
+                and response.get("gift") and response["text"] == incoming.strip()):
+            gift = f"这次的{response['gift']}{engine.wallet.currency_name}是对方送的零花钱，已经收下，和之前的借款分开。"
+            if reply:
+                note = "\n" + gift + "直接收下，按你的性格回应这份心意，无需再问是否要还。别承诺还钱，也别提旧账。"
+                closing += note
+                budget -= len(note)
+            else:
+                add("收到零花钱", gift + "不用还，直接回应，无需再调用钱包。", True)
+        elif private:
+            requests = [r for r in engine.wallet.request_summaries() if r["session"] == session
                         and r["user"] == self.speakers.get(session)]
             if any(w in text for w in ("车费", "路费", "坐车的钱")):
                 offers = engine.wallet.commute_requests(session, self.speakers.get(session), now)
@@ -313,7 +322,9 @@ class ChatContext:
                     add("通勤车费", {**select_fields(offers[0], ("id", "title", "amount", "departure")),
                                     "工具": "maiweave_wallet", "说明": "出发前明确借出用 lend，超过出发时间先改班。"}, True)
             if requests and any(w in text for w in ("借", "钱", "还款", "给你", "送你", "工资", "元", engine.wallet.currency_name)):
-                add("虚拟钱包", {"货币名称": engine.wallet.currency_name, "余额": engine.wallet.account()["balance"], "最近借款":
+                owed = sum(r["owed"] for r in requests if r["status"] == "借入")
+                add("虚拟钱包", {"货币名称": engine.wallet.currency_name, "余额": engine.wallet.account()["balance"],
+                    "目前合计欠对方": owed, "说明": "合计已包含全部未还借款，别再累加聊天里的旧金额。", "最近借款":
                     select_fields(requests[-1], ("id", "title", "amount", "status", "owed")), "工具": "maiweave_wallet"}, True)
         def rows(category):
             return [r for r in store.all(category) if engine.visible(r, session)]

@@ -351,6 +351,20 @@ class WebUI:
         self.start_job("确认资料修改", self.reviews.decide(review_id, accept))
         return {"review_id": review_id}
 
+    @API("ui_restore_state", description="恢复生活状态或单独清除睡眠债")
+    async def ui_restore_state(self, scope: str) -> dict:
+        if scope not in {"sleep", "all"}:
+            raise ValueError("请选择清除睡眠债或恢复状态")
+        now = self.now()
+        state = self.engine.advance(now)
+        state.update(sleep_debt=0, cycle_seconds=0, sleep_seconds=0)
+        if scope == "all":
+            state.update(energy=100, hunger=20, stress=0, mood=0)
+        with self.store.db:
+            self.store.put("state", state)
+        self.record_state(now)
+        return {"restored": scope}
+
     @API("ui_save_layout", description="记住生活地图布局和管理页分类")
     async def ui_save_layout(self, page: str, choice: str) -> dict:
         options = {"overview": ("compact", "full"), "schedule": ("plan", "routine"),
@@ -1096,7 +1110,7 @@ class WebUI:
     def wallet_summary(self):
         month = self.now().strftime("%Y-%m")
         amounts = [r["amount"] for r in self.store.all("payment") if r["at"].startswith(month)]
-        loans = sorted(self.store.all("money_request"), key=lambda r: bool(r.get("owed")))[-10:]
+        loans = sorted(self.engine.wallet.request_summaries(), key=lambda r: bool(r.get("owed")))[-10:]
         names = {(p["session_id"], p["user_id"]): p["name"] for p in self.store.all("profile") if p.get("user_id")}
         for loan in loans:
             loan["lender"] = names.get((loan["session"], loan["user"]), "")

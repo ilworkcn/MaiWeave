@@ -66,6 +66,26 @@
         }
       },
       "actions": {
+        "restore_state": {
+          "api": "ui_restore_state",
+          "version": "1",
+          "parameters": {"scope": {"type": "string", "required": true}}
+        },
+        "edit_place": {
+          "api": "ui_save_place",
+          "version": "1",
+          "parameters": {
+            "place_id": {"type": "string", "required": true},
+            "name": {"type": "string", "required": true},
+            "description": {"type": "string", "required": true},
+            "outdoor": {"type": "boolean", "required": true}
+          }
+        },
+        "delete_place": {
+          "api": "ui_delete_place",
+          "version": "1",
+          "parameters": {"place_id": {"type": "string", "required": true}}
+        },
         "layout": {
           "api": "ui_save_layout",
           "version": "1",
