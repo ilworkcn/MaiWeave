@@ -18,6 +18,7 @@ from zoneinfo import ZoneInfo
 from pydantic import BaseModel, Field
 from .usage import generate
 from .comfy import ComfyJob, PROTOCOL, parse_workflow
+from .modelscope import ModelScopeJob, PROTOCOL as MODELSCOPE
 from .chat_context import select_fields
 from ..core.image_retention import ImageRetention
 
@@ -415,6 +416,7 @@ class DiaryImages:
         row = self.editable(category, day)
         config = self.config.diary
         comfy = config.image_reference_protocol == PROTOCOL
+        modelscope = config.image_reference_protocol == MODELSCOPE
         if comfy and not config.image_base_url.strip():
             raise ValueError("请填写 ComfyUI 服务根地址")
         if not comfy and not all(value.strip() for value in (config.image_base_url, config.image_api_key, config.image_model)):
@@ -475,6 +477,8 @@ class DiaryImages:
                     raise ValueError("请在角色与图片页面上传参考图，或填写图片直链")
                 full_prompt += "\n人物外貌以参考图为准，包括脸部、发型、发色和眼睛；文字角色卡补充参考图未体现的细节。动作、场景和构图按本次画面描述，穿着采用本次画面描述和环境安排。"
             usage["task"] = self.request_endpoint(bool(reference)).lstrip("/")
+            job = None
+            limit = self.config.retention.image_max_mb * 1024 * 1024
             if comfy:
                 workflow = self.store.find("image_settings", "reference" if reference else "text")
                 if not workflow:
@@ -483,7 +487,15 @@ class DiaryImages:
                 graph = workflow["graph"]
                 if config.image_negative_prompt.strip() and "{{negative_prompt}}" not in json.dumps(graph):
                     full_prompt += "\n负面提示词（画面中避免）：" + config.image_negative_prompt.strip()
-                job = ComfyJob(config, graph, full_prompt, self.config.retention.image_max_mb * 1024 * 1024)
+                job = ComfyJob(config, graph, full_prompt, limit)
+            elif modelscope:
+                def progress(message):
+                    if row["image_progress"] != message:
+                        row["image_progress"] = message
+                        self.put(category, row)
+
+                job = ModelScopeJob(config, full_prompt, limit, progress)
+            if job:
                 png = await asyncio.to_thread(self.reference_png, reference) if reference else None
             if category == "image_test":
                 row.update(trial_prompt=full_prompt, trial_reference=bool(reference))
@@ -492,11 +504,12 @@ class DiaryImages:
                 row["image_attempts"] = usage["attempts"] = attempt + 1
                 self.put(category, row)
                 try:
-                    if comfy:
+                    if job:
                         try:
                             data, tokens = await job.run(png, self.request_timeout)
-                        except (URLError, OSError) as error:
-                            raise RetryableImageError(f"ComfyUI 服务暂时不可用：{error}") from error
+                        except OSError as error:
+                            service = "魔搭" if modelscope else "ComfyUI"
+                            raise RetryableImageError(f"{service} 服务暂时不可用：{error}") from error
                     else:
                         data, tokens = await asyncio.to_thread(self.request, full_prompt, reference) if reference else await asyncio.to_thread(self.request, full_prompt)
                     break
@@ -507,7 +520,7 @@ class DiaryImages:
                     self.put(category, row)
                     self.ctx.logger.warning("图片生成请求失败，%s 秒后重试（%s/%s）：%s", self.retry_delay, attempt + 1, retry_count, error)
                     await asyncio.sleep(self.retry_delay)
-            if len(data) > self.config.retention.image_max_mb * 1024 * 1024:
+            if len(data) > limit:
                 raise ValueError("生成的图片超过配图容量上限，请调整容量设置")
             if data.startswith(b"\x89PNG\r\n\x1a\n"):
                 mime, extension = "image/png", "png"

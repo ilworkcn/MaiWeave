@@ -67,7 +67,7 @@
   <a href="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/life-image-chat.png"><img src="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/life-image-chat.png" width="620" alt="分享猫咪蛋包饭和围着紫色围巾的手工兔子"></a>
 </p>
 
-出门裹暖一点，回家轻松一点。室外 **-4.3℃**，她在公园穿上羽绒服、戴好围巾手套；回到温暖的厨房，沿用同一张参考图换上米白色毛衣。支持 OpenAI 兼容、Gemini、DashScope、Unsloth 和 **ComfyUI 原生工作流**。[查看图片与角色卡说明 →](docs/使用手册.md#聊天里看看麦麦做了什么)
+出门裹暖一点，回家轻松一点。室外 **-4.3℃**，她在公园穿上羽绒服、戴好围巾手套；回到温暖的厨房，沿用同一张参考图换上米白色毛衣。支持 OpenAI 兼容、Gemini、DashScope、Unsloth、[ModelScope 魔搭](docs/配置指南.md#接入-modelscope-魔搭) 和 **ComfyUI 原生工作流**。[查看图片与角色卡说明 →](docs/使用手册.md#聊天里看看麦麦做了什么)
 
 <table>
   <tr>
