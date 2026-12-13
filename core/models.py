@@ -147,6 +147,8 @@ class LifeState(BaseModel):
     mood: float = 0
     stress: float = 10
     sleep_debt: float = 0
+    cycle_seconds: float = 0
+    sleep_seconds: float = 0
     location: str = ""
     updated_at: str
 
@@ -218,11 +220,13 @@ class PhotoPromise(BaseModel):
 
 
 class PrivateMoment(BaseModel):
-    kind: Literal["关心", "回应", "共同经历", "共同笑点"]
+    kind: Literal["关心", "回应", "共同经历", "共同笑点", "群聊反馈"]
     index: int
     title: str = Field(max_length=60)
     due_at: str = ""
     reply_index: int = 0
+    keywords: list[str] = Field(default_factory=list, max_length=4)
+    group_wide: bool = False
 
 
 class ChatArrangements(BaseModel, extra="forbid"):

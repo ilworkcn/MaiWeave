@@ -351,6 +351,23 @@ class WebUI:
         self.start_job("确认资料修改", self.reviews.decide(review_id, accept))
         return {"review_id": review_id}
 
+    @API("ui_restore_state", description="恢复生活状态或单独清除睡眠债")
+    async def ui_restore_state(self, scope: str) -> dict:
+        if scope not in {"sleep", "all"}:
+            raise ValueError("请选择清除睡眠债或恢复状态")
+        now = self.now()
+        state = self.engine.advance(now)
+        state.update(sleep_debt=0, cycle_seconds=0, sleep_seconds=0)
+        with self.store.db:
+            if scope == "all":
+                state.update(energy=100, hunger=20, stress=0, mood=0)
+                for effect in self.store.all("effect"):
+                    if effect["status"] == "active" and self.engine.time(effect["started_at"]) <= now:
+                        self.store.put("effect", {**effect, "status": "resolved"})
+            self.store.put("state", state)
+        self.record_state(now)
+        return {"restored": scope}
+
     @API("ui_save_layout", description="记住生活地图布局和管理页分类")
     async def ui_save_layout(self, page: str, choice: str) -> dict:
         options = {"overview": ("compact", "full"), "schedule": ("plan", "routine"),
@@ -572,7 +589,7 @@ class WebUI:
         share_settings = {"enabled": cfg.enabled and self.config.life.enabled, "mode": cfg.mode, "hours": f"{cfg.start_hour:02}:00—{cfg.end_hour:02}:00" if cfg.start_hour != cfg.end_hour else "全天",
                           "interval": cfg.cooldown_minutes, "retry": cfg.retry_minutes,
                           "next_check": (display_time(self.next_share_check.isoformat()) if self.next_share_check and self.next_share_check > now else "下一轮生活更新时")
-                              if cfg.enabled and self.config.life.enabled else "主动交流已关闭" if not cfg.enabled else "生活引擎已关闭"}
+                              if cfg.enabled and self.config.life.enabled else "主动交流已关闭" if not cfg.enabled else "生活与情感引擎已关闭"}
         current = self.engine.current(now)
         plans = self.store.all("plan", omit=('changes',))
         choices = sorted((p for p in plans if p.get("autonomous") and not p.get("activity_id")
@@ -600,7 +617,7 @@ class WebUI:
                 "planning_latest": (f"{latest['at']} · {latest['title']} · {latest['source']} · "
                                     f"{latest['place']} · {latest['minutes']} 分钟" if latest else "暂无自主安排"),
                 "planning_reason": latest["reason"] if latest else "等待首次安排",
-                "planning_status": self.planning_status if self.config.life.enabled else "生活引擎已关闭",
+                "planning_status": self.planning_status if self.config.life.enabled else "生活与情感引擎已关闭",
                 "planning_failure": failure["message"] if failure else "暂无失败记录",
                 "planning_history": decisions,
                 "share_status": f"已启用 · {self.config.proactive.mode}" if self.config.proactive.enabled else "已关闭",
@@ -1096,7 +1113,7 @@ class WebUI:
     def wallet_summary(self):
         month = self.now().strftime("%Y-%m")
         amounts = [r["amount"] for r in self.store.all("payment") if r["at"].startswith(month)]
-        loans = sorted(self.store.all("money_request"), key=lambda r: bool(r.get("owed")))[-10:]
+        loans = sorted(self.engine.wallet.request_summaries(), key=lambda r: bool(r.get("owed")))[-10:]
         names = {(p["session_id"], p["user_id"]): p["name"] for p in self.store.all("profile") if p.get("user_id")}
         for loan in loans:
             loan["lender"] = names.get((loan["session"], loan["user"]), "")
@@ -1108,7 +1125,7 @@ class WebUI:
                 "food_notes": self.engine.wallet.pantry_notes(),
                 "month_flow": {"income": sum(a for a in amounts if a > 0), "spent": -sum(a for a in amounts if a < 0)},
                 "shared_moments": [{"title": r["summary"], "at": r["occurred_at"][:10],
-                                    "name": names.get((r["session_id"], r["details"]["共同经历"]), "私聊")}
+                                    "name": names.get((r["session_id"], r["details"]["共同经历"]), "群聊" if r["details"].get("群聊") else "私聊")}
                                    for r in self.store.shared_moments()],
                 "payments": self.store.page("payment", size=20, time_field="at")["items"],
                 "loans": loans}

@@ -11,6 +11,7 @@ from uuid import uuid4
 from collections import deque
 from datetime import datetime, timedelta
 
+from ..integrations.host import query, send_details
 from ..config import MaiWeaveConfig
 from ..core.engine import LifeEngine
 from ..core.models import SHARE_REPLY_PAUSE, ActivityChoice, PlanInput
@@ -176,7 +177,11 @@ class Living:
         if not row or not row.get("farewell_calls"):
             return
         for call_id, name in row["farewell_calls"].items():
-            result = await self.ctx.db.get("ToolRecord", filters={"session_id": row["farewell_session"], "tool_id": call_id}, single_result=True)
+            try:
+                result = await query(self.ctx, "ToolRecord", filters={"session_id": row["farewell_session"], "tool_id": call_id}, single_result=True)
+            except (RuntimeError, OSError, TimeoutError) as error:
+                self.ctx.logger.warning("道别回执查询失败，下轮继续核对：%s", error)
+                return
             if not result or result.get("tool_name") != name:
                 return
         current = self.farewell(now)
@@ -976,10 +981,9 @@ class Living:
             pool.remove(event)
         if candidates and close and user and self.config.context.people:
             store = self.engine.store
-            jokes = [r for r in store.shared_moments(session, store.moment_window, user=user)
-                     if r["details"].get("共同笑点")]
             for i, item in enumerate(candidates):
-                related = matching_moments(jokes, item["summary"] + " " + (item.get("share_point") or ""), jokes=True)
+                related = matching_moments(store, session, user, item["summary"] + " " + (item.get("share_point") or ""),
+                                           now, jokes=True, only_jokes=True)
                 if related:
                     candidates[i] = {**item, "_joke": related[0]["summary"][:60]}
         return candidates
@@ -1529,7 +1533,7 @@ class Living:
                     if (receipt.get("sent_at") and config.mode == "主动表达" and not only_picture(thread["context"])
                             and not any(r.get("photo_intro") for r in previous)):
                         caption = await short_reply(self.ctx, session, f"刚发了约好的照片，画面是{event['summary'][:160]}。随口说说其中一个细节。")
-                        if caption and await self.ctx.send.text(caption, session, storage_message=True, sync_to_maisaka_history=True):
+                        if caption and (await send_details(self.ctx, caption, session))["sent"]:
                             with engine.store.db:
                                 engine.store.put("share_receipt", {**engine.store.get("share_receipt", receipt["id"]), "sent_text": caption})
                     return

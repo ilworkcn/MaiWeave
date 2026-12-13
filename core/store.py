@@ -44,6 +44,30 @@ class Store:
             (*args, limit))
         return [json.loads(row[0]) for row in rows]
 
+    def recent_life(self, session):
+        """日常背景与聊天共同经历分开取，避免大量旧梗占满最近的生活。"""
+        rows = self.db.execute("""
+            SELECT data FROM records WHERE category='experience'
+              AND json_extract(data,'$.session_id') IN ('',?)
+              AND json_extract(data,'$.details.共同经历') IS NULL
+            ORDER BY json_extract(data,'$.occurred_at') DESC, rowid DESC LIMIT 12
+        """, (session,))
+        return [json.loads(row[0]) for row in rows]
+
+    def moment_titles(self, session, user, group):
+        """只读当前会话的检索字段。群内个人片段限定发言人，全群共同参与的才共享。"""
+        return self.db.execute("""
+            SELECT id, json_extract(data,'$.summary'), json_extract(data,'$.details.关联词'),
+                   json_extract(data,'$.details.共同笑点'), json_extract(data,'$.details.共同经历'),
+                   json_extract(data,'$.importance'), json_extract(data,'$.replayed_at')
+            FROM records WHERE category='experience' AND json_extract(data,'$.session_id')=?
+              AND json_extract(data,'$.details.共同经历') IS NOT NULL
+              AND (json_extract(data,'$.details.群聊') IS NOT NULL)=?
+              AND (json_extract(data,'$.details.共同经历')=? OR (? AND json_extract(data,'$.details.群聊')='全群')
+                   OR (?='' AND NOT ?))
+            ORDER BY COALESCE(json_extract(data,'$.replayed_at'), json_extract(data,'$.occurred_at')) DESC, rowid DESC
+        """, (session, group, str(user), group, str(user), group))
+
     def count(self, category: str) -> int:
         return self.db.execute("SELECT count(*) FROM records WHERE category=?", (category,)).fetchone()[0]
 

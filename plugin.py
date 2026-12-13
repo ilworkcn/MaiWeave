@@ -14,6 +14,7 @@ from time import monotonic
 
 from maibot_sdk import API, HomeCard, HookHandler, MaiBotPlugin, Tool, ConfigWidget, ConfigWidgetState
 
+from .integrations.host import send_details
 from .config import MaiWeaveConfig
 from .core.engine import LifeEngine, public_plan, read_life_status
 from .life.greetings import says_goodnight
@@ -38,6 +39,7 @@ from .interfaces.webui import WebUI
 from .life.continuity import Continuity
 from .life.anniversaries import Anniversaries
 from .interfaces.review import Reviews
+from .interfaces.tool_results import bounded, query_life
 
 
 def text_field(description: str) -> dict:
@@ -52,9 +54,9 @@ def operation(function):
             return {"success": False, "message": "MaiWeave 已停用"}
         try:
             self.engine.advance(self.now())
-            return {"success": True, "content": await function(self, *args, **kwargs)}
+            return {"success": True, "content": bounded(await function(self, *args, **kwargs))}
         except ValueError as error:
-            return {"success": False, "message": str(error)}
+            return {"success": False, "message": bounded(str(error))}
     return invoke
 
 
@@ -121,7 +123,7 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
             ("sleep", "life", "日常作息", "关闭作息可全天候交流；开启后按 24 小时制安排睡眠。", ["schedule_enabled", "nap_quiet", "sleep_skip_private_planner", "sleep_skip_group_planner", "sleep_hour", "wake_hour"]),
             ("sleep_defer", "life", "睡前聊天", "聊得晚了，麦麦会慢慢犯困，起床时间照旧。", ["sleep_defer_enabled", "sleep_defer_minutes", "sleep_defer_decay_minutes", "sleep_defer_notify"]),
             ("wake", "life", "睡眠唤醒", "设置私聊唤醒概率、唤醒词语和醒来后留给聊天的时间。", ["wake_enabled", "private_wake_probability", "wake_minutes", "wake_keywords"]),
-            ("economy", "life", "经济设置", "设置麦麦的存款、货币和每月账单。", ["opening_balance", "currency_name", "monthly_rent", "monthly_utilities", "rent_day"]),
+            ("economy", "life", "经济设置", "设置麦麦的存款、货币和每月账单。", ["opening_balance", "currency_name", "monthly_allowance", "monthly_rent", "monthly_utilities", "rent_day"]),
             ("planning", "life", "更新与规划", "设置生活推进和自主规划的检查间隔。", ["tick_seconds", "planning_interval_minutes"]),
             ("weather", "world", "实时天气", "填写城市，查看当地天气和预报。", ["weather_enabled", "weather_provider", "weather_api_key", "city", "country_code"]),
             ("explore", "world", "自主见闻", "安排时间了解感兴趣的事，再把发现带回生活。", ["explore_enabled", "explore_topics", "explore_daily_limit", "explore_interval_minutes"]),
@@ -225,7 +227,8 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
         wallet.currency_name = self.config.life.currency_name.strip()
         if wallet.account()["opening"] != self.config.life.opening_balance and not self.store.count("payment"):
             wallet.set_opening(self.config.life.opening_balance)
-        wallet.configure_rent(self.config.life.monthly_rent, self.config.life.rent_day, self.now(), self.config.life.monthly_utilities)
+        wallet.configure_rent(self.config.life.monthly_rent, self.config.life.rent_day, self.now(),
+                              self.config.life.monthly_utilities, self.config.life.monthly_allowance)
         self.retention = Retention(self.store, self.config, self.ctx.paths.data_dir)
         self.spatial = Spatial(self.engine)
         self.world = World(self.engine, self.ctx, self.config)
@@ -295,7 +298,13 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
             await self.run_background("身份与日程", self.initialize_occupation)
         while True:
             if self.config.life.enabled:
-                await self.tick()
+                try:
+                    self.last_errors.pop("生活循环", None)
+                    await self.tick()
+                except Exception as error:
+                    self.last_errors["生活循环"] = str(error)
+                    self.last_error = f"生活循环：{error}"
+                    self.ctx.logger.exception("本轮生活调度失败，下轮继续")
             await asyncio.sleep(self.config.life.tick_seconds)
 
     async def initialize_occupation(self, now):
@@ -351,6 +360,9 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
                 self.jobs.add(task)
                 task.add_done_callback(self.jobs.discard)
         self.last_error = "；".join(f"{name}：{error}" for name, error in self.last_errors.items())
+        self.record_state(now)
+
+    def record_state(self, now):
         state = self.engine.state()
         key = now.strftime("%Y-%m-%dT%H:") + f"{now.minute // 10 * 10:02d}"
         with self.store.db:
@@ -428,7 +440,7 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
 
     def require_life(self):
         if not self.config.life.enabled:
-            raise ValueError("MaiWeave 已停用，请先启用生活引擎")
+            raise ValueError("MaiWeave 已停用，请先启用生活与情感引擎")
 
     def start_job(self, label, coroutine, *, job_id=None) -> dict:
         record = {"id": job_id or uuid4().hex[:12], "label": label, "status": "进行中", "error": "", "created_at": self.now().isoformat()}
@@ -612,8 +624,7 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
                 self.life_images.turn_notes[session] = (message_id, photo_text, "正在准备照片。", mode)
                 note = await short_reply(self.ctx, session, "对方问照片好了没，你还在准备，跟对方说一声。", "再等我一下呀。")
                 if any(stream == session for stream, _ in pending):
-                    delivery = await self.ctx.send.text(note, session, return_details=True,
-                        storage_message=True, sync_to_maisaka_history=True)
+                    delivery = await send_details(self.ctx, note, session)
                     mode = "进度" if delivery["sent"] else "查询"
                     self.life_images.turn_notes[session] = (message_id, photo_text, note, mode)
             if mode in {"发送", "进度"}:
@@ -771,12 +782,18 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
         if kind != "private":
             raise ValueError("请在私聊里处理虚拟钱包")
         now = self.now()
+        incoming = self.living.receipts.incoming.get((session, user), {})
+        gift = incoming.get("gift")
+        if gift and action == "give":
+            return {"status": "零花钱已入账", "amount": gift, "currency_name": wallet.currency_name}
+        if gift and action != "list":
+            raise ValueError(f"这条消息的零花钱已入账 {gift}{wallet.currency_name}，无需重复办理")
         if request_id.startswith("通勤:"):
             self.spatial.reconcile(now)
         if action == "list":
             return {"payments": wallet.recent_payments(session, user), "commutes": wallet.commute_requests(session, user, now)[:3], "currency_name": wallet.currency_name, "balance": wallet.account()["balance"], "requests": [
-                r for r in self.store.all("money_request") if r["session"] == session and r["user"] == user][-5:]}
-        result = wallet.respond(request_id, session, user, action, now, amount)
+                r for r in wallet.request_summaries() if r["session"] == session and r["user"] == user][-5:]}
+        result = wallet.respond(request_id, session, user, action, now, amount, incoming.get("transfer_id"))
         if request_id.startswith("通勤:") and action in {"lend", "give"}:
             self.spatial.reconcile(now)
         return {**result, "currency_name": wallet.currency_name}
@@ -857,27 +874,19 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
         self.engine.owned("review", review_id, kwargs["stream_id"])
         return await self.reviews.decide(review_id, accept)
 
-    @Tool("maiweave_query", description="查询角色状态、计划、生活经历、长期目标、当前用户关系或原生记忆。修改前可先查询事件 ID。", parameters=schema({
+    @Tool("maiweave_query", description="查询近况、日程、经历、进行中目标、当前用户关系或原生记忆。日程默认从今天起7天，优先未结束的安排。查指定日期请填起止时间。分页时 total 和最早、最晚开始时间覆盖全部匹配日程，统计无需翻页。列表含ID，确需详情才按ID查询，有足够信息就直接回复。", parameters=schema({
         "topic": {"type": "string", "enum": ["life", "plans", "experiences", "goals", "relationship", "memory"]},
-        "query": text_field("经历或原生记忆检索词"),
-        "start": text_field("计划查询开始时间，ISO 格式"), "end": text_field("计划查询结束时间，ISO 格式"),
+        "query": text_field("可选的日程标题或地点、经历、目标标题、记忆关键词"),
+        "start": text_field("计划查询开始时间，ISO 格式"),
+        "end": text_field("计划查询截止时间，不含该时刻。只填日期时含当天"),
+        "record_id": text_field("仅查单条 plans、experiences 或 goals 详情时填已有 ID"),
+        "offset": {"type": "integer", "minimum": 0, "description": "确需下一页时填上次的 next_offset"},
     }, ["topic"]))
     @operation
-    async def query(self, topic: str, query: str = "", start: str = "", end: str = "", **kwargs):
-        session = kwargs["stream_id"]
-        if topic == "life":
-            return self.engine.snapshot(session, self.now(), kwargs.get("user_id", ""))
-        if topic == "plans":
-            return self.engine.plans(session, start, end)
-        if topic == "experiences":
-            return self.engine.experiences(session, query)
-        if topic == "goals":
-            return [g for g in self.store.all("goal") if self.engine.visible(g, session)]
-        if topic == "relationship":
-            return self.engine.relationship(session, kwargs["user_id"])
-        if topic == "memory":
-            return await self.memory.query(query, session)
-        raise ValueError("未知查询类型")
+    async def query(self, topic: str, query: str = "", start: str = "", end: str = "",
+                    record_id: str = "", offset: int = 0, **kwargs):
+        return await query_life(self, kwargs["stream_id"], kwargs.get("user_id", ""), topic,
+                                query.strip(), start, end, record_id, offset)
 
     @Tool("maiweave_create_plan", description="为角色新增计划。start/end 必须转换为明确 ISO 日期时间。participants 填写共同参与者；共同安排结束后根据实际情况确认完成。独自的角色活动可 simulation=true。", parameters=schema({"plan": PlanInput.model_json_schema()}, ["plan"]))
     @operation
@@ -1022,8 +1031,16 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
                         and (says_goodnight(text) or re.search(r"我(?:先|要|准备|去)?睡了|准备睡觉|困了.{0,6}睡|明天见", text))):
                     self.chat_context.pending_goodnight[session] = observed_at
                 if self.chat_context.kinds[session] == "private" and text and not text.startswith("/"):
+                    receipt_id = message.get("message_id") or message.get("timestamp") or message.get("received_at")
+                    gift = self.engine.wallet.pocket_money(session, user, text, receipt_id, observed_at)
+                    if gift:
+                        self.spatial.reconcile(observed_at)
                     received = await self.living.receipts.receive_private(session, user, text, observed_at,
                         self.config.proactive.enabled and not self.living.quiet_sleep(observed_at, session))
+                    if gift:
+                        received["gift"] = gift
+                    elif receipt_id:
+                        received["transfer_id"] = str(receipt_id)
                 else:
                     received = self.living.receipts.receive(session, user, text, observed_at)
                 self.presence.receive(message["session_id"], message.get("message_info", {}).get("user_info", {}).get("user_id", ""),
@@ -1063,7 +1080,7 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
         activity = current["title"] if current and self.engine.visible(current, session) else "正在处理其他安排" if current else "空闲"
         state = self.engine.state()
         message = (
-            f"MaiWeave 0.13.7\n启用：{self.config.life.enabled}\n当前：{activity}\n"
+            f"MaiWeave 0.13.8\n启用：{self.config.life.enabled}\n当前：{activity}\n"
             f"精力：{state['energy']:.0f}；饥饿：{state['hunger']:.0f}；心情：{state['mood']:.0f}\n"
             f"聊天流：{session}\n原生记忆连接：{'已配置' if self.config.memory.enabled else '未配置'}\n"
             f"最近运行错误：{self.last_error or '无'}"
@@ -1106,7 +1123,7 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
         result = {"version": 1, "behavior": behavior, "queried_at": status["queried_at"],
                   "decision": "allow", "reason": "available", "message": "当前生活状态允许", "until": None}
         if not status["enabled"]:
-            result.update(decision="abstain", reason="disabled", message="生活引擎已关闭，由调用方安排")
+            result.update(decision="abstain", reason="disabled", message="生活与情感引擎已关闭，由调用方安排")
         elif not status["ready"]:
             result.update(decision="unknown", reason="not_ready", message="生活状态尚未就绪")
         elif behavior == "conversation":

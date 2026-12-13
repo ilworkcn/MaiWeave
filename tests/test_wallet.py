@@ -453,9 +453,17 @@ async def test_private_fare_loan_resumes_original_shift(plugin, monkeypatch, min
     await p.wallet_action("list", stream_id="private", user_id="friend")
     offer, = wallet.commute_requests("private", "friend", now)
     assert not wallet.commute_requests("other", "friend", now)
+    if can_work:
+        text = "转你2块" if minutes_before == 6 else "给你2元"
+        await p.management_message({"session_id": "private", "platform": "qq", "message_id": "fare",
+                                    "processed_plain_text": text, "message_info": {"user_info": {"user_id": "friend"}}})
+        assert wallet.account()["balance"] == 0
+        assert offer["id"] in p.chat_context.build("private", text=text)
     result = await p.wallet_action("lend", offer["id"], 2, stream_id="private", user_id="friend")
     assert result["success"] == can_work
     if can_work:
+        assert not wallet.pocket_money("private", "friend", text, "fare", now)
+        assert wallet.account()["balance"] == 2
         assert (await p.wallet_action("lend", offer["id"], 2, stream_id="private", user_id="friend"))["success"]
     now = start + timedelta(hours=1, minutes=1)
     p.engine.advance(now)
@@ -463,6 +471,26 @@ async def test_private_fare_loan_resumes_original_shift(plugin, monkeypatch, min
     assert end_shift["status"] == ("completed" if can_work else "blocked")
     assert p.engine.state()["location"] == ("花房" if can_work else "住处")
     assert [r["amount"] for r in p.store.all("payment")] == ([-60, 2, -2, 30, -2] if can_work else [-60])
+
+async def test_commute_allows_explicit_gift_then_borrow_only_the_gap(plugin):
+    p = plugin
+    now = p.now()
+    start = (now + timedelta(days=1)).date().isoformat()
+    await p.ui_save_place("花房")
+    await p.ui_save_route("住处", "花房", 5, "公交", 2)
+    wallet = p.engine.wallet
+    wallet.set_opening(0)
+    await p.ui_save_routine("花房早班", start, "09:00", 60, frequency="daily", until=start,
+                            kind="work", location="花房", session_id="private")
+    p.spatial.reconcile(now)
+    assert wallet.commute_requests("private", "friend", now)[0]["amount"] == 2
+    assert wallet.pocket_money("private", "friend", "给你1元零花钱，不用还", "gift", now) == 1
+    offer, = wallet.commute_requests("private", "friend", now)
+    assert offer["amount"] == 1
+    assert not wallet.pocket_money("private", "friend", "给你1元", "fare", now)
+    assert wallet.respond(offer["id"], "private", "friend", "lend", now, 1, "fare")["owed"] == 1
+    assert wallet.account()["balance"] == 2
+
 
 async def test_rmb_prices_and_shift_defaults(plugin):
     p = plugin
@@ -507,3 +535,89 @@ async def test_private_wallet_lists_only_visible_posted_payments(plugin):
     p.config.context.group_mode = 1
     context = p.chat_context.build("群", text="今天的收支流水呢？")
     assert "旧账房租" in context and "早餐" in context and "借车费" not in context
+
+
+async def test_monthly_allowance_restarts_and_short_month(plugin):
+    wallet = plugin.engine.wallet
+    assert plugin.get_default_config()["life"]["monthly_allowance"] == 0
+    wallet.set_opening(0)
+    at = datetime.fromisoformat("2028-01-15T10:00:00+08:00")
+    wallet.configure_rent(60, 31, at, 10, 100)
+    wallet.refresh(at)
+    assert wallet.account()["balance"] == 100
+    wallet.configure_rent(60, 31, at, 10, 0)
+    wallet.configure_rent(60, 31, at, 10, 100)
+    wallet.refresh(at.replace(day=31))
+    assert wallet.account()["balance"] == 30
+    assert not plugin.store.all("money_request")
+    later = at.replace(month=4, day=30)
+    for _ in range(2):
+        wallet = LifeEngine(plugin.store, plugin.engine.timezone, later).wallet
+        wallet.configure_rent(60, 31, later, 10, 100)
+        wallet.refresh(later)
+        assert wallet.account()["balance"] == 120
+        assert plugin.store.count("payment") == 12
+    wallet.configure_rent(0, 31, later)
+    wallet.refresh(later.replace(month=5, day=31))
+    assert wallet.account()["balance"] == 120
+
+
+async def test_gift_reduces_pending_loan_without_changing_original_notice(plugin):
+    w = plugin.engine.wallet
+    now = plugin.now()
+    w.set_opening(20)
+    w.need("购买课本", 100, "private", now)
+    notice = w.notice(w.pending(now)[0], "private", "同伴")
+    w.pocket_money("private", "同伴", "给你15元零花钱", "gift", now)
+    assert not w.current_notice({"session": "private", "record_id": notice[0]}, now)
+    result = await plugin.wallet_action("list", stream_id="private", user_id="同伴")
+    request, = result["content"]["requests"]
+    assert request["amount"] == 65
+    assert plugin.wallet_summary()["loans"][0]["amount"] == 65
+    assert not w.pocket_money("private", "同伴", "给你65元", "possible-loan", now)
+    assert w.respond(request["id"], "private", "同伴", "lend", now)["owed"] == 65
+    assert w.account()["balance"] == 100
+    plugin.chat_context.speakers["private"] = "同伴"
+    answer = plugin.chat_context.build("private", text="课本钱借给你", stage="回复")
+    assert '"目前合计欠对方":65' in answer.replace(" ", "")
+
+
+async def test_private_gift_replay_and_visibility(plugin):
+    p = plugin
+    p.config.life.schedule_enabled = False
+    p.config.proactive.enabled = False
+    w = p.engine.wallet
+    w.set_opening(10)
+    text = "给你转了500，拿去买点好吃的。"
+    msg = {"session_id": "chat-a", "platform": "qq", "message_id": "gift-a", "processed_plain_text": text,
+           "message_info": {"user_info": {"user_id": "alice"}}}
+    for _ in range(2):
+        await p.management_message(msg)
+        assert w.account()["balance"] == 510
+        assert not p.store.all("money_request")
+        for stage in ["Planner", "回复"]:
+            context = p.chat_context.build("chat-a", text=text, stage=stage)
+            assert "500虚拟元" in context
+            if stage == "回复":
+                assert context.endswith("别承诺还钱，也别提旧账。")
+                assert "500虚拟元" not in p.chat_context.build("chat-a", text=text, stage=stage, chatting=False)
+    result = await p.wallet_action("give", stream_id="chat-a", user_id="alice")
+    assert result["success"] and result["content"]["amount"] == 500
+    assert w.account()["balance"] == 510
+    assert w.recent_payments("chat-a", "alice")[0]["amount"] == 500
+    for session, user in [("", ""), ("chat-a", "other"), ("chat-b", "alice")]:
+        assert not w.recent_payments(session, user)
+    await p.management_message({**msg, "session_id": "group", "message_info": {**msg["message_info"], "group_info": {"group_id": "g"}}})
+    assert w.account()["balance"] == 510
+    await p.management_message({**msg, "message_id": "gift-b", "processed_plain_text": "给你 50 元零花钱"})
+    assert w.account()["balance"] == 560
+    assert (await p.ui_dashboard())["wallet"]["balance"] == 560
+    await p.management_message({**msg, "message_id": "gift-c", "processed_plain_text": "给你100，不用还"})
+    assert w.account()["balance"] == 660
+
+
+@pytest.mark.parametrize("text", ["借给你500元", "明天给你500元", "给你500元吗？", "他说给你500", "给你500个苹果",
+                                   "不给你500元", "给你500", "给你转了-50元", "给你转了1.5元", "你给我转了500"])
+def test_no_gift_without_clear_transfer(plugin, text):
+    assert not plugin.engine.wallet.pocket_money("a", "alice", text, "msg", plugin.now())
+    assert not plugin.store.all("payment")

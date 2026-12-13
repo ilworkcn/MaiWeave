@@ -2,15 +2,17 @@
 
 <img src="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/banner.png" width="800" alt="MaiWeave：让麦麦有自己的生活，也让你参与其中">
 
-# MaiWeave · 麦织｜角色生活引擎
+# MaiWeave · 麦织｜生活与情感引擎
 
-**给 MaiBot 一套自己的生活，让你的聊天也能改变她的一天。**
+**让麦麦有自己的生活，也让你成为她生活的一部分。**
 
-麦麦有自己的身份、作息、钱包、冰箱、书架和情绪起伏；她会结合天气、精力与之前的经历安排接下来做什么，也会记住你的近况、约定和彼此的亲近程度。
+她会上班、上课、赚钱、交房租、买菜做饭，也会读书、出门散心，偶尔发张自拍，跟你分享今天遇到的趣事。
+
+她有自己的情绪和牵挂，会因为工作不顺而委屈，因为你的安慰而开心，记得彼此的约定、说过的话和一起玩过的梗。你们的每一次相处，都会慢慢影响她的生活和对你的感情。
 
 [![Release](https://img.shields.io/github/v/release/ilworkcn/MaiWeave?label=Release&color=7ba989)](https://github.com/ilworkcn/MaiWeave/releases)
 [![MaiBot](https://img.shields.io/badge/MaiBot-1.3.19–1.4.x-7ba989)](https://docs.maibot.chat/)
-[![SDK](https://img.shields.io/badge/SDK-2.21–2.23-79a7b8)](https://github.com/Mai-with-u/maibot-plugin-sdk)
+[![SDK](https://img.shields.io/badge/SDK-2.21–2.24-79a7b8)](https://github.com/Mai-with-u/maibot-plugin-sdk)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-79a7b8?logo=python&logoColor=white)](https://github.com/ilworkcn/MaiWeave/blob/main/pyproject.toml)
 [![License](https://img.shields.io/badge/License-GPL--3.0-orange)](https://github.com/ilworkcn/MaiWeave/blob/main/LICENSE)
 
@@ -28,10 +30,11 @@
 
 ## ✨ 装上之后，有什么不一样
 
-- **每一件事都有前因后果**：上班扣车费、领工钱先还债，下班看冰箱剩几餐决定买不买菜；读书留下的疑问，下次翻开书还记得接着找答案；受了委屈会一直压着心情，直到被你安慰才慢慢松快。
-- **聊天真能改写她的一天**：邀约、改期和调休直接写进日程；答应“下班告诉你”就到点回来报信；聊得晚了她会慢慢犯困，聊完再睡。
-- **懂关系深浅，也懂什么时候不打扰**：从普通朋友到亲密，愿意为你改的日程、想聊的小事、熬夜陪你的时长都会变；你说“十点前别找我”就安静留白，说“去开会了”则只停闲聊、保留约好的提醒。
-- **看得见，也不凭空胡编**：打开 WebUI 就能看生活地图、四条状态曲线和此刻影响心情的具体原因；天气、书籍正文和联网资料都有真实出处，不瞎编情节和数据。
+- **她有自己的日子要过。** 上班前算好路上的时间，领了工钱先还借款。下班路过便利店，她会看看冰箱里还够做几顿饭，再决定要不要买菜。
+- **聊到一半的事，忙完还能接上。** 她说“下班再跟你讲”，就会记着这件事。要是你先来问，两个人已经聊完了，她也就不用再报一遍信。
+- **你们会有自己的笑点。** 一起给煎糊的鸡蛋取名叫“锅底天文台”，下次再聊起煎蛋，她可能就顺口报个“日偏食”。群里一起起的外号，也能在原来的群里接着用。
+- **相处久了，她知道什么时候该来找你。** 你说“我去开会了”，她会把闲聊留到晚点，约好的提醒照旧。你说“十点前别找我”，她就等到十点以后。
+- **心情的变化有迹可循。** 打开 WebUI 的「此刻生活」，沿着地图和一天的日程，看看她去了哪里、遇到了什么，又是什么让她的心情好了一点。
 
 ## 💬 聊天里的日常
 
@@ -67,7 +70,7 @@
   <a href="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/life-image-chat.png"><img src="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/life-image-chat.png" width="620" alt="分享猫咪蛋包饭和围着紫色围巾的手工兔子"></a>
 </p>
 
-出门裹暖一点，回家轻松一点。室外 **-4.3℃**，她在公园穿上羽绒服、戴好围巾手套；回到温暖的厨房，沿用同一张参考图换上米白色毛衣。支持 OpenAI 兼容、Gemini、DashScope、Unsloth 和 **ComfyUI 原生工作流**。[查看图片与角色卡说明 →](docs/使用手册.md#聊天里看看麦麦做了什么)
+出门裹暖一点，回家轻松一点。室外 **-4.3℃**，她在公园穿上羽绒服、戴好围巾手套；回到温暖的厨房，沿用同一张参考图换上米白色毛衣。支持 OpenAI 兼容、Gemini、DashScope、Unsloth、[ModelScope 魔搭](docs/配置指南.md#接入-modelscope-魔搭) 和 **ComfyUI 原生工作流**。[查看图片与角色卡说明 →](docs/使用手册.md#聊天里看看麦麦做了什么)
 
 <table>
   <tr>
@@ -212,7 +215,7 @@
 
 | 板块 | 包含内容 |
 | --- | --- |
-| **生活与作息** | 自主日程与晨起洗漱 · 重复排班/课表与临时调班 · 精力、饥饿、压力、心情与睡眠债 · 钱包、房租、借还款与冰箱余粮 · 习惯学习与长期目标拆解 |
+| **生活与作息** | 自主日程与晨起洗漱 · 重复排班/课表与临时调班 · 精力、饥饿、压力、心情与睡眠债 · 每月生活费、私聊零花钱、房租、借还款与冰箱余粮 · 习惯学习与长期目标拆解 |
 | **关系与交流** | 四级亲密关系 · 共同经历与近况关心 · 主动分享与话题轮换 · 闲问近况与等回应的小情绪 · 早晚安问候与聊完再睡 · 群私聊近况同步、免打扰与抓包 · 定时约定提醒与到点调 MCP/工具 · 公历/农历纪念日 |
 | **外部资料与创作** | 真实天气与城市地点搜索 · 可编辑生活地图与逐段出行 · 书架阅读（TXT/MD/EPUB）与分书笔记 · 联网查资料并记出处 · 角色卡、参考图与 ComfyUI 聊天配图 · 日记、梦境与 QQ 空间随笔 |
 | **面板与接口** | 11 个中文 WebUI 页面 · 四曲线状态图与心情原因 · 主动交流判定记录与 Token 用量 · `/maiweave` 快捷查状态 · A_Memorix 原生记忆衔接 · [只读状态 API](docs/只读状态API.md)（可给衣橱等插件联动） |
@@ -238,7 +241,7 @@
 
 ## 🚀 安装与设置
 
-适配 **MaiBot 1.3.19–1.4.x**、**插件 SDK 2.21–2.23**，搭配支持 WebUI v2 页面协议的 WebUI。
+适配 **MaiBot 1.3.19–1.4.x**、**插件 SDK 2.21–2.24**，搭配支持 WebUI v2 页面协议的 WebUI。
 
 1. 从 [Release](https://github.com/ilworkcn/MaiWeave/releases/latest) 下载对应版本的 ZIP 安装包。
 2. 在 MaiBot 的 **插件扩展 → 更多操作 → 从 ZIP 安装插件** 中上传并启用（商店安装会自动装好依赖）。

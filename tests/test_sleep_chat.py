@@ -24,6 +24,7 @@ def reply():
 async def test_midnight_delivery_and_sleep_debt(plugin):
     p = plugin
     night = setup_night(p)
+    p.store.put("state", {**p.engine.state(), "sleep_debt": 0, "cycle_seconds": 17 * 3600})
     g = p.living.greetings
     g.received("a", "想找人聊聊", night + timedelta(seconds=26))
     assert "聊天" in await p.living.choose_activity(night + timedelta(seconds=27))
@@ -36,7 +37,7 @@ async def test_midnight_delivery_and_sleep_debt(plugin):
     assert p.living.sleeping(at)
     morning = night + timedelta(hours=7)
     assert p.engine.time(p.engine.current(at)["end"]) == morning
-    assert p.engine.advance(morning)["sleep_debt"] == pytest.approx(1.25, abs=.002)
+    assert p.engine.advance(morning)["sleep_debt"] == pytest.approx(10 / 60, abs=.002)
 
 
 @pytest.mark.parametrize("elapsed,minutes", [(0, 10), (60, 5), (120, 1), (180, 1)])
@@ -160,3 +161,47 @@ async def test_last_message_after_bedtime_between_checks(plugin):
     assert await g.defer_sleep(later)
     await g.defer_sleep(later + timedelta(seconds=30))
     plugin.ctx.maisaka.proactive.trigger.assert_awaited_once()
+
+
+async def test_sleep_cycle_nap_offline_and_recovery(plugin):
+    p = plugin
+    engine = p.engine
+    start = engine.time(engine.state()["updated_at"])
+    at = lambda hours: start + timedelta(hours=hours)
+    assert engine.advance(at(16))["sleep_debt"] == 0
+    assert engine.advance(at(24), sleep_windows=[(at(18), at(24))])["sleep_debt"] == 1
+    assert engine.advance(at(48), sleep_windows=[(at(30), at(31)), (at(42), at(48))])["sleep_debt"] == 1
+    assert engine.advance(at(72), sleep_windows=[(at(64), at(72))])["sleep_debt"] == 0
+    assert engine.advance(at(72))["sleep_debt"] == 0
+
+
+async def test_restore_state_keeps_plans_and_wallet(plugin):
+    from maiweave.core.models import PlanInput
+    p = plugin
+    now = p.now()
+    p.now = lambda: now
+    p.engine.create_plan(PlanInput(title="读书", start=now.isoformat(), end=(now + timedelta(hours=1)).isoformat()), "", now)
+    p.engine.advance(now)
+    p.store.put("state", {**p.engine.state(), "sleep_debt": 4, "cycle_seconds": 80000, "energy": 18, "mood": -20})
+    wallet = p.engine.wallet.account()
+    with pytest.raises(ValueError):
+        await p.ui_restore_state("other")
+    with p.store.db:
+        p.engine.add_effect("好事", "好事", 4, -2, now, 24)
+        p.engine.add_effect("坏事", "坏事", -12, 8, now, 24)
+        p.engine.add_effect("将来", "将来", 5, -3, now + timedelta(hours=2), 24)
+    await p.ui_restore_state("sleep")
+    assert all(p.store.get("effect", k)["status"] == "active" for k in ("好事", "坏事"))
+    state = p.engine.state()
+    assert state["sleep_debt"] == state["cycle_seconds"] == state["sleep_seconds"] == 0
+    assert state["energy"] == 18 and state["mood"] == -20
+    await p.ui_restore_state("all")
+    assert all(p.store.get("effect", k)["status"] == "resolved" for k in ("好事", "坏事"))
+    state = (await p.ui_dashboard())["state"]
+    assert [state[k] for k in ("energy", "hunger", "stress", "mood")] == [100, 20, 0, 0]
+    assert p.engine.wallet.account() == wallet
+    assert p.engine.current(now)["title"] == "读书"
+    assert p.store.get("effect", "将来")["status"] == "active"
+    later = p.engine.advance(now + timedelta(hours=1))
+    # 旧影响结束，读书完成仍有正常的休闲心情奖励。
+    assert (later["energy"], later["mood"], later["stress"]) == (97, 3, 0)

@@ -1,5 +1,6 @@
 """角色共用的虚拟钱包、活动收支和私聊借款。"""
 
+import re
 from calendar import monthrange
 from datetime import date, timedelta
 from uuid import uuid4
@@ -84,7 +85,8 @@ class Wallet:
         with self.store.db:
             return self.store.put("runtime", {"id": "wallet", "balance": amount, "opening": amount})
 
-    def configure_rent(self, amount, day, now, utilities=0):
+    def configure_rent(self, amount, day, now, utilities=0, allowance=0):
+        self._configure_bill("allowance", allowance, day, now)
         for key, price in (("rent", amount), ("utilities", utilities)):
             self._configure_bill(key, price, day, now)
 
@@ -101,6 +103,8 @@ class Wallet:
             else:
                 rent = {"id": key, "pending": [], "last_month": ""}
             due = rent_date(today, day)
+            if key == "allowance" and amount and not rent.get("amount"):
+                due = today
             if due < today or due.isoformat()[:7] == rent["last_month"]:
                 due = rent_date(next_month(today), day)
             rent.update(amount=amount, day=day, next=due.isoformat() if amount else "")
@@ -115,6 +119,7 @@ class Wallet:
             rent["next"] = rent_date(next_month(due), rent["day"]).isoformat()
 
     def _settle_monthly_bills(self, now):
+        self._settle_bill("allowance", "生活费", now)
         for key, label in MONTHLY_BILLS.items():
             self._settle_bill(key, label, now)
 
@@ -129,6 +134,10 @@ class Wallet:
             bill = rent["pending"][0]
             purpose = label + ":" + bill["month"]
             title = bill["month"] + " " + label
+            if key == "allowance":
+                self._post(purpose, bill["amount"], title, now)
+                rent["pending"].pop(0)
+                continue
             requests = [r for r in self.store.all("money_request") if r["purpose"] == purpose]
             if self.account()["balance"] < bill["amount"]:
                 if not requests:
@@ -190,6 +199,29 @@ class Wallet:
         self.store.put("payment", {"id": key, "amount": amount, "balance": account["balance"],
                                    "title": title, "at": now.isoformat(), "session": session, "user": user})
         return True
+
+    def pocket_money(self, session, user, text, message_id, now):
+        """只认本条私聊中明确给出的零花钱，不把询问、借款和未来承诺当作收入。"""
+        if not session or not user or not message_id:
+            return
+        match = re.fullmatch(
+            rf"我?(给你转了?|转给你|转你|送你|给你|给你发了?|发给你|发你)\s*([1-9][0-9]{{0,8}})\s*({re.escape(self.currency_name)}|元|块钱?)?"
+            r"\s*(?:当作?|作为|的)?(零花钱|生活费|零花)?(?:[，, ]*(不用还|拿去买点好吃的|拿去花|随便花))?[呀啦哦哈。！!~～]*", text)
+        if not match or (match[1] == "给你" and not (match[3] or match[4] or match[5])):
+            return
+        if not (match[1] == "送你" or match[4] or match[5]):
+            if any(r["session"] == session and r["user"] == user
+                   and (r["status"] in {"待询问", "答应稍后给"} or r.get("transfer_id") == str(message_id))
+                   for r in self.store.all("money_request")):
+                return
+            if any(r["departure"] >= now.isoformat() for r in self.commute_requests(session, user, now)):
+                return
+        amount = int(match[2])
+        with self.store.db:
+            key = f"零花钱:{session}:{user}:{message_id}"
+            if self._post(key, amount, "收到零花钱", now, session, user):
+                self.refresh(now)
+            return self.store.get("payment", key)["amount"]
 
     def recent_payments(self, session, user, limit=8):
         """按时间取公共生活和当前私聊可见的流水。"""
@@ -348,6 +380,15 @@ class Wallet:
                     row["updated_at"] = now.isoformat()
                     self.store.put("money_request", row)
 
+    def request_summaries(self):
+        """展示当前缺口，保留原申请金额用于核对尚未发送的借款通知。"""
+        rows = self.store.all("money_request")
+        balance = self.account()["balance"]
+        for row in rows:
+            if row["status"] in {"待询问", "答应稍后给"}:
+                row["amount"] = min(row["amount"], max(0, row["price"] - balance))
+        return rows
+
     def pending(self, now):
         return [r for r in self.store.all("money_request") if r["date"] == now.date().isoformat()
                 and r["status"] == "待询问" and r["price"] > self.account()["balance"]]
@@ -397,7 +438,7 @@ class Wallet:
                            "date": now.date().isoformat(), "status": "待询问", "owed": 0, "departure": trip["departure"]})
         return sorted(offers, key=lambda row: row["departure"])
 
-    def respond(self, key, session, user, action, now, amount=0):
+    def respond(self, key, session, user, action, now, amount=0, transfer_id=None):
         row = self.store.find("money_request", key)
         if row is None and key.startswith("通勤:"):
             row = next((r for r in self.commute_requests(session, user, now) if r["id"] == key), None)
@@ -425,6 +466,11 @@ class Wallet:
                 limit = min(row["amount"], row["price"] - self.account()["balance"])
                 if amount < 0 or amount > limit:
                     raise ValueError(f"这笔生活费还差{limit}{self.currency_name}，请核对金额")
+                if transfer_id:
+                    if any(r["session"] == session and r["user"] == user and r.get("transfer_id") == transfer_id
+                           for r in self.store.all("money_request")):
+                        raise ValueError("这条消息的来款已入账")
+                    row["transfer_id"] = transfer_id
                 row["amount"] = amount or limit
                 self._post("来款:" + key, row["amount"], status + " · " + row["title"], now, session, user)
             row.update(status=status, owed=row["amount"] if action == "lend" else 0, updated_at=now.isoformat())

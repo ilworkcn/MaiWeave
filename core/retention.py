@@ -103,11 +103,11 @@ class Retention:
             if plan["id"] not in delete["plan"]:
                 protected_events.add(plan.get("experience_id", ""))
         protected_events.update(e["id"] for e in events if e.get("keep") or e["importance"] >= 7 or self.time(e["occurred_at"]) >= now - timedelta(days=1))
-        # 与私聊召回窗口一致，同一时间按写入顺序取最新的记录。
+        # 每个会话共用一个保护窗口，双方真正重提才刷新顺序。
         moments = [e for e in reversed(events) if e.get("details", {}).get("共同经历")]
         retained = set()
         counts = {}
-        for event in sorted(moments, key=lambda e: e["occurred_at"], reverse=True):
+        for event in sorted(moments, key=lambda e: e.get("replayed_at", e["occurred_at"]), reverse=True):
             session = event["session_id"]
             if counts.get(session, 0) < store.moment_window:
                 retained.add(event["id"])

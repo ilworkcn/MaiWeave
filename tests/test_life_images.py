@@ -501,10 +501,11 @@ async def test_selfie_acknowledges_only_while_waiting(plugin, monkeypatch):
     p = plugin
     p.ctx.maisaka.reply = SimpleNamespace(generate=AsyncMock(return_value={"success":True,"text":"等我理理头发呀。"}))
     monkeypatch.setattr("maiweave.integrations.life_images.asyncio.sleep", AsyncMock())
+    p.ctx.send.text.return_value = {"sent": True, "message_id": "ack"}
     p.life_images.turn_notes["private"] = ("one", "我想看看你", "准备自拍", "发送")
     await p.life_images.acknowledge("private", "one", True)
     await p.life_images.acknowledge("private", "old", True)
-    p.ctx.send.text.assert_awaited_once_with("等我理理头发呀。", "private", storage_message=True, sync_to_maisaka_history=True)
+    p.ctx.send.text.assert_awaited_once_with("等我理理头发呀。", "private", return_details=True, storage_message=True, sync_to_maisaka_history=True)
 
 
 def test_repeat_selfie_picture_only():

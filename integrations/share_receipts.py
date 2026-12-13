@@ -6,6 +6,7 @@ import asyncio
 from uuid import uuid4
 from datetime import datetime, timedelta
 
+from .host import log_delivery, query, send_details
 from ..core.models import SHARE_ACKNOWLEDGEMENT, SHARE_CONTEXT_WINDOW, RelationshipChange, ShareDecision, ShareReaction
 from ..core.wallet import Wallet
 from .usage import generate, _once
@@ -87,7 +88,7 @@ class ShareReceipts:
                                             "outcome": "MaiBot 已受理", "delivery": "等待 Planner 处理"})
 
     async def recent_chat(self, session):
-        history = await self.ctx.db.get("Messages", filters={"session_id": session, "is_command": False},
+        history = await query(self.ctx, "Messages", filters={"session_id": session, "is_command": False},
                                         order_by="-timestamp", limit=10)
         return [{"内容": item["processed_plain_text"][:500], "人物": item["user_nickname"],
                  "时间": item["timestamp"]} for item in reversed(history or [])]
@@ -221,15 +222,14 @@ class ShareReceipts:
                 return
             stage = "发送失败"
             if row["record_id"].startswith(("wallet:", "repayment:", "installment:")):
-                previous = await self.ctx.db.get("Messages", filters={"session_id": session},
+                previous = await query(self.ctx, "Messages", filters={"session_id": session},
                                                  order_by="-id", limit=1)
                 row["notice_text"] = text
                 row["history_after"] = previous[0]["id"] if previous else 0
                 with self.store.db:
                     self.store.put("share_receipt", row)
                 stage = "待核对"
-            result = await self.ctx.send.text(text, session, return_details=True,
-                                              storage_message=True, sync_to_maisaka_history=True)
+            result = await send_details(self.ctx, text, session)
             if not result["sent"]:
                 stage = "发送失败"
                 raise RuntimeError(result.get("error") or "MaiBot 返回发送失败")
@@ -280,8 +280,12 @@ class ShareReceipts:
             if row.get("execution_plan") or (session is not None and (row["session"] != session or row["outcome"] != "MaiBot 已受理")):
                 continue
             if row["outcome"] == "待核对":
-                messages = await self.ctx.db.get("Messages", filters={"session_id": row["session"],
-                    "processed_plain_text": row.get("notice_text", row["topic"])}, order_by="-id")
+                try:
+                    messages = await query(self.ctx, "Messages", filters={"session_id": row["session"],
+                        "processed_plain_text": row.get("notice_text", row["topic"])}, order_by="-id")
+                except (RuntimeError, OSError, TimeoutError) as error:
+                    self.ctx.logger.warning("钱包报信等待下次核对：%s", error)
+                    continue
                 match = next((m for m in messages or [] if m["id"] > row["history_after"]
                               and m.get("account_id") and m["user_id"] == m["account_id"]), None)
                 if match:
@@ -298,9 +302,15 @@ class ShareReceipts:
             stops = False
             failure = ""
             complete = True
+            query_failed = False
             for call_id, name in row["calls"].items():
-                result = await self.ctx.db.get("ToolRecord", filters={"session_id": row["session"], "tool_id": call_id},
-                                               single_result=True)
+                try:
+                    result = await query(self.ctx, "ToolRecord", filters={
+                        "session_id": row["session"], "tool_id": call_id}, single_result=True)
+                except (RuntimeError, OSError, TimeoutError) as error:
+                    self.ctx.logger.warning("主动交流等待下次核对工具回执：%s", error)
+                    query_failed = True
+                    continue
                 if not result or result.get("tool_name") != name:
                     complete = False
                     continue
@@ -318,8 +328,15 @@ class ShareReceipts:
                                   if part.get("success") and part.get("message_id") and part.get("segment")}
                     sent_at = None
                     delivered = []
+                    for part in segments:
+                        log_delivery(self.ctx, part)
                     for message_id in ids:
-                        message = await self.ctx.db.get("Messages", filters={"session_id": row["session"], "message_id": message_id}, single_result=True)
+                        try:
+                            message = await query(self.ctx, "Messages", filters={
+                                "session_id": row["session"], "message_id": message_id}, single_result=True)
+                        except (RuntimeError, OSError, TimeoutError) as error:
+                            self.ctx.logger.warning("分段消息已送达，使用工具回执核对正文和时间：%s", error)
+                            message = None
                         text = text_by_id.get(message_id) or (message or {}).get("processed_plain_text")
                         if text:
                             delivered.append(text)
@@ -334,6 +351,8 @@ class ShareReceipts:
                 if not data["success"]:
                     failure = data.get("error_message") or "MaiBot 返回发送失败"
             if row["outcome"] == "MaiBot 已受理":
+                if query_failed:
+                    continue
                 if complete and stops:
                     row.update(outcome="Planner 选择沉默", delivery="Planner 已静默结束本轮")
                 elif complete and failure:

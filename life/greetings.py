@@ -3,6 +3,7 @@
 import json
 import re
 from datetime import timedelta
+from ..integrations.host import query
 
 
 def says_goodnight(text):
@@ -114,7 +115,7 @@ class Greetings:
         for session, reply in list(self.replies.items()):
             call_id, at, _ = reply
             if now - at < timedelta(minutes=3):
-                result = await self.living.ctx.db.get("ToolRecord", filters={"session_id": session, "tool_id": call_id}, single_result=True)
+                result = await query(self.living.ctx, "ToolRecord", filters={"session_id": session, "tool_id": call_id}, single_result=True)
                 if not result or result.get("tool_name") != "reply":
                     return True
                 if self.replies.get(session) != reply:
@@ -192,9 +193,9 @@ class Greetings:
                     and self.living.intimacy(session, p["user_id"]) >= 2]
         if not group and not profiles:
             return None
-        messages = await self.living.ctx.db.get("Messages", filters={"session_id": session, "is_command": False},
+        messages = await query(self.living.ctx, "Messages", filters={"session_id": session, "is_command": False},
                                                 order_by="-timestamp", limit=30)
-        recent = [m for m in messages if timedelta() <= now - self.engine.time(m["timestamp"]) <= timedelta(hours=36)]
+        recent = [m for m in messages or [] if timedelta() <= now - self.engine.time(m["timestamp"]) <= timedelta(hours=36)]
         if group:
             if not any((m.get("is_mentioned") or m.get("is_at"))
                        and now - self.engine.time(m["timestamp"]) <= timedelta(minutes=30) for m in recent):

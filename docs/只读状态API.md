@@ -120,7 +120,7 @@ async def read_maiweave_behavior(self, behavior: str):
 | --- | --- | --- |
 | `version` | 整数 | 返回格式版本，当前为 `1` |
 | `ready` | 布尔值 | 是否已有保存的生活状态 |
-| `enabled` | 布尔值 | 「启用生活引擎」的配置值 |
+| `enabled` | 布尔值 | 「启用生活与情感引擎」的配置值 |
 | `schedule_enabled` | 布尔值 | 「遵循日常作息」的配置值；`false` 为全天候模式 |
 | `queried_at` | 字符串 | 本次查询时间，含时区的 ISO 8601 时间 |
 | `updated_at` | 字符串或 `null` | 保存的生活状态最后更新时间；尚无状态时为 `null` |
@@ -137,7 +137,7 @@ async def read_maiweave_behavior(self, behavior: str):
 | `current` | 活动对象或 `null` | 查询时刻所处的活动；空闲或尚无状态时为 `null` |
 | `next_plan` | 活动对象或 `null` | 未来开始时间最早的安排；没有后续安排或尚无状态时为 `null` |
 
-`ready` 与 `enabled` 分别表示“有没有数据”和“引擎是否开启”。关闭生活引擎后，已保存的数据仍可查询；插件本身需要保持加载，才能提供接口。
+`ready` 与 `enabled` 分别表示“有没有数据”和“引擎是否开启”。关闭生活与情感引擎后，已保存的数据仍可查询；插件本身需要保持加载，才能提供接口。
 
 ### 天气与穿衣场景
 
@@ -274,16 +274,16 @@ if status.get("outdoor") is True and not weather.get("stale", True):
 | `defer` | `sleeping` | 当前处于相关睡眠时段 |
 | `defer` | `farewell` | 正在完成晚安回复，主动交流稍后再评估 |
 | `defer` | `busy` | 正在工作或学习，主动交流适合稍后进行 |
-| `abstain` | `disabled` | 生活引擎已关闭，交流由调用方自行安排 |
+| `abstain` | `disabled` | 生活与情感引擎已关闭，交流由调用方自行安排 |
 | `unknown` | `not_ready` | 生活状态尚未就绪，可稍后查询 |
 
-判断顺序为：先看生活引擎是否开启，再看状态是否就绪，最后判断所选行为。因此引擎关闭且状态未就绪时返回 `abstain`。
+判断顺序为：先看生活与情感引擎是否开启，再看状态是否就绪，最后判断所选行为。因此引擎关闭且状态未就绪时返回 `abstain`。
 
 程序可以使用 `decision` 和 `reason` 分支处理；`message` 用来展示原因。`until` 是当前安排的预计结束时间，日程修改或唤醒后可能变化，调用方在准备执行自己的任务时可以再次查询。
 
 ### 各种状态下的结果
 
-下表以生活引擎开启且状态就绪为前提：
+下表以生活与情感引擎开启且状态就绪为前提：
 
 | 场景 | effective_sleeping | quiet | conversation | proactive |
 | --- | --- | --- | --- | --- |
@@ -329,7 +329,7 @@ async def describe_maiweave_sleep(self):
 
     status = await self.read_maiweave_status()
     if not status["enabled"]:
-        return "生活引擎已关闭"
+        return "生活与情感引擎已关闭"
     if not status["ready"]:
         return "生活状态正在准备中"
     if not status["schedule_enabled"]:
@@ -367,7 +367,7 @@ async def describe_maiweave_proactive(self):
 | 情况 | 如何处理 |
 | --- | --- |
 | `ready=false` 或 `decision=unknown` | 展示状态准备中的提示，稍后查询 |
-| `enabled=false` 或 `decision=abstain` | 展示生活引擎已关闭；调用方按自己的功能设置运行 |
+| `enabled=false` 或 `decision=abstain` | 展示生活与情感引擎已关闭；调用方按自己的功能设置运行 |
 | `behavior` 写错 | 接口会抛出参数错误，改为 `conversation` 或 `proactive` |
 | 接口找不到或调用失败 | 检查 MaiWeave 是否已加载、安装版本是否提供该接口、调用方是否声明 `api.call`，并查看 MaiBot 日志中的具体错误 |
 
