@@ -775,7 +775,8 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
         if kind != "private":
             raise ValueError("请在私聊里处理虚拟钱包")
         now = self.now()
-        gift = self.living.receipts.incoming.get((session, user), {}).get("gift")
+        incoming = self.living.receipts.incoming.get((session, user), {})
+        gift = incoming.get("gift")
         if gift and action == "give":
             return {"status": "零花钱已入账", "amount": gift, "currency_name": wallet.currency_name}
         if gift and action != "list":
@@ -785,7 +786,7 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
         if action == "list":
             return {"payments": wallet.recent_payments(session, user), "commutes": wallet.commute_requests(session, user, now)[:3], "currency_name": wallet.currency_name, "balance": wallet.account()["balance"], "requests": [
                 r for r in wallet.request_summaries() if r["session"] == session and r["user"] == user][-5:]}
-        result = wallet.respond(request_id, session, user, action, now, amount)
+        result = wallet.respond(request_id, session, user, action, now, amount, incoming.get("transfer_id"))
         if request_id.startswith("通勤:") and action in {"lend", "give"}:
             self.spatial.reconcile(now)
         return {**result, "currency_name": wallet.currency_name}
@@ -1039,6 +1040,8 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
                         self.config.proactive.enabled and not self.living.quiet_sleep(observed_at, session))
                     if gift:
                         received["gift"] = gift
+                    elif receipt_id:
+                        received["transfer_id"] = str(receipt_id)
                 else:
                     received = self.living.receipts.receive(session, user, text, observed_at)
                 self.presence.receive(message["session_id"], message.get("message_info", {}).get("user_info", {}).get("user_id", ""),

@@ -209,10 +209,13 @@ class Wallet:
             r"\s*(?:当作?|作为|的)?(零花钱|生活费|零花)?(?:[，, ]*(不用还|拿去买点好吃的|拿去花|随便花))?[呀啦哦哈。！!~～]*", text)
         if not match or (match[1] == "给你" and not (match[3] or match[4] or match[5])):
             return
-        if not (match[4] or match[5]) and any(
-                r["session"] == session and r["user"] == user and r["status"] in {"待询问", "答应稍后给"}
-                for r in self.store.all("money_request")):
-            return
+        if not (match[1] == "送你" or match[4] or match[5]):
+            if any(r["session"] == session and r["user"] == user
+                   and (r["status"] in {"待询问", "答应稍后给"} or r.get("transfer_id") == str(message_id))
+                   for r in self.store.all("money_request")):
+                return
+            if any(r["departure"] >= now.isoformat() for r in self.commute_requests(session, user, now)):
+                return
         amount = int(match[2])
         with self.store.db:
             key = f"零花钱:{session}:{user}:{message_id}"
@@ -435,7 +438,7 @@ class Wallet:
                            "date": now.date().isoformat(), "status": "待询问", "owed": 0, "departure": trip["departure"]})
         return sorted(offers, key=lambda row: row["departure"])
 
-    def respond(self, key, session, user, action, now, amount=0):
+    def respond(self, key, session, user, action, now, amount=0, transfer_id=None):
         row = self.store.find("money_request", key)
         if row is None and key.startswith("通勤:"):
             row = next((r for r in self.commute_requests(session, user, now) if r["id"] == key), None)
@@ -463,6 +466,11 @@ class Wallet:
                 limit = min(row["amount"], row["price"] - self.account()["balance"])
                 if amount < 0 or amount > limit:
                     raise ValueError(f"这笔生活费还差{limit}{self.currency_name}，请核对金额")
+                if transfer_id:
+                    if any(r["session"] == session and r["user"] == user and r.get("transfer_id") == transfer_id
+                           for r in self.store.all("money_request")):
+                        raise ValueError("这条消息的来款已入账")
+                    row["transfer_id"] = transfer_id
                 row["amount"] = amount or limit
                 self._post("来款:" + key, row["amount"], status + " · " + row["title"], now, session, user)
             row.update(status=status, owed=row["amount"] if action == "lend" else 0, updated_at=now.isoformat())

@@ -1001,7 +1001,7 @@ function confirmAction(title,note,actions,edit=false){
  dialog.oncancel=e=>{if(cancel.disabled)e.preventDefault()};
  dialog.showModal();
 }
-$('restoreState').onclick=()=>confirmAction('恢复麦麦的状态？','两种操作都会清除睡眠债，从现在重新统计睡眠。恢复全部状态还会把精力调到 100、饥饿调到 20，压力和心情归零。当前日程继续，存款和记忆保留。',[
+$('restoreState').onclick=()=>confirmAction('恢复麦麦的状态？','两种操作都会清除睡眠债，从现在重新统计睡眠。恢复全部状态还会把精力调到 100、饥饿调到 20，压力和心情归零，同时结束当前的正负情绪影响。当前日程继续，存款和记忆保留。',[
  ['只清睡眠债',()=>maibot.action('restore_state',{scope:'sleep'})],
  ['恢复全部状态',()=>maibot.action('restore_state',{scope:'all'})]
 ]);

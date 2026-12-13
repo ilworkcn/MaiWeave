@@ -186,13 +186,22 @@ async def test_restore_state_keeps_plans_and_wallet(plugin):
     wallet = p.engine.wallet.account()
     with pytest.raises(ValueError):
         await p.ui_restore_state("other")
+    with p.store.db:
+        p.engine.add_effect("好事", "好事", 4, -2, now, 24)
+        p.engine.add_effect("坏事", "坏事", -12, 8, now, 24)
+        p.engine.add_effect("将来", "将来", 5, -3, now + timedelta(hours=2), 24)
     await p.ui_restore_state("sleep")
+    assert all(p.store.get("effect", k)["status"] == "active" for k in ("好事", "坏事"))
     state = p.engine.state()
     assert state["sleep_debt"] == state["cycle_seconds"] == state["sleep_seconds"] == 0
     assert state["energy"] == 18 and state["mood"] == -20
     await p.ui_restore_state("all")
+    assert all(p.store.get("effect", k)["status"] == "resolved" for k in ("好事", "坏事"))
     state = (await p.ui_dashboard())["state"]
     assert [state[k] for k in ("energy", "hunger", "stress", "mood")] == [100, 20, 0, 0]
     assert p.engine.wallet.account() == wallet
     assert p.engine.current(now)["title"] == "读书"
-    assert p.engine.advance(now + timedelta(hours=1))["energy"] == 97
+    assert p.store.get("effect", "将来")["status"] == "active"
+    later = p.engine.advance(now + timedelta(hours=1))
+    # 旧影响结束，读书完成仍有正常的休闲心情奖励。
+    assert (later["energy"], later["mood"], later["stress"]) == (97, 3, 0)

@@ -316,11 +316,12 @@ class ChatContext:
         elif private:
             requests = [r for r in engine.wallet.request_summaries() if r["session"] == session
                         and r["user"] == self.speakers.get(session)]
-            if any(w in text for w in ("车费", "路费", "坐车的钱")):
+            if (any(w in text for w in ("车费", "路费", "坐车的钱"))
+                    or re.search(r"(?:转给你|给你转了?|转你|给你发了?|发给你|发你|给你|借你|借给你)\s*[0-9]", incoming)):
                 offers = engine.wallet.commute_requests(session, self.speakers.get(session), now)
                 if offers:
                     add("通勤车费", {**select_fields(offers[0], ("id", "title", "amount", "departure")),
-                                    "工具": "maiweave_wallet", "说明": "出发前明确借出用 lend，超过出发时间先改班。"}, True)
+                                    "工具": "maiweave_wallet", "说明": "结合前文，明确借出用 lend，赠送用 give，意图不清先问清楚。超过出发时间先改班。"}, True)
             if requests and any(w in text for w in ("借", "钱", "还款", "给你", "送你", "工资", "元", engine.wallet.currency_name)):
                 owed = sum(r["owed"] for r in requests if r["status"] == "借入")
                 add("虚拟钱包", {"货币名称": engine.wallet.currency_name, "余额": engine.wallet.account()["balance"],

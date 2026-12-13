@@ -453,9 +453,17 @@ async def test_private_fare_loan_resumes_original_shift(plugin, monkeypatch, min
     await p.wallet_action("list", stream_id="private", user_id="friend")
     offer, = wallet.commute_requests("private", "friend", now)
     assert not wallet.commute_requests("other", "friend", now)
+    if can_work:
+        text = "转你2块" if minutes_before == 6 else "给你2元"
+        await p.management_message({"session_id": "private", "platform": "qq", "message_id": "fare",
+                                    "processed_plain_text": text, "message_info": {"user_info": {"user_id": "friend"}}})
+        assert wallet.account()["balance"] == 0
+        assert offer["id"] in p.chat_context.build("private", text=text)
     result = await p.wallet_action("lend", offer["id"], 2, stream_id="private", user_id="friend")
     assert result["success"] == can_work
     if can_work:
+        assert not wallet.pocket_money("private", "friend", text, "fare", now)
+        assert wallet.account()["balance"] == 2
         assert (await p.wallet_action("lend", offer["id"], 2, stream_id="private", user_id="friend"))["success"]
     now = start + timedelta(hours=1, minutes=1)
     p.engine.advance(now)
@@ -463,6 +471,26 @@ async def test_private_fare_loan_resumes_original_shift(plugin, monkeypatch, min
     assert end_shift["status"] == ("completed" if can_work else "blocked")
     assert p.engine.state()["location"] == ("花房" if can_work else "住处")
     assert [r["amount"] for r in p.store.all("payment")] == ([-60, 2, -2, 30, -2] if can_work else [-60])
+
+async def test_commute_allows_explicit_gift_then_borrow_only_the_gap(plugin):
+    p = plugin
+    now = p.now()
+    start = (now + timedelta(days=1)).date().isoformat()
+    await p.ui_save_place("花房")
+    await p.ui_save_route("住处", "花房", 5, "公交", 2)
+    wallet = p.engine.wallet
+    wallet.set_opening(0)
+    await p.ui_save_routine("花房早班", start, "09:00", 60, frequency="daily", until=start,
+                            kind="work", location="花房", session_id="private")
+    p.spatial.reconcile(now)
+    assert wallet.commute_requests("private", "friend", now)[0]["amount"] == 2
+    assert wallet.pocket_money("private", "friend", "给你1元零花钱，不用还", "gift", now) == 1
+    offer, = wallet.commute_requests("private", "friend", now)
+    assert offer["amount"] == 1
+    assert not wallet.pocket_money("private", "friend", "给你1元", "fare", now)
+    assert wallet.respond(offer["id"], "private", "friend", "lend", now, 1, "fare")["owed"] == 1
+    assert wallet.account()["balance"] == 2
+
 
 async def test_rmb_prices_and_shift_defaults(plugin):
     p = plugin

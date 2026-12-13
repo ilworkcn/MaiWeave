@@ -358,9 +358,12 @@ class WebUI:
         now = self.now()
         state = self.engine.advance(now)
         state.update(sleep_debt=0, cycle_seconds=0, sleep_seconds=0)
-        if scope == "all":
-            state.update(energy=100, hunger=20, stress=0, mood=0)
         with self.store.db:
+            if scope == "all":
+                state.update(energy=100, hunger=20, stress=0, mood=0)
+                for effect in self.store.all("effect"):
+                    if effect["status"] == "active" and self.engine.time(effect["started_at"]) <= now:
+                        self.store.put("effect", {**effect, "status": "resolved"})
             self.store.put("state", state)
         self.record_state(now)
         return {"restored": scope}
