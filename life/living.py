@@ -11,6 +11,7 @@ from uuid import uuid4
 from collections import deque
 from datetime import datetime, timedelta
 
+from ..integrations.host import query
 from ..config import MaiWeaveConfig
 from ..core.engine import LifeEngine
 from ..core.models import SHARE_REPLY_PAUSE, ActivityChoice, PlanInput
@@ -176,7 +177,7 @@ class Living:
         if not row or not row.get("farewell_calls"):
             return
         for call_id, name in row["farewell_calls"].items():
-            result = await self.ctx.db.get("ToolRecord", filters={"session_id": row["farewell_session"], "tool_id": call_id}, single_result=True)
+            result = await query(self.ctx, "ToolRecord", filters={"session_id": row["farewell_session"], "tool_id": call_id}, single_result=True)
             if not result or result.get("tool_name") != name:
                 return
         current = self.farewell(now)

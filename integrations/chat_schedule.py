@@ -5,6 +5,7 @@ import json
 import re
 from datetime import timedelta
 
+from .host import query
 from ..core.engine import ACTIVE
 from ..core.models import ChatArrangement, ChatArrangements, ExperienceInput
 from .usage import generate
@@ -110,7 +111,7 @@ class ChatSchedule:
         p = self.p
         session = row["session_id"]
         await p.chat_context.identify(session)
-        history = await p.ctx.db.get("Messages", filters={"session_id": session, "is_command": False},
+        history = await query(p.ctx, "Messages", filters={"session_id": session, "is_command": False},
                                      order_by="-timestamp", limit=10)
         messages = []
         used = 0

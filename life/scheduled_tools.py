@@ -4,6 +4,7 @@ import json
 import re
 from datetime import datetime, timedelta
 
+from ..integrations.host import query, send_details
 from ..core.models import ExperienceInput, tool_plan
 from ..integrations.share_receipts import failure_reply, short_reply
 
@@ -95,7 +96,7 @@ class ScheduledTools:
         started = datetime.now(now.tzinfo)
         self.sending[session] = text
         try:
-            sent = await p.ctx.send.text(text, session, return_details=True, storage_message=True, sync_to_maisaka_history=True)
+            sent = await send_details(p.ctx, text, session)
         except (OSError, RuntimeError) as error:
             sent = {"sent": False, "error": str(error)}
         finally:
@@ -142,7 +143,7 @@ class ScheduledTools:
         for call_id, name in row["calls"].items():
             if name in {"tool_search", "stop", "wait"}:
                 continue
-            record = await self.p.ctx.db.get("ToolRecord", filters={"session_id": row["session"], "tool_id": call_id}, single_result=True)
+            record = await query(self.p.ctx, "ToolRecord", filters={"session_id": row["session"], "tool_id": call_id}, single_result=True)
             if not record or record["tool_name"] != name:
                 break
             data = json.loads(record["tool_data"])

@@ -12,7 +12,7 @@
 
 [![Release](https://img.shields.io/github/v/release/ilworkcn/MaiWeave?label=Release&color=7ba989)](https://github.com/ilworkcn/MaiWeave/releases)
 [![MaiBot](https://img.shields.io/badge/MaiBot-1.3.19–1.4.x-7ba989)](https://docs.maibot.chat/)
-[![SDK](https://img.shields.io/badge/SDK-2.21–2.23-79a7b8)](https://github.com/Mai-with-u/maibot-plugin-sdk)
+[![SDK](https://img.shields.io/badge/SDK-2.21–2.24-79a7b8)](https://github.com/Mai-with-u/maibot-plugin-sdk)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-79a7b8?logo=python&logoColor=white)](https://github.com/ilworkcn/MaiWeave/blob/main/pyproject.toml)
 [![License](https://img.shields.io/badge/License-GPL--3.0-orange)](https://github.com/ilworkcn/MaiWeave/blob/main/LICENSE)
 
@@ -241,7 +241,7 @@
 
 ## 🚀 安装与设置
 
-适配 **MaiBot 1.3.19–1.4.x**、**插件 SDK 2.21–2.23**，搭配支持 WebUI v2 页面协议的 WebUI。
+适配 **MaiBot 1.3.19–1.4.x**、**插件 SDK 2.21–2.24**，搭配支持 WebUI v2 页面协议的 WebUI。
 
 1. 从 [Release](https://github.com/ilworkcn/MaiWeave/releases/latest) 下载对应版本的 ZIP 安装包。
 2. 在 MaiBot 的 **插件扩展 → 更多操作 → 从 ZIP 安装插件** 中上传并启用（商店安装会自动装好依赖）。

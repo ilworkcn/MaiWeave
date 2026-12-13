@@ -8,6 +8,7 @@ from datetime import datetime, timedelta
 from uuid import uuid4
 from weakref import WeakValueDictionary
 
+from .host import send_details
 from ..core.models import ExperienceInput, photo_topic
 from .diary_images import DiaryImages
 from .chat_context import brief
@@ -492,8 +493,7 @@ class LifeImages:
             if not text or self.private_requests.get(session) != request or not self.config.diary.chat_images_enabled:
                 row["followup"] = "跳过"
             else:
-                sent = await self.ctx.send.text(text, session, return_details=True,
-                    storage_message=True, sync_to_maisaka_history=True)
+                sent = await send_details(self.ctx, text, session)
                 row["followup"] = "已发送" if sent["sent"] else "发送失败"
         except Exception:
             row["followup"] = "发送失败"
@@ -511,7 +511,7 @@ class LifeImages:
             if ack:
                 ack.cancel()
             text = await failure_reply(self.ctx, session, "刚才那张图我没发过去。")
-            result = await self.ctx.send.text(text, session, return_details=True, storage_message=True, sync_to_maisaka_history=True)
+            result = await send_details(self.ctx, text, session)
             if not result["sent"]:
                 self.ctx.logger.error("生活图片失败提示发送失败：%s", result.get("error"))
             raise
@@ -581,8 +581,7 @@ class LifeImages:
         try:
             encoded = await asyncio.to_thread(self.images.original_base64, image)
             started = datetime.now(now.tzinfo)
-            result = await self.ctx.send.image(encoded, session, return_details=True,
-                                               storage_message=True, sync_to_maisaka_history=True)
+            result = await send_details(self.ctx, encoded, session, image=True)
             if not result["sent"]:
                 raise RuntimeError(result.get("error") or "图片发送失败")
             delivery.update(status="已发送", message_id=result["message_id"], at=datetime.now(now.tzinfo).isoformat())

@@ -14,6 +14,7 @@ from time import monotonic
 
 from maibot_sdk import API, HomeCard, HookHandler, MaiBotPlugin, Tool, ConfigWidget, ConfigWidgetState
 
+from .integrations.host import send_details
 from .config import MaiWeaveConfig
 from .core.engine import LifeEngine, public_plan, read_life_status
 from .life.greetings import says_goodnight
@@ -617,8 +618,7 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
                 self.life_images.turn_notes[session] = (message_id, photo_text, "正在准备照片。", mode)
                 note = await short_reply(self.ctx, session, "对方问照片好了没，你还在准备，跟对方说一声。", "再等我一下呀。")
                 if any(stream == session for stream, _ in pending):
-                    delivery = await self.ctx.send.text(note, session, return_details=True,
-                        storage_message=True, sync_to_maisaka_history=True)
+                    delivery = await send_details(self.ctx, note, session)
                     mode = "进度" if delivery["sent"] else "查询"
                     self.life_images.turn_notes[session] = (message_id, photo_text, note, mode)
             if mode in {"发送", "进度"}:
