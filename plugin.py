@@ -433,7 +433,7 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
 
     def require_life(self):
         if not self.config.life.enabled:
-            raise ValueError("MaiWeave 已停用，请先启用生活引擎")
+            raise ValueError("MaiWeave 已停用，请先启用生活与情感引擎")
 
     def start_job(self, label, coroutine, *, job_id=None) -> dict:
         record = {"id": job_id or uuid4().hex[:12], "label": label, "status": "进行中", "error": "", "created_at": self.now().isoformat()}
@@ -1117,7 +1117,7 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
         result = {"version": 1, "behavior": behavior, "queried_at": status["queried_at"],
                   "decision": "allow", "reason": "available", "message": "当前生活状态允许", "until": None}
         if not status["enabled"]:
-            result.update(decision="abstain", reason="disabled", message="生活引擎已关闭，由调用方安排")
+            result.update(decision="abstain", reason="disabled", message="生活与情感引擎已关闭，由调用方安排")
         elif not status["ready"]:
             result.update(decision="unknown", reason="not_ready", message="生活状态尚未就绪")
         elif behavior == "conversation":

@@ -34,7 +34,7 @@ class LifeConfig(PluginConfigBase):
     """先设置角色与作息，再按需要调整模型和更新频率。"""
 
     __ui_label__ = "角色生活"
-    enabled: bool = setting("启用生活引擎", default=True, description="控制生活推进和对话工具")
+    enabled: bool = setting("启用生活与情感引擎", default=True, description="控制生活推进和对话工具")
     currency_name: str = setting("货币名称", default="虚拟元", min_length=1, pattern=r"\S", description="显示在金额后的名称，例如麦币、星星。")
     opening_balance: int = setting("起始存款", default=OPENING_BALANCE, ge=0, description="每单位参照人民币 1 元的购买力。第一笔收支前可调整，开始记账后按实际收支计算余额。")
     monthly_allowance: int = setting("每月生活费", default=0, ge=0, description="首次开启发当月生活费，以后每月交租日先到账再缴费。填 0 关闭。")

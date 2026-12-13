@@ -1,4 +1,4 @@
-# MaiWeave 文档
+# MaiWeave · 麦织｜生活与情感引擎 · 文档
 
 [返回项目首页](../README.md)
 

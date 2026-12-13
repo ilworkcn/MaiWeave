@@ -589,7 +589,7 @@ class WebUI:
         share_settings = {"enabled": cfg.enabled and self.config.life.enabled, "mode": cfg.mode, "hours": f"{cfg.start_hour:02}:00—{cfg.end_hour:02}:00" if cfg.start_hour != cfg.end_hour else "全天",
                           "interval": cfg.cooldown_minutes, "retry": cfg.retry_minutes,
                           "next_check": (display_time(self.next_share_check.isoformat()) if self.next_share_check and self.next_share_check > now else "下一轮生活更新时")
-                              if cfg.enabled and self.config.life.enabled else "主动交流已关闭" if not cfg.enabled else "生活引擎已关闭"}
+                              if cfg.enabled and self.config.life.enabled else "主动交流已关闭" if not cfg.enabled else "生活与情感引擎已关闭"}
         current = self.engine.current(now)
         plans = self.store.all("plan", omit=('changes',))
         choices = sorted((p for p in plans if p.get("autonomous") and not p.get("activity_id")
@@ -617,7 +617,7 @@ class WebUI:
                 "planning_latest": (f"{latest['at']} · {latest['title']} · {latest['source']} · "
                                     f"{latest['place']} · {latest['minutes']} 分钟" if latest else "暂无自主安排"),
                 "planning_reason": latest["reason"] if latest else "等待首次安排",
-                "planning_status": self.planning_status if self.config.life.enabled else "生活引擎已关闭",
+                "planning_status": self.planning_status if self.config.life.enabled else "生活与情感引擎已关闭",
                 "planning_failure": failure["message"] if failure else "暂无失败记录",
                 "planning_history": decisions,
                 "share_status": f"已启用 · {self.config.proactive.mode}" if self.config.proactive.enabled else "已关闭",
