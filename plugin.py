@@ -38,6 +38,7 @@ from .interfaces.webui import WebUI
 from .life.continuity import Continuity
 from .life.anniversaries import Anniversaries
 from .interfaces.review import Reviews
+from .interfaces.tool_results import bounded, query_life
 
 
 def text_field(description: str) -> dict:
@@ -52,9 +53,9 @@ def operation(function):
             return {"success": False, "message": "MaiWeave 已停用"}
         try:
             self.engine.advance(self.now())
-            return {"success": True, "content": await function(self, *args, **kwargs)}
+            return {"success": True, "content": bounded(await function(self, *args, **kwargs))}
         except ValueError as error:
-            return {"success": False, "message": str(error)}
+            return {"success": False, "message": bounded(str(error))}
     return invoke
 
 
@@ -867,28 +868,19 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
         self.engine.owned("review", review_id, kwargs["stream_id"])
         return await self.reviews.decide(review_id, accept)
 
-    @Tool("maiweave_query", description="查询角色状态、计划、生活经历、长期目标、当前用户关系或原生记忆。修改前可先查询事件 ID。", parameters=schema({
+    @Tool("maiweave_query", description="查询近况、日程、经历、进行中目标、当前用户关系或原生记忆。日程默认从今天起7天，优先未结束的安排。查指定日期请填起止时间。分页时 total 和最早、最晚开始时间覆盖全部匹配日程，统计无需翻页。列表含ID，确需详情才按ID查询，有足够信息就直接回复。", parameters=schema({
         "topic": {"type": "string", "enum": ["life", "plans", "experiences", "goals", "relationship", "memory"]},
-        "query": text_field("经历或原生记忆检索词"),
-        "start": text_field("计划查询开始时间，ISO 格式"), "end": text_field("计划查询结束时间，ISO 格式"),
+        "query": text_field("可选的日程标题或地点、经历、目标标题、记忆关键词"),
+        "start": text_field("计划查询开始时间，ISO 格式"),
+        "end": text_field("计划查询截止时间，不含该时刻。只填日期时含当天"),
+        "record_id": text_field("仅查单条 plans、experiences 或 goals 详情时填已有 ID"),
+        "offset": {"type": "integer", "minimum": 0, "description": "确需下一页时填上次的 next_offset"},
     }, ["topic"]))
     @operation
-    async def query(self, topic: str, query: str = "", start: str = "", end: str = "", **kwargs):
-        session = kwargs["stream_id"]
-        if topic == "life":
-            return self.engine.snapshot(session, self.now(), kwargs.get("user_id", ""))
-        if topic == "plans":
-            return self.engine.plans(session, start, end)
-        if topic == "experiences":
-            # 共同经历由当前发言人和话题单独召回，通用查询不回传其他人的原话。
-            return self.engine.experiences(session, query, include_moments=False)
-        if topic == "goals":
-            return [g for g in self.store.all("goal") if self.engine.visible(g, session)]
-        if topic == "relationship":
-            return self.engine.relationship(session, kwargs["user_id"])
-        if topic == "memory":
-            return await self.memory.query(query, session)
-        raise ValueError("未知查询类型")
+    async def query(self, topic: str, query: str = "", start: str = "", end: str = "",
+                    record_id: str = "", offset: int = 0, **kwargs):
+        return await query_life(self, kwargs["stream_id"], kwargs.get("user_id", ""), topic,
+                                query.strip(), start, end, record_id, offset)
 
     @Tool("maiweave_create_plan", description="为角色新增计划。start/end 必须转换为明确 ISO 日期时间。participants 填写共同参与者；共同安排结束后根据实际情况确认完成。独自的角色活动可 simulation=true。", parameters=schema({"plan": PlanInput.model_json_schema()}, ["plan"]))
     @operation

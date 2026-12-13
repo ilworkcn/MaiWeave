@@ -4,6 +4,7 @@ import asyncio
 
 from maibot_sdk import Tool
 
+from .tool_results import bounded_tool
 from ..core.models import RoutineInput, ChatArrangement
 from ..integrations.life_images import FINISH_IMAGE, SENT_IMAGE, asks_selfie
 
@@ -24,6 +25,7 @@ class FeatureTools:
         "experience_id": {"type": "string", "description": "要展示的生活经历编号"},
         "framing": {"type": "string", "maxLength": 300, "description": "当前用户希望展示的画面，如单手持机自拍、物件特写、麦麦做饭的样子；沿用当前请求，并填写本轮已明确的麦麦穿着；已有图片继续复用"},
     }, ["action"]))
+    @bounded_tool
     async def show_life(self, action: str, experience_id: str = "", framing: str = "", **kwargs):
         self.require_life()
         session = kwargs["stream_id"]
@@ -93,6 +95,7 @@ class FeatureTools:
         return {**job, "status": "失败", "instruction": "本次发图已结束，失败提示已由发图流程处理。本轮用 wait 结束。"}
 
     @Tool("maiweave_chat_arrangement", description="保存聊天中已确定的角色本人临时安排，如调休、请假。填写适用时间、原话依据，调休blocked_kinds填work；更新同一事项传record_id，取消限制时填空blocked_kinds。cancel_plan_ids用于取消已有日程；plan_updates按plan_id和patch改期，沿用日程与出行逻辑。用户自己的作息使用maiweave_person_state。成功后再向用户确认安排。", parameters=parameters({"arrangement": ChatArrangement.model_json_schema()}, ["arrangement"]))
+    @bounded_tool
     async def chat_arrangement(self, arrangement: dict, **kwargs):
         self.require_life()
         return self.chat_schedule.save(ChatArrangement.model_validate(arrangement), kwargs["stream_id"], kwargs.get("user_id", ""), self.now())
@@ -103,6 +106,7 @@ class FeatureTools:
         "chapter": {"type": "integer", "minimum": 0},
         "start": {"type": "string"}, "minutes": {"type": "integer", "enum": [15,30,45,60]}, "page": {"type": "integer"},
     }, ["action"]))
+    @bounded_tool
     async def books_tool(self, action: str, book_id: str = "", start: str = "", minutes: int = 30, page: int = 0, location: str = "", chapter: int = 0, **kwargs):
         self.require_life()
         if action == "list":
@@ -129,6 +133,7 @@ class FeatureTools:
         "agreed_time": {"type": "boolean", "description": "用户明确约定在具体时刻联系时填 true；估计时间或普通关心填 false"},
         "due_at": {"type": "string", "description": "带时区的跟进时间；用户只说下午时可采用当天15点，并在 context 说明这是估计的关心时间"}, "expires_at": {"type": "string", "description": "跟进截止时间，省略时为跟进时间后24小时"}, "reason": {"type": "string"}, "unavailable_until": {"type": "string"},
     }, ["action"]))
+    @bounded_tool
     async def continuity_tool(self, action: str, record_id: str = "", title: str = "", context: str = "", due_at: str = "",
                               reason: str = "", unavailable_until: str = "", expires_at: str = "", agreed_time: bool = False, photo_subject: str = "", **kwargs):
         self.require_life()
@@ -159,6 +164,7 @@ class FeatureTools:
         "action": {"type": "string", "enum": ["status", "weather", "search", "read"]},
         "query": {"type": "string"}, "url": {"type": "string"},
     }, ["action"]))
+    @bounded_tool
     async def world_tool(self, action: str, query: str = "", url: str = "", **kwargs):
         self.require_life()
         if action == "status":
@@ -175,6 +181,7 @@ class FeatureTools:
         "action": {"type": "string", "enum": ["list", "save", "skip", "cancel"]},
         "routine": RoutineInput.model_json_schema(), "rule_id": {"type": "string"}, "on_date": {"type": "string"},
     }, ["action"]))
+    @bounded_tool
     async def routine_tool(self, action: str, routine: dict | None = None, rule_id: str = "", on_date: str = "", **kwargs):
         self.require_life()
         session, now = kwargs["stream_id"], self.now()
@@ -191,19 +198,23 @@ class FeatureTools:
             return self.rhythm.cancel(rule_id, session, now)
         raise ValueError("未知重复日程操作")
 
-    @Tool("maiweave_space", description="查询角色虚拟地图和路线，开始出行，添加地点或连接路线。路线为双向、耗时按分钟；移动进度按路线耗时更新。map 查看已登记地点，route 查看耗时，move 出发。", parameters=parameters({
+    @Tool("maiweave_space", description="查询角色虚拟地图和路线，开始出行，添加地点或连接路线。路线为双向、耗时按分钟；移动进度按路线耗时更新。map 查看已登记地点，可用 name 筛选，route 查看耗时，move 出发。", parameters=parameters({
         "action": {"type": "string", "enum": ["map", "route", "move", "save_place", "save_route"]},
         "origin": {"type": "string"}, "destination": {"type": "string"}, "name": {"type": "string"},
         "description": {"type": "string"}, "outdoor": {"type": "boolean"},
         "minutes": {"type": "integer", "minimum": 1}, "mode": {"type": "string"},
         "fare": {"type": "integer", "minimum": 0, "description": "单程车费，知道票价时填写，免费填0"},
     }, ["action"]))
+    @bounded_tool
     async def space_tool(self, action: str, origin: str = "", destination: str = "", name: str = "", description: str = "",
                          outdoor: bool = False, minutes: int = 1, mode: str = "步行", fare: int | None = None, **kwargs):
         self.require_life()
         self.engine.advance(self.now())
         if action == "map":
-            return self.life_map(self.engine.plans(kwargs["stream_id"]))
+            data = self.life_map(self.engine.plans(kwargs["stream_id"]))
+            places = [p["name"] for p in data["places"] if name in p["name"]]
+            return {"location": data["location"], "journey": data["journey"], "places": places,
+                    "地点总数": len(places), "next_stop": data["next_stop"]}
         if action == "route":
             return self.spatial.route(origin or self.engine.state()["location"], destination)
         if action == "move":
@@ -217,6 +228,7 @@ class FeatureTools:
     @Tool("maiweave_dream", description="回忆已经保存的梦境，或为一段已完成睡眠生成梦境。梦境保存在独立档案中，回忆时以梦境视角讲述。", parameters=parameters({
         "action": {"type": "string", "enum": ["list", "generate"]}, "plan_id": {"type": "string"},
     }, ["action"]))
+    @bounded_tool
     async def dream_tool(self, action: str, plan_id: str = "", **kwargs):
         self.require_life()
         if action == "list":
@@ -229,6 +241,7 @@ class FeatureTools:
     @Tool("maiweave_habits", description="查询从已完成活动学到的习惯，立即学习，或启用、忽略一条习惯。每条习惯关联已完成活动的记录。", parameters=parameters({
         "action": {"type": "string", "enum": ["list", "learn", "enable", "disable"]}, "habit_id": {"type": "string"},
     }, ["action"]))
+    @bounded_tool
     async def habits_tool(self, action: str, habit_id: str = "", **kwargs):
         self.require_life()
         if action == "learn":
