@@ -125,6 +125,8 @@ class ChatSchedule:
             entry = {"发言人ID": str(item.get("user_id", "")), "时间": at.isoformat(), "发言人": item.get("user_nickname", ""),
                      "角色本人": bool((item.get("account_id") or row["bot_id"]) and str(item.get("user_id")) == str(item.get("account_id") or row["bot_id"])),
                      "内容": text[:500]}
+            if p.chat_context.kinds.get(session) == "group" and (item.get("is_mentioned") or item.get("is_at")):
+                entry["提到角色"] = True
             size = len(json.dumps(entry, ensure_ascii=False))
             if used + size > budget:
                 break
@@ -185,6 +187,14 @@ class ChatSchedule:
                           "单独检查对方是否已经说出这件事的结果、取消或表示不愿再聊。若是，必须在moments中写"
                           f'{{"kind":"回应","index":对应用户消息编号,"title":{json.dumps(topic["title"], ensure_ascii=False)}}}，'
                           "即使角色没有日程变动也要填写。无关消息略过。")
+        group = p.chat_context.kinds.get(session) == "group" and p.config.context.people
+        if group:
+            extra = ("群聊可选填moments。只记群友与角色共同完成的特别小事（共同经历）或双方接过的梗（共同笑点），"
+                     "index填群友发言编号，reply_index填角色随后接话编号，title写简短原意。多人参与的公共梗才填group_wide=true。"
+                     '提到角色=true 的群友直接鼓励或责备你时，即使没有日程也填 moments，例如'
+                     '{"moments":[{"kind":"群聊反馈","index":1,"title":"鼓励"}]}。title只填鼓励或责备。旁人对话和玩笑略过。')
+        if group or close:
+            extra += "共同经历或笑点可用keywords列出原话中的别名、物件或梗词，最多4个。"
         photo_prompt = ""
         if any(not m["角色本人"] and any(w in m["内容"] for w in ("拍", "照片", "发图", "配图")) for m in messages):
             photo_prompt = ("另有约好到点发图时填写 photos，独立于日程 ID。每项为 subject（照片主体，如早餐）、due_at（含日期和时区）、"
@@ -250,21 +260,35 @@ class ChatSchedule:
         for value in sorted(result.promises, key=lambda v: v.action == "answered"):
             spoken = next(m["时间"] for m in messages if m["角色本人"] and value.evidence in m["内容"])
             p.continuity.plan_promise(value, session, now, spoken)
-        if close and result.moments:
+        if (close or group) and result.moments:
             self.save_moments(result.moments, ordered, session, user, concerns, now)
 
     def save_moments(self, moments, messages, session, user, concerns, now):
-        """只接受当前私聊双方的原话，重复分析同一段历史时沿用原记录。"""
+        """按原会话和实际发言人保存，重复分析同一段历史时沿用原记录。"""
         p = self.p
+        group = p.chat_context.kinds.get(session) == "group"
         closed = set()
         for item in sorted(moments, key=lambda m: m.kind != "回应"):
             if not 1 <= item.index <= len(messages) or not item.title.strip():
                 continue
             msg = messages[item.index - 1]
-            if msg["角色本人"] or msg["发言人ID"] != user:
+            if group:
+                if item.kind in {"关心", "回应"}:
+                    continue
+                user = msg["发言人ID"]
+            if not user or msg["角色本人"] or msg["发言人ID"] != user:
                 continue
             at = p.engine.time(msg["时间"])
             if at > now:
+                continue
+            if item.kind == "群聊反馈":
+                if (group and msg.get("提到角色") and item.title in {"鼓励", "责备"}
+                        and now - at <= timedelta(minutes=15)):
+                    reason = "群里有人给我打气" if item.title == "鼓励" else "在群里被说了几句"
+                    if not any(r["reason"] in {"群里有人给我打气", "在群里被说了几句"}
+                               and p.engine.time(r["at"]) >= now - timedelta(minutes=30)
+                               for r in p.store.all("emotion")):
+                        p.engine.affect(1 if item.title == "鼓励" else -1, 0, reason, now, 0, session)
                 continue
             if item.kind == "回应":
                 closed.add(item.title)
@@ -293,15 +317,32 @@ class ChatSchedule:
                 reply = messages[item.reply_index - 1]
                 if not reply["角色本人"]:
                     continue
-                if any(r["occurred_at"] == reply["时间"] or r["summary"] == item.title
-                       for r in p.store.shared_moments(session, 40)):
-                    continue
                 if p.engine.time(reply["时间"]) <= now:
                     details = {"共同经历": user, "对方": msg["内容"][:120], "麦麦": reply["内容"][:120]}
                     if item.kind == "共同笑点":
                         if any(re.fullmatch(r"(?:[哈嘿呵嘻噗]+|笑死我了)[\s。，！？!~～]*", line["内容"]) for line in (msg, reply)):
                             continue
                         details["共同笑点"] = item.title
-                    p.engine.record_experience(ExperienceInput(summary=item.title, occurred_at=reply["时间"],
-                        source="observed", evidence=msg["内容"][:180] + " / " + reply["内容"][:180],
-                        details=details), session, now)
+                    if group:
+                        details["群聊"] = "全群" if item.group_wide and len({
+                            m["发言人ID"] for m in messages[item.index-1:item.reply_index] if not m["角色本人"]
+                        }) >= 2 else "个人"
+                    words = [w.strip() for w in item.keywords if 2 <= len(w.strip()) <= 16
+                             and (w.strip() in msg["内容"] or w.strip() in reply["内容"])]
+                    if words:
+                        details["关联词"] = "、".join(dict.fromkeys(words))
+                    for key, title, _, joke, _, _, replayed in p.store.moment_titles(session, user, group):
+                        if title == item.title and bool(joke) == bool(details.get("共同笑点")):
+                            old = p.store.get("experience", key)
+                            if old["details"].get("群聊") != details.get("群聊"):
+                                continue
+                            if reply["时间"] > (replayed or old["occurred_at"]):
+                                with p.store.db:
+                                    p.store.put("experience", {**old, "replayed_at": reply["时间"]})
+                            break
+                    else:
+                        if any(r["occurred_at"] == reply["时间"] for r in p.store.shared_moments(session, 40)):
+                            continue
+                        p.engine.record_experience(ExperienceInput(summary=item.title, occurred_at=reply["时间"],
+                            source="observed", evidence=msg["内容"][:180] + " / " + reply["内容"][:180],
+                            details=details), session, now)

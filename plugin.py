@@ -880,7 +880,8 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
         if topic == "plans":
             return self.engine.plans(session, start, end)
         if topic == "experiences":
-            return self.engine.experiences(session, query)
+            # 共同经历由当前发言人和话题单独召回，通用查询不回传其他人的原话。
+            return self.engine.experiences(session, query, include_moments=False)
         if topic == "goals":
             return [g for g in self.store.all("goal") if self.engine.visible(g, session)]
         if topic == "relationship":

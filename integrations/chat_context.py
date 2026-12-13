@@ -99,19 +99,37 @@ def select_fields(row, names):
     return {key: row[key] for key in names if key in row and row[key] not in ("", None, [], {})}
 
 
-def matching_moments(rows, text, *, continuing=False, jokes=False):
-    """明确提到的往事优先。共同笑点只随相关话题出现。"""
-    terms = set(re.findall(r"(?=([\w]{2}))", text[:300]))
-    terms.difference_update(("继续", "上次", "昨天", "目标", "进度", "后来", "今天", "这次", "那个", "这个"))
+def matching_moments(store, session, user, text, now, *, group=False, continuing=False, jokes=False, only_jokes=False):
+    """点名可查旧事，泛指只接近期经历。只读取胜出的两条原文。"""
+    terms = set(re.findall(r"(?=(\w{2}))", text[:300]))
+    terms.difference_update("继续 上次 昨天 目标 进度 后来 今天 这次 那个 这个 记得 还记 怎么 么样 我们 你说 说的 之前 时候 一下 那次 以前 了吗".split())
+    if not terms and not continuing:
+        return []
     matches = []
-    for row in rows:
-        joke = row["details"].get("共同笑点")
-        if joke and not jokes:
+    for i, (key, title, aliases, joke, owner, importance, replayed) in enumerate(store.moment_titles(session, user, group)):
+        if (joke and not jokes) or (only_jokes and not joke):
             continue
-        score = sum(word in row["summary"] for word in terms)
-        if score or (continuing and not joke):
-            matches.append((score, row))
-    return [row for _, row in sorted(matches, key=lambda item: -item[0])]
+        named = title in text or any(w in text for w in (aliases or "").split("、") if len(w) >= 2)
+        score = sum(w in title for w in terms)
+        if not (named or score or (continuing and not joke and i < store.moment_window)):
+            continue
+        if (joke and replayed and not named and score < 2
+                and replayed > (now - timedelta(hours=6)).isoformat()):
+            continue
+        matches.append(((named, score, owner == str(user), importance or 0, bool(replayed), -i), key))
+    return [store.get("experience", key) for _, key in sorted(matches, reverse=True)[:2]]
+
+
+def moment_context(row, text, group):
+    details = row["details"]
+    key = "过去一起玩过的梗" if details.get("共同笑点") else "群里一起做过" if group else "事情"
+    item = {key: row["summary"]}
+    matched = [w for w in details.get("关联词", "").split("、") if w and w in text]
+    if matched:
+        item["当时的说法"] = "、".join(matched)
+    if not group and (matched or not details.get("共同笑点")):
+        item["原话"] = row["evidence"][:120]
+    return item
 
 
 def deduplicate(snapshot):
@@ -159,6 +177,11 @@ class ChatContext:
         group = self.kinds.get(session) == "group"
         mode = {1: "精简", 2: "均衡", 3: "丰富"}[cfg.group_mode if group else cfg.private_mode]
         reply = stage == "回复"
+        utterance = self.messages.get(session) or text
+        short_ack = (self.kinds.get(session) == "private" and chatting and session not in self.proactive_turns
+                     and not book_id and SHARE_ACKNOWLEDGEMENT.fullmatch(utterance.strip()))
+        if short_ack:
+            mode = "精简"
         guide = "\n【此刻的生活】这是你的经历和感受，顺着对方的话聊。计划用将来时，只有记下的梦才说梦见。聊到作品时，具体情节和引文以读过的原文或查到的资料为准。\n" if reply else GUIDE
         budget = (cfg.group_chars if group else cfg.private_chars) - len(closing)
         count, chars = {"精简": (1, 180), "均衡": (3, 300), "丰富": (6, 600)}[mode]
@@ -258,8 +281,9 @@ class ChatContext:
         identity = p.config.life.occupation.strip() or (store.find("runtime", "occupation") or {}).get("name")
         if identity and identity != "未设定":
             add("日常身份", identity, current.get("kind") in {"study", "work"})
+        recent_life = store.recent_life(session) if not short_ack else []
         if not working:
-            recent_work = next((e for e in engine.experiences(session, limit=8)
+            recent_work = next((e for e in recent_life[:8]
                                 if "手头工作" in e["details"] and
                                 0 <= (now - engine.time(e["occurred_at"])).total_seconds() < 3 * 3600), None)
             if recent_work:
@@ -289,8 +313,12 @@ class ChatContext:
         if state["mood"] < -15:
             tone.append("心里低落，语气收一点")
         speaker = self.speakers.get(session, "")
-        close = private and bool(speaker) and cfg.people and p.living.intimacy(session, speaker) >= 2
+        familiar = bool(speaker) and cfg.people and p.living.intimacy(session, speaker) >= 2
+        close = private and familiar
+        if group and reply and familiar and chatting:
+            add("群聊语气", "和当前发言人熟悉，语气可以亲切些，只聊群里公开说过的事。", True)
         relaxed = (chatting and session not in self.proactive_turns and not tone and not working
+                   and not re.search(r"别开玩笑|别闹|认真点|难过|伤心|崩溃|委屈|求助|去世|生病", utterance)
                    and not closing and not awake and "道别" not in snapshot and "睡意" not in snapshot)
         if work:
             if stage == "回复":
@@ -352,19 +380,18 @@ class ChatContext:
         add("encounters", p.presence.encounter_context(session, self.speakers.get(session, ""), now, group, offer=stage == "Planner"), True)
         if cfg.sharing and p.config.proactive.enabled:
             acknowledgement = SHARE_ACKNOWLEDGEMENT.fullmatch(text.strip())
-            if not acknowledgement:
+            if not acknowledgement and not short_ack:
                 topics = p.living.receipts.context(session, now)
                 for topic in topics:
                     if topic["id"] == handled:
                         topic["本句接话已记录"] = True
                 add("shared_topics", topics, True)
-        if cfg.people and private and text:
-            shared = matching_moments(store.shared_moments(session, store.moment_window, user=speaker or None),
-                                      text, continuing=continuation_topic, jokes=close and relaxed)
+        if cfg.people and chatting and (private or group) and utterance and not short_ack and session not in self.proactive_turns:
+            shared = matching_moments(store, session, speaker, utterance, now, group=group,
+                                      continuing=continuation_topic and private, jokes=(close or group) and relaxed)
             if shared:
-                add("一起经历过", [{"过去一起玩过的梗": r["summary"]} if r["details"].get("共同笑点")
-                                else {"事情": r["summary"], "原话": r["evidence"][:150]} for r in shared[:2]], True)
-        if reply and relaxed:
+                add("一起经历过", [moment_context(r, utterance, group) for r in shared], True)
+        if reply and relaxed and not short_ack:
             add("闲聊口吻", "对方倾诉或求助先认真听。轻松时按性格偶尔自嘲、接梗，对方没接就收。"
                 + ("熟人间可以顺着玩笑逗一句。" if close else "")
                 + "接梗时沿用刚说过的事实，旧梗只借说法，别另编经历或梦。", True)
@@ -414,7 +441,13 @@ class ChatContext:
                 add("goals", [g for g in rows("goal") if g["status"] == "active"], continuation_topic)
         if cfg.experiences and (experience_topic or mode != "精简"):
             add("experiences", [select_fields(e, ("id", "summary", "occurred_at", "source", "evidence", "details"))
-                                for e in engine.experiences(session, limit=12) if "书名" not in e["details"] and not e["details"].get("共同笑点")][:count], experience_topic)
+                                for e in recent_life if "书名" not in e["details"]][:count], experience_topic)
+        elif cfg.experiences and group and chatting and relaxed:
+            terms = set(re.findall(r"(?=(\w{3}))", utterance[:300])) - {"怎么样", "有没有", "我觉得", "不知道", "是不是"}
+            related = next((e for e in recent_life if not e["session_id"] and e["source"] == "simulated"
+                            and "书名" not in e["details"] and any(w in e["summary"] for w in terms)), None)
+            if related:
+                add("聊到的近况", select_fields(related, ("summary", "occurred_at")), True)
         if cfg.environment and (world_topic or mode != "精简"):
             environment = p.world.context(now)
             environment["discoveries"] = discoveries

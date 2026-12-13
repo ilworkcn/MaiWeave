@@ -1125,7 +1125,7 @@ class WebUI:
                 "food_notes": self.engine.wallet.pantry_notes(),
                 "month_flow": {"income": sum(a for a in amounts if a > 0), "spent": -sum(a for a in amounts if a < 0)},
                 "shared_moments": [{"title": r["summary"], "at": r["occurred_at"][:10],
-                                    "name": names.get((r["session_id"], r["details"]["共同经历"]), "私聊")}
+                                    "name": names.get((r["session_id"], r["details"]["共同经历"]), "群聊" if r["details"].get("群聊") else "私聊")}
                                    for r in self.store.shared_moments()],
                 "payments": self.store.page("payment", size=20, time_field="at")["items"],
                 "loans": loans}

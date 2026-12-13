@@ -323,8 +323,9 @@ class LifeEngine:
                     self.store.put("activity_memory", memory)
         return record
 
-    def experiences(self, session: str, query: str = "", limit: int = 10) -> list[dict]:
+    def experiences(self, session: str, query: str = "", limit: int = 10, *, include_moments=True) -> list[dict]:
         records = [e for e in self.store.all("experience") if self.visible(e, session)
+                   and (include_moments or not e["details"].get("共同经历"))
                    and (not query or query in e["summary"] or any(query in v for v in e["details"].values()))]
         return sorted(records, key=lambda e: self.time(e["occurred_at"]), reverse=True)[:limit]
 

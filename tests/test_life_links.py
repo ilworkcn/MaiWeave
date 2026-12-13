@@ -474,3 +474,81 @@ def test_laughter_alone_does_not_make_an_inside_joke(plugin):
     moment = PrivateMoment(kind="共同笑点", title="日偏食", index=1, reply_index=2)
     plugin.chat_schedule.save_moments([moment], lines, "chat-a", "alice", [], now)
     assert not plugin.store.shared_moments("chat-a")
+
+
+def test_old_alias_survives_replay_and_cleanup(plugin):
+    p = plugin
+    c = p.chat_context
+    c.kinds["a"], c.speakers["a"] = "private", "friend"
+    p.store.put("profile", {"id":"friend", "user_id":"friend", "session_id":"a",
+                            "intimacy_mode":"manual", "intimacy":2})
+    now = p.now()
+    old = now - timedelta(days=210)
+    def remember(at):
+        lines = [{"角色本人":False, "时间":at.isoformat(), "发言人ID":"friend", "内容":"焦圈圈叫什么？"},
+                 {"角色本人":True, "时间":at.isoformat(), "发言人ID":"bot", "内容":"锅底天文台开张了"}]
+        p.chat_schedule.save_moments([PrivateMoment(kind="共同笑点", index=1, reply_index=2,
+            title="锅底天文台开张了", keywords=["焦圈圈", "编造的别名"])], lines, "a", "friend", [], now)
+    remember(old)
+    first, = p.store.shared_moments("a")
+    assert first["details"]["关联词"] == "焦圈圈"
+    with p.store.db:
+        for i in range(3000):
+            p.store.put("experience", {**first, "occurred_at":(old + timedelta(minutes=i+1)).isoformat(),
+                "id":str(i), "summary":f"新玩笑{i}", "details":{"共同经历":"friend"}})
+    p.config.context.private_chars = 1200
+    for stage in ("Planner", "回复"):
+        text = c.build("a", text="焦圈圈呢", stage=stage)
+        assert "锅底天文台" in text and "焦圈圈" in text and len(text) <= 1200
+    assert "锅底天文台" not in c.build("a", text="好难过，焦圈圈呢")
+    assert first["id"] in p.retention.collect(now)[0]["experience"]
+    remember(now)
+    p.retention.clean(now)
+    assert p.store.count("experience") == 40
+    assert "锅底天文台" in c.build("a", text="焦圈圈呢")
+    assert "锅底天文台" not in c.build("a", text="锅底")
+    assert "锅底天文台" in c.build("a", text="锅底天文台呢")
+    c.speakers["a"] = "other"
+    assert "锅底天文台" not in c.build("a", text="焦圈圈呢")
+
+
+def test_group_moments_scoped_and_addressed(plugin):
+    p = plugin
+    c = p.chat_context
+    c.kinds.update(g="group", h="group")
+    c.speakers.update(g="alice", h="alice")
+    now = p.now()
+    save_joke(p, now, "g")
+    assert "锅底天文台" in c.build("g", text="煎蛋")
+    assert "锅底天文台" not in c.build("h", text="煎蛋")
+    c.speakers["g"] = "bob"
+    assert "锅底天文台" not in c.build("g", text="今天煎蛋")
+    lines = [{"角色本人":False, "时间":now.isoformat(), "发言人ID":"alice", "内容":"兔子取名吧"},
+             {"角色本人":False, "时间":now.isoformat(), "发言人ID":"bob", "内容":"兔子叫小圆吧"},
+             {"角色本人":True, "时间":now.isoformat(), "发言人ID":"bot", "内容":"好，叫小圆"}]
+    p.chat_schedule.save_moments([PrivateMoment(kind="共同经历", index=1, reply_index=3,
+        title="兔子叫小圆", group_wide=True)], lines, "g", "bob", [], now)
+    c.speakers["g"] = "charlie"
+    assert "小圆" in c.build("g", text="兔子叫什么")
+    assert "小圆" not in c.build("h", text="兔子叫什么")
+    c.kinds["g"] = "private"
+    assert "小圆" not in c.build("g", text="兔子叫什么")
+    c.kinds["g"] = "group"
+    feedback = PrivateMoment(kind="群聊反馈", title="鼓励", index=1)
+    lines[0]["内容"] = "好棒"
+    for tagged, expected in ((False, 0), (True, 1), (True, 1)):
+        lines[0]["提到角色"] = tagged
+        p.chat_schedule.save_moments([feedback], lines, "g", "alice", [], now)
+        assert p.store.count("emotion") == expected
+
+
+def test_short_ack_keeps_review_and_limits(plugin):
+    p = plugin
+    c = p.chat_context
+    c.kinds["a"] = "private"
+    p.store.put("review", {"session_id":"a", "id":"pending-x", "status":"待确认", "action":"cancel", "conflicts":[]})
+    for stage in ("Planner", "回复"):
+        prompt = c.build("a", text="这样呀", stage=stage)
+        assert "pending-x" in prompt and c.recent[0]["mode"] == "精简"
+        c.build("a", text="这样呀，然后呢？", stage=stage)
+        assert c.recent[0]["mode"] == "均衡"

@@ -976,10 +976,9 @@ class Living:
             pool.remove(event)
         if candidates and close and user and self.config.context.people:
             store = self.engine.store
-            jokes = [r for r in store.shared_moments(session, store.moment_window, user=user)
-                     if r["details"].get("共同笑点")]
             for i, item in enumerate(candidates):
-                related = matching_moments(jokes, item["summary"] + " " + (item.get("share_point") or ""), jokes=True)
+                related = matching_moments(store, session, user, item["summary"] + " " + (item.get("share_point") or ""),
+                                           now, jokes=True, only_jokes=True)
                 if related:
                     candidates[i] = {**item, "_joke": related[0]["summary"][:60]}
         return candidates
