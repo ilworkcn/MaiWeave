@@ -38,7 +38,7 @@ with sync_playwright() as p:
         if data['share_settings']['mode'] == '自然交流':
             assert '可能选择静默，本轮不发送消息' in page.locator('#shareContext').inner_text()
         assert '预计下次检查' in page.locator('#shareSettings').inner_text()
-        cards = page.locator('#shareSummary details')
+        cards = page.locator('#shareSummary .share-recipient')
         for i, row in enumerate(data['share_summary']):
             card = cards.nth(i)
             bond = row.get('bond')
@@ -48,7 +48,7 @@ with sync_playwright() as p:
                     card.locator(selector).click()
                     assert page.evaluate('window.jump') == {'id': 'anniversaries', 'state': {'profile_id': bond['id']}}
         if not cards.first.evaluate('el => el.open'):
-            cards.first.locator('summary').click()
+            cards.first.locator('.share-top').click()
         assert '最近判断' in page.locator('#shareSummary').inner_text()
         assert not errors, errors
         assert page.locator('#error').is_hidden()

@@ -102,6 +102,21 @@ console.log('键盘查看当前试画与提示词通过');
   assert.equal(ui.shareSummary.innerHTML.includes('启用主动交流'),!configured);
   ui.openProfiles.onclick();assert.equal(page,'anniversaries');
  }
+ const row={session:'a',session_name:'小满',session_detail:'私聊',sent:1,limit:4,pending:[],
+  share_mood:{sent_at:'2026-12-14T10:44',sent_text:'小纸花',share_reason:'想起上次的折纸',expectation:'随手分享',response:'像在伸懒腰'}};
+ const data={share_settings:{interval:60},share_summary:[row]};
+ ui.shareSummary.children=[];
+ paint(data);
+ assert(ui.shareSummary.innerHTML.includes('class="share-quote">小纸花'));
+ assert(ui.shareSummary.innerHTML.includes('对方的回应</b>像在伸懒腰'));
+ assert(ui.shareSummary.innerHTML.includes('为什么分享'));
+ ui.shareSummary.querySelectorAll=selector=>selector==='.share-reason[open]'?
+  [{dataset:{key:JSON.stringify(['a','2026-12-14T10:44'])}}]:[];
+ paint(data);
+ assert.match(ui.shareSummary.innerHTML,/class="share-reason" [^>]* open>/);
+ row.share_mood.sent_at='2026-12-14T12:00';
+ paint(data);
+ assert.doesNotMatch(ui.shareSummary.innerHTML,/class="share-reason" [^>]* open>/);
 }
 {
  const box=new Element('div'),calls=[];

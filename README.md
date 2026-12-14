@@ -155,6 +155,15 @@
   <a href="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/life-relationships.webp"><img src="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/life-relationships.webp" width="800" alt="三张私聊卡片分别展示恋人、好友和普通关系，蓝色、绿色和粉色进度条依次表示熟悉、信任和亲近"></a>
 </p>
 
+### 📖 还记得「锅底天文台」吗？
+
+上次煎蛋破了个角，你们给平底锅起了个外号。下次再聊起煎蛋，麦麦就有机会接上这个梗。展开「主动交流」下方的**一起经历过的事**，能翻到最近 4 件共同经历和笑话。
+
+<p align="center">
+  <sub>「一起经历过的事」实机演示 · 示例记录</sub><br>
+  <a href="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/life-shared-moments.webp"><img src="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/life-shared-moments.webp" width="800" alt="一起经历过的事按日期展示锅底天文台、换书时的折角、初雪和毛线兔小团子"></a>
+</p>
+
 ### 📚 周五的换书会，周一就开始忙了
 
 周一拟通知，周二登记同事带来的书，周三分类编目，周四布置换书角。到了周五，麦麦午休时还在跟同事聊想换哪本书。周末就换个节奏，去公园拍松枝上的霜，再到图书馆找沈从文的散文集。
