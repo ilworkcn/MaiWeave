@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/banner.png" width="800" alt="MaiWeave：让麦麦有自己的生活，也让你参与其中">
+<img src="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/banner.webp" width="800" alt="MaiWeave：让麦麦有自己的生活，也让你参与其中">
 
 # MaiWeave · 麦织｜生活与情感引擎
 
@@ -45,7 +45,7 @@
 麦麦正在校对样书，你问她封底改了哪里，她约好七点四十左右再讲。**19:39:55**，她收工回来自己发来一句「刚收工啦，来跟你说一声」，接着把封底署名的结果说完。约好“明早发早餐照片”，或者定一条“每晚 23:15 用 MCP 查健康并催睡”，到点也会照着办。
 
 <p align="center">
-  <a href="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/after-work-chat.png"><img src="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/after-work-chat.png" width="620" alt="本地聊天室实机记录：麦麦答应下班后再聊，19:39:55 主动回来告诉你，封底的署名核对无误。"></a>
+  <a href="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/after-work-chat.webp"><img src="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/after-work-chat.webp" width="620" alt="本地聊天室实机记录：麦麦答应下班后再聊，19:39:55 主动回来告诉你，封底的署名核对无误。"></a>
 </p>
 
 ### 锅底天文台，今天开张了吗？
@@ -67,7 +67,7 @@
 刚做好猫咪蛋包饭、钩完围着紫色围巾的小兔子，都可以顺手发张图过来；你追问“长什么样”，她也会照着那段经历补图。
 
 <p align="center">
-  <a href="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/life-image-chat.png"><img src="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/life-image-chat.png" width="620" alt="分享猫咪蛋包饭和围着紫色围巾的手工兔子"></a>
+  <a href="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/life-image-chat.webp"><img src="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/life-image-chat.webp" width="620" alt="分享猫咪蛋包饭和围着紫色围巾的手工兔子"></a>
 </p>
 
 出门裹暖一点，回家轻松一点。室外 **-4.3℃**，她在公园穿上羽绒服、戴好围巾手套；回到温暖的厨房，沿用同一张参考图换上米白色毛衣。支持 OpenAI 兼容、Gemini、DashScope、Unsloth、[ModelScope 魔搭](docs/配置指南.md#接入-modelscope-魔搭) 和 **ComfyUI 原生工作流**。[查看图片与角色卡说明 →](docs/使用手册.md#聊天里看看麦麦做了什么)
@@ -78,8 +78,8 @@
     <th width="50%">🏡 厨房里的小日常（室内）</th>
   </tr>
   <tr>
-    <td align="center"><a href="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/life-outdoor-outfit.png"><img src="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/life-outdoor-outfit.png" width="380" alt="零下天气里，麦麦穿羽绒服、围巾和手套在公园自拍"></a></td>
-    <td align="center"><a href="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/life-indoor-outfit.png"><img src="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/life-indoor-outfit.png" width="380" alt="沿用户外图的人物外貌，麦麦换上米白色毛衣，在温暖厨房展示小兔子"></a></td>
+    <td align="center"><a href="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/life-outdoor-outfit.webp"><img src="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/life-outdoor-outfit.webp" width="380" alt="零下天气里，麦麦穿羽绒服、围巾和手套在公园自拍"></a></td>
+    <td align="center"><a href="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/life-indoor-outfit.webp"><img src="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/life-indoor-outfit.webp" width="380" alt="沿用户外图的人物外貌，麦麦换上米白色毛衣，在温暖厨房展示小兔子"></a></td>
   </tr>
 </table>
 
@@ -93,8 +93,8 @@
     <th width="50%">💭 追问上次的疑问，接着往下聊</th>
   </tr>
   <tr>
-    <td align="center"><a href="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/reading-share.png"><img src="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/reading-share.png" width="420" alt="麦麦读过书后主动分享对人物的感想"></a></td>
-    <td align="center"><a href="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/reading-followup.png"><img src="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/reading-followup.png" width="420" alt="追问上次的疑问，麦麦结合续读内容继续讨论"></a></td>
+    <td align="center"><a href="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/reading-share.webp"><img src="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/reading-share.webp" width="420" alt="麦麦读过书后主动分享对人物的感想"></a></td>
+    <td align="center"><a href="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/reading-followup.webp"><img src="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/reading-followup.webp" width="420" alt="追问上次的疑问，麦麦结合续读内容继续讨论"></a></td>
   </tr>
 </table>
 
@@ -103,7 +103,7 @@
 准备睡觉前，她还记得你昨晚加班辛苦，过来抱抱、道声晚安。
 
 <p align="center">
-  <a href="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/goodnight-chat.png"><img src="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/goodnight-chat.png" width="560" alt="麦麦睡前道晚安，记得对方昨晚加班，叮嘱早点休息"></a>
+  <a href="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/goodnight-chat.webp"><img src="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/goodnight-chat.webp" width="560" alt="麦麦睡前道晚安，记得对方昨晚加班，叮嘱早点休息"></a>
 </p>
 
 平时聊起近况，她也会记住各自的分寸和节奏：
