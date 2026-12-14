@@ -518,7 +518,14 @@ $('shareSummary').innerHTML=d.share_summary.map(r=>{
  <div class="share-pending"><h3>待跟进${r.pending.length?' · '+r.pending.length:''}</h3>
  ${r.pending.length?r.pending.map(t=>`<div class="share-task"><b>${esc(t.title)}</b><small>${t.status==='等待发送回执'?'等待发送回执':'最早判断 · '+stamp(t.next_at)}</small><small>截止 · ${stamp(t.expires_at)}</small></div>`).join(''):'<p class="muted">暂无待跟进事项</p>'}
  <p class="muted">今日剩余 ${remaining} 次 · 上次发送 ${stamp(r.last_sent)}</p></div></div></details>`;
-}).join('')||'<p class="empty">在个人资料中选择交流聊天流，开启主动交流。</p>';
+}).join('');
+if(!d.share_summary.length){
+ $('shareSummary').innerHTML=`<div class="empty"><strong>还没有设置主动交流对象</strong>
+ <p>在「人物与纪念日」的「个人资料」中点击「新建」，选择人物画像和「交流与提醒聊天流」后保存。</p>
+ ${settings.configured?'':'<p>在「插件配置 → 交流与记忆 → 主动交流」中打开「启用主动交流」。</p>'}
+ <button class="btn" id="openProfiles">前往人物与纪念日 →</button></div>`;
+ $('openProfiles').onclick=()=>maibot.navigate('anniversaries');
+}
 }
 let chosenPlace='', navigation=null,accountAvatar='',loadingAvatar=false;
 async function loadMapAvatar(){

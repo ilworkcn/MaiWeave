@@ -59,6 +59,7 @@ async def test_first_spoken_birthday_reads_native_person_before_save(plugin):
     plugin.config.memory.enabled = True
     plugin.ctx.chat = SimpleNamespace(get_all_streams=AsyncMock(return_value=[{"stream_id":"a", "platform":"qq"}]))
     plugin.ctx.person = SimpleNamespace(get_id=AsyncMock(return_value="person-a"), get_value=AsyncMock(return_value="u"))
+    plugin.memory.person_facts = AsyncMock(return_value=[])
     plugin.memory.people = AsyncMock(return_value={"items":[{"person_id":"person-a", "person_name":"小明", "profile_text":"生日为八月三日，角色的恋人"}]})
     row = plugin.memory.people.return_value["items"][0]
     plugin.memory.person_profile = AsyncMock(return_value={**row, "manual_override_text": row.get("manual_override", {}).get("override_text", "")})

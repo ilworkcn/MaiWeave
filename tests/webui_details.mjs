@@ -85,3 +85,33 @@ console.log('草稿编辑、取消发布与按钮联动通过');
  }
 }
 console.log('键盘查看当前试画与提示词通过');
+
+{
+ const overview=readFileSync(new URL('../webui/overview.html',import.meta.url),'utf8').replace(/\r\n/g,'\n');
+ const code=overview.slice(overview.indexOf('function paintShares('),overview.indexOf("let chosenPlace="));
+ const ui={},get=id=>ui[id]??={querySelectorAll:()=>[]};
+ let page;
+ const paint=new Function('$','esc','maibot',code+';return paintShares')(get,String,{navigate:id=>{page=id}});
+ for(const configured of [false,true]){
+  paint({share_settings:{mode:'自然交流',configured},share_summary:[]});
+  assert(ui.shareSummary.innerHTML.includes('交流与提醒聊天流'));
+  assert.equal(ui.shareSummary.innerHTML.includes('启用主动交流'),!configured);
+  ui.openProfiles.onclick();assert.equal(page,'anniversaries');
+ }
+}
+{
+ const box=new Element('div'),calls=[];
+ const document={createElement:tag=>Object.assign(new Element(tag),{dataset:{}})};
+ const draw=new Function('$','document','data','canLeave','run','reviewed','refresh','message',
+  source('profileOverview')+';return profileOverview')(()=>box,document,{memory_enabled:true},()=>true,work=>work(),
+  async(action,args)=>{calls.push([action,args]);return true},async id=>calls.push(id),()=>{});
+ const row={id:'sample',name:'小云',person_id:'person',interaction:{familiarity:90,trust:90,closeness:85},intimacy:3,
+  relationship_reason:'已确认关系',review_state:{checked:'2026-04-01T08:15:00'},next_review:'2026-04-08T08:15:00'};
+ draw(row);
+ assert(nodes(box).some(n=>n.textContent.includes('2026-04-08 08:15')));
+ await nodes(box).find(n=>n.textContent==='重新判断关系').onclick();
+ assert.deepEqual(calls,[['recheck',{profile_id:'sample'}],'sample']);
+ draw({...row,intimacy_mode:'manual'});
+ assert(!nodes(box).some(n=>n.textContent.includes('复核')||n.textContent==='重新判断关系'));
+}
+console.log('主动交流引导、人物复核入口与手动档案隔离通过');

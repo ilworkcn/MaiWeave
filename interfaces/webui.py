@@ -12,6 +12,7 @@ import math
 from time import monotonic, time
 from datetime import date, timedelta
 from .review import Assessment
+from . import relationships
 
 from maibot_sdk import API
 
@@ -440,6 +441,8 @@ class WebUI:
         if category == "profile":
             for row in rows:
                 session, user = row["session_id"], row["user_id"]
+                due = relationships.schedule(self, row, self.now())
+                row["next_review"] = max(due, self.now()).isoformat() if due else ""
                 row["effective_intimacy"] = self.living.intimacy(session, user)
                 relation = self.engine.relationship(session, user)
                 row["interaction"] = {k: relation[k] for k in ("familiarity", "trust", "closeness")}
@@ -523,9 +526,15 @@ class WebUI:
             person = await self.ui_memory_person(person_id)
             name = person["name"]
             user_id = str(await self.ctx.person.get_value(person_id=person_id, field_name="user_id") or "")
+        previous = self.store.get("profile", profile_id) if profile_id else {}
         record = self.anniversaries.save_profile(name, session_id, user_id, notes, profile_id, person_id)
         record.update(intimacy_mode=intimacy_mode, intimacy=intimacy, relationship=relationship)
         with self.store.db:
+            if previous and (previous["session_id"], previous["user_id"]) != (record["session_id"], record["user_id"]):
+                relationships.detach_scores(self, previous)
+                previous = {}
+            if intimacy_mode == "manual":
+                relationships.seed_scores(self, record, previous)
             self.store.put("profile", record)
         return record
 
@@ -534,7 +543,11 @@ class WebUI:
         return self.anniversaries.save_date(profile_id, title, calendar, month, day, year, leap_month, enabled, anniversary_id)
 
     async def ui_delete_profile(self, profile_id: str) -> dict:
-        return self.anniversaries.delete("profile", profile_id)
+        profile = self.store.get("profile", profile_id)
+        result = self.anniversaries.delete("profile", profile_id)
+        with self.store.db:
+            relationships.detach_scores(self, profile)
+        return result
 
     async def ui_delete_anniversary(self, anniversary_id: str) -> dict:
         return self.anniversaries.delete("anniversary", anniversary_id)
@@ -586,7 +599,7 @@ class WebUI:
                     ("群号 " if group else "账号 ") + str(target) if target else ""] if part)
         now, state = self.now(), self.engine.state()
         cfg = self.config.proactive
-        share_settings = {"enabled": cfg.enabled and self.config.life.enabled, "mode": cfg.mode, "hours": f"{cfg.start_hour:02}:00—{cfg.end_hour:02}:00" if cfg.start_hour != cfg.end_hour else "全天",
+        share_settings = {"configured": cfg.enabled, "enabled": cfg.enabled and self.config.life.enabled, "mode": cfg.mode, "hours": f"{cfg.start_hour:02}:00—{cfg.end_hour:02}:00" if cfg.start_hour != cfg.end_hour else "全天",
                           "interval": cfg.cooldown_minutes, "retry": cfg.retry_minutes,
                           "next_check": (display_time(self.next_share_check.isoformat()) if self.next_share_check and self.next_share_check > now else "下一轮生活更新时")
                               if cfg.enabled and self.config.life.enabled else "主动交流已关闭" if not cfg.enabled else "生活与情感引擎已关闭"}

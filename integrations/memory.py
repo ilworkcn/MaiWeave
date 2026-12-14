@@ -174,6 +174,11 @@ class NativeMemory:
         return await asyncio.to_thread(self._request, "POST", "/profiles/override", {
             "person_id": person_id, "override_text": text, "updated_by": "ilworkcn.maiweave", "source": "webui"})
 
+    async def person_facts(self, person_id: str) -> list[dict]:
+        params = urlencode({"scope_type": "person", "scope_id": person_id, "statuses": "active", "limit": 500})
+        result = await asyncio.to_thread(self._request, "GET", "/facts?" + params)
+        return result["items"]
+
     async def fact(self, claim_id: str) -> dict:
         return await asyncio.to_thread(self._request, "GET", "/facts/" + quote(claim_id, safe=""))
 
