@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/banner.png" width="800" alt="MaiWeave：让麦麦有自己的生活，也让你参与其中">
+<img src="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/banner.webp" width="800" alt="MaiWeave：让麦麦有自己的生活，也让你参与其中">
 
 # MaiWeave · 麦织｜生活与情感引擎
 
@@ -45,7 +45,7 @@
 麦麦正在校对样书，你问她封底改了哪里，她约好七点四十左右再讲。**19:39:55**，她收工回来自己发来一句「刚收工啦，来跟你说一声」，接着把封底署名的结果说完。约好“明早发早餐照片”，或者定一条“每晚 23:15 用 MCP 查健康并催睡”，到点也会照着办。
 
 <p align="center">
-  <a href="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/after-work-chat.png"><img src="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/after-work-chat.png" width="620" alt="本地聊天室实机记录：麦麦答应下班后再聊，19:39:55 主动回来告诉你，封底的署名核对无误。"></a>
+  <a href="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/after-work-chat.webp"><img src="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/after-work-chat.webp" width="620" alt="本地聊天室实机记录：麦麦答应下班后再聊，19:39:55 主动回来告诉你，封底的署名核对无误。"></a>
 </p>
 
 ### 锅底天文台，今天开张了吗？
@@ -67,7 +67,7 @@
 刚做好猫咪蛋包饭、钩完围着紫色围巾的小兔子，都可以顺手发张图过来；你追问“长什么样”，她也会照着那段经历补图。
 
 <p align="center">
-  <a href="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/life-image-chat.png"><img src="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/life-image-chat.png" width="620" alt="分享猫咪蛋包饭和围着紫色围巾的手工兔子"></a>
+  <a href="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/life-image-chat.webp"><img src="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/life-image-chat.webp" width="620" alt="分享猫咪蛋包饭和围着紫色围巾的手工兔子"></a>
 </p>
 
 出门裹暖一点，回家轻松一点。室外 **-4.3℃**，她在公园穿上羽绒服、戴好围巾手套；回到温暖的厨房，沿用同一张参考图换上米白色毛衣。支持 OpenAI 兼容、Gemini、DashScope、Unsloth、[ModelScope 魔搭](docs/配置指南.md#接入-modelscope-魔搭) 和 **ComfyUI 原生工作流**。[查看图片与角色卡说明 →](docs/使用手册.md#聊天里看看麦麦做了什么)
@@ -78,8 +78,8 @@
     <th width="50%">🏡 厨房里的小日常（室内）</th>
   </tr>
   <tr>
-    <td align="center"><a href="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/life-outdoor-outfit.png"><img src="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/life-outdoor-outfit.png" width="380" alt="零下天气里，麦麦穿羽绒服、围巾和手套在公园自拍"></a></td>
-    <td align="center"><a href="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/life-indoor-outfit.png"><img src="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/life-indoor-outfit.png" width="380" alt="沿用户外图的人物外貌，麦麦换上米白色毛衣，在温暖厨房展示小兔子"></a></td>
+    <td align="center"><a href="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/life-outdoor-outfit.webp"><img src="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/life-outdoor-outfit.webp" width="380" alt="零下天气里，麦麦穿羽绒服、围巾和手套在公园自拍"></a></td>
+    <td align="center"><a href="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/life-indoor-outfit.webp"><img src="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/life-indoor-outfit.webp" width="380" alt="沿用户外图的人物外貌，麦麦换上米白色毛衣，在温暖厨房展示小兔子"></a></td>
   </tr>
 </table>
 
@@ -93,8 +93,8 @@
     <th width="50%">💭 追问上次的疑问，接着往下聊</th>
   </tr>
   <tr>
-    <td align="center"><a href="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/reading-share.png"><img src="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/reading-share.png" width="420" alt="麦麦读过书后主动分享对人物的感想"></a></td>
-    <td align="center"><a href="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/reading-followup.png"><img src="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/reading-followup.png" width="420" alt="追问上次的疑问，麦麦结合续读内容继续讨论"></a></td>
+    <td align="center"><a href="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/reading-share.webp"><img src="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/reading-share.webp" width="420" alt="麦麦读过书后主动分享对人物的感想"></a></td>
+    <td align="center"><a href="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/reading-followup.webp"><img src="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/reading-followup.webp" width="420" alt="追问上次的疑问，麦麦结合续读内容继续讨论"></a></td>
   </tr>
 </table>
 
@@ -103,7 +103,7 @@
 准备睡觉前，她还记得你昨晚加班辛苦，过来抱抱、道声晚安。
 
 <p align="center">
-  <a href="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/goodnight-chat.png"><img src="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/goodnight-chat.png" width="560" alt="麦麦睡前道晚安，记得对方昨晚加班，叮嘱早点休息"></a>
+  <a href="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/goodnight-chat.webp"><img src="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/goodnight-chat.webp" width="560" alt="麦麦睡前道晚安，记得对方昨晚加班，叮嘱早点休息"></a>
 </p>
 
 平时聊起近况，她也会记住各自的分寸和节奏：
@@ -122,17 +122,17 @@
 
 麦麦的一天按精力、心情、天气、钱包和之前的经历往下走。做饭发现调料快用完，下次出门可以顺路买；散步看到想逛的小店，会记着找时间再去；上班受了委屈心情会压低一阵，下班跟熟人聊完、被安慰到了才会慢慢缓过来。
 
-- **有自己的身份和开销**：可以给她设初二学生、在读博士或自由译者，留空时首次运行从人设读取并生成周排班。坐公交扣车费，做完班次领工钱，按月交房租杂费；手头紧时可以在私聊借生活费，领了工钱按先后还上并回来报信。
+- **有自己的身份和开销**：可以给她设初二学生、在读博士或自由译者，留空时首次运行从人设读取并生成周排班。固定工作可以选周末双休，也可以自己指定休息日。坐公交扣车费，做完班次领工钱，按月交房租杂费；手头紧时可以在私聊借生活费，领了工钱按先后还上并回来报信。
 - **靠真实资料，不凭空胡编**：天气（Open-Meteo / 心知天气）、城市地点、书架正文和联网检索都有明确出处。学习和休闲涉及具体作品、展览或菜谱时可以顺手查资料；没查到资料就只写过程和感受，不瞎编章节、台词或数据。
 - **把一天写进日记，也能发到空间**：每天整理当天经历写第一人称日记，还能整理成随笔和配图，预览修改后手动或自动发到 QQ 空间（需搭配 MaiBot OneBot 适配器与 SnowLuma 或 NapCat）。[查看空间发布步骤 →](docs/使用手册.md#日记发空间)
 
-### 🥣 九点到公司，几点出门？
+### 🥣 吃过早饭，麦麦去哪儿了？
 
-昨天没补齐的发票，麦麦改到今天 **09:00** 去公司补交。从住处走到楼下街道要 3 分钟，再到公司要 15 分钟，她 **08:42** 就出门了。
+早上 **07:46**，麦麦在街口早餐铺花了 8 虚拟元，喝了碗热粥，吃了包子。**10:06** 再看地图，她已经在公司上了一个多小时的班。上午忙到十二点，下午一点还在这儿接着干。
 
 <p align="center">
-  <sub>「此刻生活」实机演示 · 示例日程</sub><br>
-  <a href="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/life-overview.webp"><img src="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/life-overview.webp" width="800" alt="08:43，麦麦出门 1 分钟，地图标出到公司还要走 17 分钟，最近收支里有 8 虚拟元的早餐"></a>
+  <sub>「此刻生活」实机演示 · 上午工作</sub><br>
+  <a href="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/life-overview.webp"><img src="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/life-overview.webp" width="800" alt="10:06，麦麦在公司办公室工作了 66 分钟，左侧是接下来的日程和天气，右侧显示心情、存款、冰箱和最近收支"></a>
 </p>
 
 <table>
@@ -145,6 +145,24 @@
     <td align="center"><a href="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/life-reschedule.webp"><img src="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/life-reschedule.webp" width="294" alt="补交发票的工作从 12 月 12 日 14:44 改到 12 月 13 日 09:00，详情保留了原先的打算和改期记录"></a></td>
   </tr>
 </table>
+
+### 💬 麦麦和谁更熟？
+
+在「此刻生活」里打开**主动交流**，就能看到麦麦和每个人的关系、今天主动聊了几次，还有哪些事等着回。点一下关系标签或进度条，就能翻到对应的人物资料。
+
+<p align="center">
+  <sub>「主动交流」实机演示 · 三位示例人物</sub><br>
+  <a href="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/life-relationships.webp"><img src="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/life-relationships.webp" width="800" alt="三张私聊卡片分别展示恋人、好友和普通关系，蓝色、绿色和粉色进度条依次表示熟悉、信任和亲近"></a>
+</p>
+
+### 📖 还记得「锅底天文台」吗？
+
+上次煎蛋破了个角，你们给平底锅起了个外号。下次再聊起煎蛋，麦麦就有机会接上这个梗。展开「主动交流」下方的**一起经历过的事**，能翻到最近 4 件共同经历和笑话。
+
+<p align="center">
+  <sub>「一起经历过的事」实机演示 · 示例记录</sub><br>
+  <a href="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/life-shared-moments.webp"><img src="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/life-shared-moments.webp" width="800" alt="一起经历过的事按日期展示锅底天文台、换书时的折角、初雪和毛线兔小团子"></a>
+</p>
 
 ### 📚 周五的换书会，周一就开始忙了
 
@@ -232,7 +250,7 @@
 | 经历与记忆 | 补充经历细节、查看修订历史、同步原生记忆与数据清理 |
 | 书架与阅读 | 上传与管理书籍、安排阅读、翻看进度和章节笔记 |
 | 成长与接续 | 推进长期目标与阶段、习惯和待跟进话题 |
-| 人物与纪念日 | 关联人物画像、设置关系、公历/农历生日与纪念日 |
+| 人物与纪念日 | 关联人物画像，手动设定关系或按画像与生效事实自动复核，管理公历和农历纪念日 |
 | 日记与梦境 | 回顾一天、查看日记素材、睡眠与梦境、生成和发布 QQ 空间随笔 |
 | 角色与图片 | 编辑角色卡外貌和画风、上传参考图与 ComfyUI 工作流、试画预览 |
 | 模型用量 | 查看 Token、调用次数、耗时，以及最近 10 次聊天注入的字符数与组成 |
@@ -253,7 +271,7 @@
 | --- | --- |
 | 让麦麦自己过一天 | 填兴趣、生活背景与作息，开启「自主安排活动」 |
 | 全天候随时聊天 | 关闭「遵循日常作息」（也可以保留作息，开启「聊天时推迟入睡」） |
-| 收到主动分享和问候 | 开启「主动交流」，在「人物与纪念日」为对方选好交流与提醒聊天流 |
+| 收到主动分享和问候 | 在「人物与纪念日 → 个人资料」新建档案，选好画像和交流与提醒聊天流，再开启「主动交流」 |
 | 让麦麦开始读书 | 在「书架与阅读」上传 TXT / Markdown / EPUB |
 | 聊天发生活图或自拍 | 在「模型设置」配好图片服务并开启聊天配图，在「角色与图片」调外貌和画风 |
 | 接上已有的人物和记忆 | 连接 MaiBot A_Memorix（同机 1.4 自动连接），在「人物与纪念日」关联画像和纪念日 |

@@ -27,7 +27,7 @@ relation = await self.ctx.api.call(
 )
 ```
 
-`found` 表示是否已有关系资料或互动分数。关系称呼见 `relationship`，有效等级见 `intimacy`（0 至 3）和 `intimacy_label`（普通、熟悉、亲近、亲密）。关联到同一人物的资料可以跨聊天使用，手动设置的等级优先。`scores` 返回这个聊天中积累的熟悉度 `familiarity`、信任度 `trust` 和亲近度 `closeness`。尚无本聊天分数时为 `null`。首次查询陌生人返回 `found: false`，各关系字段为 `null`。
+`found` 表示是否已有关系资料或互动分数。关系称呼见 `relationship`，有效等级见 `intimacy`（0 至 3）和 `intimacy_label`（普通、熟悉、亲近、亲密）。关联到同一人物的资料可以跨聊天使用，手动设置的等级优先。`scores` 返回这个聊天中积累的熟悉度 `familiarity`、信任度 `trust` 和亲近度 `closeness`。分数包含手动设定等级或自动确认恋人、伴侣时的初始值及之后的互动变化。尚无本聊天分数时为 `null`。首次查询陌生人返回 `found: false`，各关系字段为 `null`。
 
 ## 在插件中调用
 

@@ -10,6 +10,8 @@ class Store:
         path.parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(path)
         self.db.execute("CREATE TABLE IF NOT EXISTS records (category TEXT, id TEXT, data TEXT NOT NULL, PRIMARY KEY(category, id))")
+        self.db.execute("CREATE INDEX IF NOT EXISTS plan_status ON records(json_extract(data,'$.status')) WHERE category='plan'")
+        self.db.execute("CREATE INDEX IF NOT EXISTS receipt_session ON records(json_extract(data,'$.session')) WHERE category='share_receipt'")
         self.db.commit()
 
     def get(self, category: str, record_id: str) -> dict:
@@ -27,6 +29,33 @@ class Store:
         rows = self.db.execute(f"SELECT {expression} FROM records WHERE category=? ORDER BY rowid",
                                (*("$." + key for key in omit), category)).fetchall()
         return [json.loads(row[0]) for row in rows]
+
+    def plans_in(self, *statuses):
+        marks = ",".join("?" for _ in statuses)
+        rows = self.db.execute("SELECT data FROM records WHERE category='plan' "
+                               f"AND json_extract(data,'$.status') IN ({marks}) ORDER BY rowid", statuses)
+        return [json.loads(data) for data, in rows]
+
+    def session_receipts(self, session):
+        rows = self.db.execute("SELECT data FROM records WHERE category='share_receipt' "
+                               "AND json_extract(data,'$.session')=? ORDER BY rowid", (session,))
+        return [json.loads(data) for data, in rows]
+
+    def pending_receipts(self):
+        """待核对或待结算的回执。各步骤仍按最新状态决定是否处理。"""
+        rows = self.db.execute("""
+            SELECT data FROM records WHERE category='share_receipt' AND (
+                json_extract(data,'$.outcome') IN ('MaiBot 已受理','待核对')
+                OR (json_extract(data,'$.sent_at') IS NOT NULL AND NOT coalesce(json_extract(data,'$.settled'),0))
+            ) ORDER BY rowid
+        """)
+        return [json.loads(data) for data, in rows]
+
+    def experiences_since(self, start):
+        # 先按日期粗筛，留出跨时区余量。精确窗口和聊天可见性由调用方判断。
+        rows = self.db.execute("SELECT data FROM records WHERE category='experience' "
+                               "AND json_extract(data,'$.occurred_at') >= ? ORDER BY rowid", (start,))
+        return [json.loads(data) for data, in rows]
 
     moment_window = 40
 

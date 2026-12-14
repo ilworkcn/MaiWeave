@@ -12,6 +12,7 @@ import math
 from time import monotonic, time
 from datetime import date, timedelta
 from .review import Assessment
+from . import relationships
 
 from maibot_sdk import API
 
@@ -440,6 +441,8 @@ class WebUI:
         if category == "profile":
             for row in rows:
                 session, user = row["session_id"], row["user_id"]
+                due = relationships.schedule(self, row, self.now())
+                row["next_review"] = max(due, self.now()).isoformat() if due else ""
                 row["effective_intimacy"] = self.living.intimacy(session, user)
                 relation = self.engine.relationship(session, user)
                 row["interaction"] = {k: relation[k] for k in ("familiarity", "trust", "closeness")}
@@ -523,9 +526,15 @@ class WebUI:
             person = await self.ui_memory_person(person_id)
             name = person["name"]
             user_id = str(await self.ctx.person.get_value(person_id=person_id, field_name="user_id") or "")
+        previous = self.store.get("profile", profile_id) if profile_id else {}
         record = self.anniversaries.save_profile(name, session_id, user_id, notes, profile_id, person_id)
         record.update(intimacy_mode=intimacy_mode, intimacy=intimacy, relationship=relationship)
         with self.store.db:
+            if previous and (previous["session_id"], previous["user_id"]) != (record["session_id"], record["user_id"]):
+                relationships.detach_scores(self, previous)
+                previous = {}
+            if intimacy_mode == "manual":
+                relationships.seed_scores(self, record, previous)
             self.store.put("profile", record)
         return record
 
@@ -534,7 +543,11 @@ class WebUI:
         return self.anniversaries.save_date(profile_id, title, calendar, month, day, year, leap_month, enabled, anniversary_id)
 
     async def ui_delete_profile(self, profile_id: str) -> dict:
-        return self.anniversaries.delete("profile", profile_id)
+        profile = self.store.get("profile", profile_id)
+        result = self.anniversaries.delete("profile", profile_id)
+        with self.store.db:
+            relationships.detach_scores(self, profile)
+        return result
 
     async def ui_delete_anniversary(self, anniversary_id: str) -> dict:
         return self.anniversaries.delete("anniversary", anniversary_id)
@@ -556,18 +569,32 @@ class WebUI:
 
     @API("ui_overview", description="生活状态和趋势")
     async def ui_overview(self) -> dict:
+        data, _ = await self._overview()
+        return data
+
+    async def _overview(self):
         await self.living.receipts.refresh(self.now())
         self.living.settle_shares()
-        share_summary = self.living.share_summary(self.now())
-        share_decisions = self.living.receipts.history(self.living.share_decisions, self.now().tzinfo)
+        receipts = self.store.all("share_receipt")
+        share_summary = self.living.share_summary(self.now(), receipts)
+        share_decisions = self.living.receipts.history(self.living.share_decisions, self.now().tzinfo, receipts)
         if share_summary or share_decisions:
             streams = {row["stream_id"]: row for row in await self.ctx.chat.get_all_streams(platform="all_platforms")}
-            profiles = {row["session_id"]: row.get("name", "") for row in self.store.all("profile")}
+            profiles = {(p["session_id"], str(p["user_id"])): p for p in self.store.all("profile")}
+            names = {p["session_id"]: p.get("name", "") for p in profiles.values()}
             for row in [*share_summary, *share_decisions]:
                 session = row["session"]
                 stream = streams.get(session, {})
                 group = bool(stream.get("group_id") or stream.get("is_group_session"))
                 if "pending" in row and stream and not group:
+                    user = str(stream.get("user_id") or "")
+                    profile = profiles.get((session, user))
+                    if user and profile:
+                        relation = self.engine.relationship(session, user)
+                        row["bond"] = {"id": profile["id"], "relationship": profile.get("relationship", ""),
+                                       "level": self.living.intimacy(session, user),
+                                       "manual": profile.get("intimacy_mode") == "manual",
+                                       **{k: relation[k] for k in ("familiarity", "trust", "closeness")}}
                     hold = self.living.presence.hold_state(session, self.now())
                     if hold:
                         row["hold"] = {key: hold[key] for key in ("status", "expires_at")}
@@ -577,7 +604,7 @@ class WebUI:
                     row["session_name"] = "全部聊天"
                 else:
                     row["session_name"] = (stream.get("group_name") or stream.get("user_cardname") or
-                        stream.get("user_nickname") or profiles.get(session) or
+                        stream.get("user_nickname") or names.get(session) or
                         ("群聊" if group else "私聊" if stream else "未找到聊天资料"))
                 platform = stream.get("platform", "")
                 platform = {"qq": "QQ", "internal": "WebUI"}.get(platform, platform)
@@ -586,12 +613,12 @@ class WebUI:
                     ("群号 " if group else "账号 ") + str(target) if target else ""] if part)
         now, state = self.now(), self.engine.state()
         cfg = self.config.proactive
-        share_settings = {"enabled": cfg.enabled and self.config.life.enabled, "mode": cfg.mode, "hours": f"{cfg.start_hour:02}:00—{cfg.end_hour:02}:00" if cfg.start_hour != cfg.end_hour else "全天",
+        share_settings = {"memory_enabled": self.config.memory.enabled, "configured": cfg.enabled, "enabled": cfg.enabled and self.config.life.enabled, "mode": cfg.mode, "hours": f"{cfg.start_hour:02}:00—{cfg.end_hour:02}:00" if cfg.start_hour != cfg.end_hour else "全天",
                           "interval": cfg.cooldown_minutes, "retry": cfg.retry_minutes,
                           "next_check": (display_time(self.next_share_check.isoformat()) if self.next_share_check and self.next_share_check > now else "下一轮生活更新时")
                               if cfg.enabled and self.config.life.enabled else "主动交流已关闭" if not cfg.enabled else "生活与情感引擎已关闭"}
-        current = self.engine.current(now)
         plans = self.store.all("plan", omit=('changes',))
+        current = self.engine.current(now, plans)
         choices = sorted((p for p in plans if p.get("autonomous") and not p.get("activity_id")
                           and not p.get("routine_id") and p["kind"] not in {"travel", "diary"}),
                          key=lambda p: p["created_at"], reverse=True)[:10]
@@ -631,14 +658,14 @@ class WebUI:
                 "mood_label": "心情不错" if state["mood"] > 10 else ("有些低落" if state["mood"] < -10 else "平静"),
                 "updated_at": display_time(state["updated_at"]), "enabled": "已启用" if self.config.life.enabled else "已停用",
                 "pending_count": sum(p["status"] in {"scheduled", "active"} for p in plans),
-                "experience_count": len(self.store.all("experience", omit=('history',))), "dream_count": len(self.store.all("dream")),
+                "experience_count": self.store.count("experience"), "dream_count": len(self.store.all("dream")),
                 "habit_count": sum(h["active"] for h in self.store.all("habit")), "history": history,
                 "energy_trend": [{"at": r["at"], "time": self.engine.time(r["at"]).strftime("%H:%M"),
                                   "energy": r["energy"], "mood": r["mood"],
                                   "stress": r.get("stress"), "hunger": r.get("hunger")} for r in trend],
                 "next_plans": [plan_row(p) for p in sorted(plans, key=lambda p: p["start"]) if p["status"] in {"scheduled", "active"}][:12],
                 "errors": "\n".join(f"{name}：{error}" for name, error in self.last_errors.items()) or "无运行错误",
-                "jobs": self.store.all("job")[-10:]}
+                "jobs": self.store.all("job")[-10:]}, plans
 
     async def editor_call(self, kind, page, binding, arguments):
         # 页内切换沿用目标页面声明的读写接口和参数范围。
@@ -688,12 +715,11 @@ class WebUI:
     async def ui_dashboard(self, day_offset: int = 0) -> dict:
         if day_offset not in {-1, 0, 1}:
             raise ValueError("请选择昨天、今天或明天")
-        data = await self.ui_overview()
+        data, plans = await self._overview()
         data["compact_map"] = (self.store.find("runtime", "webui_layout") or {}).get("overview") == "compact"
         now = self.now()
         start = now.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=day_offset)
         end = start + timedelta(days=1)
-        plans = self.store.all("plan", omit=("changes",))
         since = now - timedelta(hours=24)
         data["activity_bands"] = [
             {"start": p["start"], "end": p["end"], "kind": p["kind"], "label": KIND[p["kind"]], "title": p["title"]}
@@ -716,7 +742,7 @@ class WebUI:
             return {**{key: plan[key] for key in ("id", "title", "kind", "location", "status", "start", "end", "motivation")},
                     "kind_label": KIND[plan["kind"]], "status_label": STATUS[plan["status"]],
                     "source_label": "角色模拟" if plan["simulation"] and not plan["participants"] else ("共同安排" if plan["participants"] else "个人安排")}
-        current = self.engine.current(now)
+        current = self.engine.current(now, plans)
         upcoming = min((p for p in plans if p["status"] == "scheduled" and self.engine.time(p["start"]) > now),
                        key=lambda p: self.engine.time(p["start"]), default=None)
         weather = self.world.context(now)["weather"]
@@ -734,7 +760,7 @@ class WebUI:
             "thoughts": notes[0]["thoughts"][:300] if notes else "", "question": notes[0]["question"][:200] if notes else ""}
         diaries = sorted(self.store.all("diary", omit=("material",)), key=lambda r: r["day"], reverse=True)
         diary = next((r for r in diaries if r["status"] == "已生成"), None)
-        events = sorted(self.store.all("experience", omit=("history",)), key=lambda r: r["occurred_at"], reverse=True)[:4]
+        events = self.store.page("experience", size=4, omit=("history",), time_field="occurred_at")["items"]
         history = data.pop("history")
         baseline = next((r for r in history if now - timedelta(hours=2) <= self.engine.time(r["at"]) < now), None)
         data["recent_changes"] = ({"since": baseline["at"],

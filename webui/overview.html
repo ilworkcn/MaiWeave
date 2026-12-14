@@ -7,7 +7,23 @@ dialog{top:calc(var(--maibot-viewport-top,0px) + 88px);bottom:auto;margin:0 auto
 
 .diary-card .excerpt{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:5;overflow:hidden}
 .life-columns{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(290px,1fr);gap:18px;align-items:start}.life-stack{display:grid;gap:18px;min-width:0}
-.share-heading,.share-person,.share-top{display:flex;align-items:center;gap:12px}.share-top{justify-content:space-between}.share-icon,.share-avatar{display:grid;place-items:center;background:color-mix(in srgb,var(--accent) 12%,var(--card));color:var(--accent);border-radius:12px;width:42px;height:42px;flex-shrink:0}.share-icon svg{width:24px;height:24px}.share-avatar{font-weight:600;font-size:18px}.share-settings{display:grid;grid-template-columns:1fr 1fr 1.4fr;gap:12px;padding:14px 16px;background:color-mix(in srgb,var(--accent) 5%,var(--card));border:1px solid var(--line);border-radius:10px}.share-settings small,.share-settings b{display:block}.share-settings b{font-size:14px;font-weight:500;margin-top:3px}.share-context{font-size:12px;color:var(--muted);margin:12px 0 18px}.share-recipient{border:1px solid var(--line);border-radius:12px;padding:18px;margin-top:12px;overflow-wrap:anywhere}.share-person small{font-size:12px}.share-quota{text-align:right;white-space:nowrap}.share-quota strong{font-size:24px;color:var(--accent);font-variant-numeric:tabular-nums}.share-quota small{display:block;font-size:11px}.share-body{display:grid;grid-template-columns:1.2fr 1fr;gap:24px;margin-top:20px}.share-history{list-style:none;margin:0;padding:0 0 0 16px;border-left:1px solid var(--line)}.share-history li{position:relative;padding:0 0 16px;font-size:13px}.share-history li:last-child{padding-bottom:0}.share-history li:before{content:'';position:absolute;left:-21px;top:6px;width:9px;height:9px;border-radius:50%;background:var(--accent);border:2px solid var(--card)}.share-history time{color:var(--muted);font-size:11px;display:block;margin:2px 0 5px}.share-pending{background:color-mix(in srgb,var(--ink) 3%,var(--card));padding:12px 14px;border-radius:8px;font-size:13px;align-self:start}.share-pending h3{font-size:13px;margin-bottom:8px}.share-task+.share-task{border-top:1px solid var(--line);padding-top:10px;margin-top:10px}.share-task small{display:block}.share-footer{font-size:11px;color:var(--muted);margin-top:14px}
+.share-heading,.share-person,.share-top{display:flex;align-items:center;gap:12px}.share-top{justify-content:space-between}.share-icon,.share-avatar{display:grid;place-items:center;background:color-mix(in srgb,var(--accent) 12%,var(--card));color:var(--accent);border-radius:12px;width:42px;height:42px;flex-shrink:0}.share-icon svg{width:24px;height:24px}.share-avatar{font-weight:600;font-size:18px}.share-settings{display:grid;grid-template-columns:1fr 1fr 1.4fr;gap:12px;padding:14px 16px;background:color-mix(in srgb,var(--accent) 5%,var(--card));border:1px solid var(--line);border-radius:10px}.share-settings small,.share-settings b{display:block}.share-settings b{font-size:14px;font-weight:500;margin-top:3px}.share-context{font-size:12px;color:var(--muted);margin:12px 0 18px}.share-recipient{border:1px solid var(--line);border-radius:12px;padding:18px;margin-top:12px;overflow-wrap:anywhere}.share-person small{font-size:12px}.share-quota{text-align:right;white-space:nowrap}.share-quota strong{font-size:24px;color:var(--accent);font-variant-numeric:tabular-nums}.share-quota small{display:block;font-size:11px}
+.share-body{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(260px,1fr);gap:22px;padding:16px 18px;font-size:13px}
+.share-recipient[open] .share-copy>span{display:none}
+.share-caption{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px}
+.share-caption h3{font-size:14px;margin:0}
+.share-caption time{margin-left:auto;font-size:12px;color:var(--muted)}
+.share-quote{margin:10px 0;padding:11px 14px;background:color-mix(in srgb,var(--accent) 8%,var(--card));border-radius:3px 12px 12px 12px;border-left:3px solid var(--accent);font-size:15px;line-height:1.75;white-space:pre-line}
+.share-feeling,.share-reply b{font-size:12px;color:var(--muted)}
+.share-reply{margin-top:10px;line-height:1.7}
+.share-reply b{margin-right:9px}
+.share-info p{margin-top:6px}
+.share-info{padding-left:20px;border-left:1px solid color-mix(in srgb,var(--ink) 18%,transparent)}
+.share-pending{margin-top:12px;padding-top:10px;border-top:1px solid color-mix(in srgb,var(--ink) 14%,transparent)}
+.share-pending small{font-size:12px;color:var(--muted)}
+.share-task{margin-top:8px}
+@media(max-width:780px){.share-body{grid-template-columns:minmax(0,1fr);gap:14px}.share-info{border:0;border-top:1px solid var(--line);padding:12px 0 0}}
+.share-task+.share-task{border-top:1px solid var(--line);padding-top:10px;margin-top:10px}.share-task small{display:block}.share-footer{font-size:11px;color:var(--muted);margin-top:14px}
 @media(max-width:850px){.life-columns{grid-template-columns:1fr}.life-stack{display:contents}.chart-card{order:0}.moments-card{order:1}.book-card{order:2}.diary-card{order:3}.accumulation-card{order:4}}
 @media(max-width:600px){.share-settings{grid-template-columns:1fr 1fr}.share-settings>div:last-child{grid-column:1/-1}.share-body{grid-template-columns:1fr;gap:16px}.share-recipient{padding:14px}.share-top{align-items:start}.share-avatar{width:34px;height:34px}.share-quota strong{font-size:20px}}
 
@@ -171,13 +187,13 @@ dialog{top:calc(var(--maibot-viewport-top,0px) + 88px);bottom:auto;margin:0 auto
 .legend button:hover,.legend button[aria-pressed=true]{border-color:var(--accent);color:var(--ink)}#backNow{margin-left:auto;border-color:var(--line)}.segment.dim{opacity:.22}
 .btn.cancel-plan{color:var(--maibot-destructive,#b64038);border-color:currentColor}
 #shareSummary .share-recipient{padding:0;margin:9px 0;background:transparent}
-.share-recipient summary{display:grid;grid-template-columns:auto minmax(0,1fr) auto auto auto;cursor:pointer;padding:13px 16px;list-style:none}
-.share-recipient summary:after{content:'⌄';color:var(--muted)}.share-recipient[open] summary:after{transform:rotate(180deg)}
-.share-recipient summary:hover,.share-recipient[open] summary{background:color-mix(in srgb,var(--accent) 6%,transparent);border-radius:12px}
+.share-recipient>summary{display:grid;grid-template-columns:auto minmax(0,1fr) auto auto auto;cursor:pointer;padding:13px 16px;list-style:none}
+.share-recipient>summary:after{content:'⌄';color:var(--muted)}.share-recipient[open]>summary:after{transform:rotate(180deg)}
+.share-recipient>summary:hover,.share-recipient[open]>summary{background:color-mix(in srgb,var(--accent) 6%,transparent);border-radius:12px}
 .share-copy{min-width:0}.share-copy>span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:13px;color:var(--muted)}
-.share-body{margin:0;padding:16px 20px}.share-pending p:last-child{margin-top:8px;font-size:12px}.share-quota strong{font-size:18px}
-.share-recipient summary .chip{max-width:100%;white-space:normal}
-@media(max-width:640px){.share-recipient summary{grid-template-columns:auto minmax(0,1fr) auto auto;gap:6px;padding:10px}.share-recipient .chip{grid-column:2/4;grid-row:2;justify-self:start}.share-copy small{display:block}.share-body{padding:12px}#pantryStock{display:flex;flex-wrap:wrap;gap:4px}}
+.share-quota strong{font-size:18px}
+.share-recipient>summary .chip{max-width:100%;white-space:normal}
+@media(max-width:640px){.share-recipient>summary{grid-template-columns:auto minmax(0,1fr) auto auto;gap:6px;padding:10px}.share-recipient>summary .chip{grid-column:2/4;grid-row:2;justify-self:start}.share-copy small{display:block}.share-body{padding:12px}#pantryStock{display:flex;flex-wrap:wrap;gap:4px}}
 .agenda-item.done:not(:hover,:focus-visible){opacity:.72}
 .map-scroll{min-width:0}.map-tools{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
 #mapCompact[aria-pressed=true]{background:var(--accent);color:#fff}
@@ -205,6 +221,66 @@ dialog{top:calc(var(--maibot-viewport-top,0px) + 88px);bottom:auto;margin:0 auto
 #confirmActions{justify-content:flex-end;margin-top:18px}
 #editFields .btn{display:block;width:100%;margin:5px 0 10px}
 #actionMessage{font-size:14px;line-height:1.7}
+.share-start{display:flex;gap:22px;align-items:center;padding:18px 20px;border-radius:12px;background:color-mix(in srgb,var(--accent) 6%,var(--card))}
+.share-start ol{display:flex;gap:24px;margin:0;padding:0;list-style:none;flex:1}
+.share-start li{display:flex;align-items:flex-start;gap:12px;flex:1}
+.share-start li+li{border-inline-start:1px solid color-mix(in srgb,var(--ink) 18%,transparent);padding-inline-start:24px}
+.share-start .step{display:grid;place-items:center;flex:none;width:28px;height:28px;border-radius:50%;font-size:14px;font-weight:600;background:color-mix(in srgb,var(--accent) 16%,var(--card));color:var(--ink)}
+.share-start b{font-size:16px;line-height:28px}
+.share-start p{color:var(--muted);margin:4px 0 0;font-size:14px;line-height:1.65}
+.share-start .btn{white-space:nowrap}
+#proactiveCard [hidden]{display:none}
+@media(max-width:900px){
+ .share-start,.share-start ol{flex-direction:column;align-items:stretch;gap:15px}
+ .share-start li+li{border:0;padding:0}
+ .share-start{padding:16px}
+}
+.share-bond{display:inline-flex;align-items:center;gap:6px;color:inherit;background:none;border:0;padding:2px;cursor:pointer;font:inherit;font-size:12px;vertical-align:middle}
+.share-bond b{border-radius:99px;padding:3px 9px;background:color-mix(in srgb,var(--ink) 9%,var(--card))}
+.share-bond[data-level="1"] b{background:color-mix(in srgb,#609ed3 23%,var(--card))}
+.share-bond[data-level="2"] b{background:color-mix(in srgb,var(--accent) 22%,var(--card))}
+.share-bond[data-level="3"] b{background:color-mix(in srgb,#dd7792 25%,var(--card))}
+.share-bond:hover b{text-decoration:underline}
+.share-bond span{color:var(--muted)}
+.share-recipient>summary:has(.bond-bars){grid-template-columns:auto minmax(0,1fr) minmax(225px,26%) auto auto auto}
+.bond-bars{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-inline:6px 14px;color:inherit;border:0;background:none;cursor:pointer;padding:5px 0;font:inherit;font-size:13px}
+.bond-bars:hover{color:var(--accent)}
+.bond-bars span{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:5px 2px}
+.bond-bars progress{width:100%;height:5px;accent-color:var(--bar);border:0;background:color-mix(in srgb,var(--bar) 16%,transparent);border-radius:6px;overflow:hidden}
+.bond-bars progress::-webkit-progress-bar{background:transparent}
+.bond-bars progress::-webkit-progress-value{background:var(--bar);border-radius:6px}
+@media(max-width:1000px){
+ .share-recipient>summary:has(.bond-bars){grid-template-columns:auto minmax(0,1fr) auto auto;gap:7px}
+ .share-recipient>summary:has(.bond-bars) .chip{grid-column:2/4;grid-row:2;justify-self:start}
+ .bond-bars{grid-column:2/4;grid-row:3;margin:0;max-width:400px}
+}
+@media(max-width:550px){.bond-bars{grid-column:1/-1}.share-bond{display:flex;flex-wrap:wrap}}
+:where(#sharedMoments,.share-reason){margin-top:14px;border-radius:12px;background:color-mix(in srgb,var(--accent) 7%,var(--card));font-size:14px}
+:where(#sharedMoments,.share-reason) summary{display:flex;align-items:center;gap:10px;padding:12px 16px;cursor:pointer;list-style:none;border-radius:inherit}
+:where(#sharedMoments,.share-reason) summary::-webkit-details-marker{display:none}
+:where(#sharedMoments,.share-reason) summary:hover,:where(#sharedMoments,.share-reason) summary:focus-visible{background:color-mix(in srgb,var(--accent) 7%,transparent)}
+:where(#sharedMoments,.share-reason) svg{width:20px;height:20px;color:var(--accent);flex:none}
+:where(#sharedMoments,.share-reason) summary:after{content:"";width:7px;height:7px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:translateY(-2px) rotate(45deg);margin:0 4px 0 auto;color:var(--muted);flex:none}
+:where(#sharedMoments,.share-reason)[open] summary:after{transform:translateY(2px) rotate(225deg)}
+.share-reason{margin-top:10px;border-radius:10px;font-size:13px}
+.share-reason summary{padding:9px 12px;gap:8px}
+.share-reason svg{width:17px;height:17px}
+.share-reason p{margin:0 12px;padding:9px 0 12px;border-top:1px solid color-mix(in srgb,var(--muted) 22%,transparent);line-height:1.75;white-space:pre-line}
+#momentCount,#momentList b{background:color-mix(in srgb,var(--accent) 12%,var(--card));border-radius:20px;padding:2px 9px;font-size:12px;overflow-wrap:anywhere}
+#momentCount,#sharedMoments summary strong{flex:none}
+#momentPreview{margin-left:6px;padding-left:16px;border-left:1px solid var(--line);color:var(--muted);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#sharedMoments[open] #momentPreview{display:none}
+#momentList{padding:0 16px 5px}
+#momentList>div{display:grid;grid-template-columns:10ch minmax(0,8em) 1fr;align-items:baseline;gap:14px;padding:10px 0;border-top:1px solid color-mix(in srgb,var(--muted) 22%,transparent)}
+#momentList time{font-size:12px;color:var(--muted);white-space:nowrap;font-variant-numeric:tabular-nums}
+#momentList b{justify-self:start;max-width:100%}
+#momentList p{margin:0;overflow-wrap:anywhere;line-height:1.65}
+@media(max-width:640px){
+ #sharedMoments summary{padding:11px 10px;gap:7px;flex-wrap:wrap}
+ #momentPreview{order:1;flex-basis:100%;margin:0;padding-left:27px;border:0}
+ #momentList>div{grid-template-columns:auto 1fr;gap:5px 12px}
+ #momentList p{grid-column:1/-1}
+}
 </style></head><body><div class="wrap">
 <header class="top"><div class="row brand"><img id="brandIcon" alt="MaiWeave 图标"><div><div class="eyebrow">MAIWEAVE · 麦织</div><h1>此刻，生活正在继续</h1></div></div><div class="toolbar"><span id="refreshTime" class="muted"></span><button id="refresh" class="btn">刷新实况</button></div></header>
 <p id="error" class="error" role="status" hidden></p><div id="loading" class="loading">正在翻开今天的生活…</div>
@@ -224,7 +300,10 @@ dialog{top:calc(var(--maibot-viewport-top,0px) + 88px);bottom:auto;margin:0 auto
 <section class="map-pane travel-pane"><div id="mapPosition"></div><div id="mapRoute"></div></section>
 <section class="map-pane places-pane"><div class="map-lookup"><input id="mapSearch" type="search" aria-label="搜索地点" placeholder="搜索地点名称" autocomplete="off"><select id="mapPlace" aria-label="查看地点"></select></div><div id="mapDetails"></div></section></div></div></section>
 <section class="card wide"><div class="section-title"><div><div class="eyebrow">一天的节奏</div><h2 id="timelineTitle">今日轨迹</h2></div><div class="tabs" aria-label="选择日程日期"><button class="btn" data-day="-1">昨天</button><button class="btn" data-day="0" aria-pressed="true">今天</button><button class="btn" data-day="1">明天</button></div></div><div id="timeline" class="timeline" aria-label="全天日程分布"></div><div class="hours"><span>00:00</span><span>06:00</span><span>12:00</span><span>18:00</span><span>24:00</span></div><div id="legend" class="legend"></div><div id="agenda" class="agenda"></div><small id="timelineNote"></small></section>
-<section class="card wide" id="proactiveCard"><div class="section-title"><div class="share-heading"><span class="share-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5H4l-2 2V11.5a9.5 9.5 0 0 1 19 0Z"/><path d="M7 10h10M7 14h6"/></svg></span><h2>主动交流</h2></div><span class="pill" id="shareMode"></span></div><div id="shareSettings" class="share-settings"></div><p id="shareContext" class="share-context"></p><div id="shareSummary"></div><details id="sharedMoments" hidden><summary>一起经历过的事</summary><div id="momentList"></div></details><p class="share-footer">按生活时区零点重计 · 日常回复和日程回信单独计</p></section>
+<section class="card wide" id="proactiveCard"><div class="section-title"><div class="share-heading"><span class="share-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5H4l-2 2V11.5a9.5 9.5 0 0 1 19 0Z"/><path d="M7 10h10M7 14h6"/></svg></span><h2>主动交流</h2></div><span class="pill" id="shareMode"></span></div><div id="shareSettings" class="share-settings"></div><p id="shareContext" class="share-context"></p><div id="shareSummary"></div><details id="sharedMoments" hidden><summary>
+ <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14M16 4v8l2-1.5 2 1.5V5"/></svg>
+ <strong>一起经历过的事</strong><span id="momentCount"></span><span id="momentPreview"></span>
+</summary><div id="momentList"></div></details><p id="shareFooter" class="share-footer">按生活时区零点重计 · 日常回复和日程回信单独计</p></section>
 <div class="life-columns wide"><div class="life-stack">
 <section class="card chart-card"><div class="section-title"><h2>状态的起伏 <small>过去24小时</small></h2><div class="tabs" aria-label="选择状态曲线"><button class="btn" data-chart="energy" aria-pressed="true">精力</button><button class="btn" data-chart="mood">心情</button><button class="btn" data-chart="stress">压力</button><button class="btn" data-chart="hunger">饥饿</button></div></div><div id="chart" class="chart"></div><div id="chartHint" class="chartHint">过去24小时</div></section>
 <section class="card book-card"><div class="section-title"><div><div class="eyebrow">读到哪里，想到哪里</div><h2>书页之间</h2></div><button class="btn" data-page="books">书架 →</button></div><div id="book"></div></section>
@@ -496,29 +575,75 @@ const settings=d.share_settings,stamp=v=>v?esc(v.replace('T',' ').slice(0,16)):'
 $('shareMode').textContent='当前主动交流模式：'+settings.mode;
 $('shareSettings').innerHTML=[['允许主动交流',settings.hours],['发送间隔',settings.interval+' 分钟'],['预计下次检查',settings.next_check]].map(([label,value])=>`<div><small>${esc(label)}</small><b>${esc(value)}</b></div>`).join('');
 $('shareContext').textContent=(settings.mode==='自然交流'?'选好话题后，由 MaiBot 判断是否开口；可能选择静默，本轮不发送消息':'选好话题后，生成内容并发送')+' · 当前：'+d.sleep+'，'+d.activity;
-const open=new Set([...$('shareSummary').querySelectorAll('details[open]')].map(box=>box.dataset.key));
+const open=new Set([...$('shareSummary').querySelectorAll('.share-recipient[open]')].map(box=>box.dataset.key));
+const reasons=new Set([...$('shareSummary').querySelectorAll('.share-reason[open]')].map(box=>box.dataset.key));
 $('shareSummary').innerHTML=d.share_summary.map(r=>{
  const remaining=Math.max(0,r.limit-r.sent),m=r.share_mood||{};
  const cooldown=Math.ceil((Date.parse(r.last_counted)+settings.interval*60000-Date.parse(d.now))/60000);
  const wait=settings.enabled===false?'已关闭':r.group_disabled?'群聊已关闭':r.hold?r.hold.status+' 至 '+stamp(r.hold.expires_at).slice(5):!remaining?'今日额度已用完':cooldown>0?'冷却中 · '+cooldown+' 分钟':'';
- const summary=m.sent_text||m.topic||r.last||'等待首次分享';
+ const message=m.sent_text||m.topic;
+ const summary=message||r.last||'等待首次分享';
+ const reasonKey=JSON.stringify([r.session,m.sent_at]);
+ const outcome=r.last_outcome||'等待判断';
  const response=m.followup==='answered'?'已接话':m.followup==='closed'?'已聊完':m.observed_at?'对方有新消息':m.sent_at?'暂未收到回应':'';
  const state=wait||(r.pending.length?r.pending.length+' 件待跟进':r.last_outcome||'等待判断');
  const tone=wait?'warn':/失败/.test(state)?'bad':/已发送/.test(state)?'good':'';
+ const bond=r.bond,level=bond&&['普通','熟悉','亲近','亲密'][bond.level];
+ const label=bond&&bond.relationship&&bond.relationship!=='普通关系'?bond.relationship+' · '+level:level;
+ const link=bond?`type="button" data-profile="${esc(bond.id)}" title="查看人物资料"`:'';
+ const badge=bond?`<button class="share-bond" ${link} data-level="${bond.level}"><b>${esc(label)}</b><span>${bond.manual?'手动设置':'自动判断'} ↗</span></button>`:'';
+ const bars=bond?`<button class="bond-bars" ${link}>${[['熟悉','familiarity','#608cb4'],['信任','trust','var(--accent)'],['亲近','closeness','#cf738c']].map(([name,key,color])=>{
+   const score=Math.round(bond[key]);
+   return `<span style="--bar:${color}">${name}<b>${score}</b><progress aria-label="${name}" max="100" value="${score}"></progress></span>`;
+ }).join('')}</button>`:'';
  return `<details class="share-recipient" data-key="${esc(r.session)}" ${open.has(r.session)||d.share_summary.length===1&&!$('shareSummary').children.length?'open':''}>
  <summary class="share-top"><span class="share-avatar" aria-hidden="true">${esc([...r.session_name][0])}</span>
- <span class="share-copy"><b role="heading" aria-level="3">${esc(r.session_name)}</b> <small>${esc(r.session_detail)}</small><span>${m.feeling?'<strong>'+esc(m.feeling)+' · </strong>':''}${esc(summary)}</span></span>
- <span class="share-quota"><strong>${r.sent}</strong> / ${r.limit}<small>今天已发送</small></span>
+ <span class="share-copy"><b role="heading" aria-level="3">${esc(r.session_name)}</b> ${badge} <small>${esc(r.session_detail)}</small><span>${m.feeling?'<strong>'+esc(m.feeling)+' · </strong>':''}${esc(summary)}</span></span>
+ ${bars}<span class="share-quota"><strong>${r.sent}</strong> / ${r.limit}<small>今天已发送</small></span>
  <span class="chip ${tone}">${esc(state)}</span></summary>
- <div class="share-body"><ol class="share-history"><li><b>最近分享</b> ${response?'<span class="chip">'+response+'</span>':''}
- <time>${stamp(m.sent_at)}</time><p>${esc(m.sent_text||m.topic)}</p>
- ${m.share_reason?'<small>'+esc(m.share_reason)+'</small>':''}${shareMood(m)}
- ${m.response?'<p>对方的回应 · '+esc(m.response)+'</p>':''}</li>
- <li><b>最近判断 · ${esc(r.last_outcome||'等待判断')}</b><time>${stamp(r.last_at)}</time><p>${esc(r.last)}</p></li></ol>
- <div class="share-pending"><h3>待跟进${r.pending.length?' · '+r.pending.length:''}</h3>
- ${r.pending.length?r.pending.map(t=>`<div class="share-task"><b>${esc(t.title)}</b><small>${t.status==='等待发送回执'?'等待发送回执':'最早判断 · '+stamp(t.next_at)}</small><small>截止 · ${stamp(t.expires_at)}</small></div>`).join(''):'<p class="muted">暂无待跟进事项</p>'}
- <p class="muted">今日剩余 ${remaining} 次 · 上次发送 ${stamp(r.last_sent)}</p></div></div></details>`;
-}).join('')||'<p class="empty">在个人资料中选择交流聊天流，开启主动交流。</p>';
+ <div class="share-body">
+  <div>
+   <div class="share-caption"><h3>${m.sent_text||!m.topic?'最近分享':'最近话题'}</h3>
+    ${m.expectation?`<span class="chip">${esc(m.expectation)}</span>`:''}
+    ${response?`<span class="chip ${m.followup==='answered'?'good':''}">${response}</span>`:''}
+    ${m.sent_at?`<time>${stamp(m.sent_at)}</time>`:''}
+   </div>
+   ${message?`<p class="share-quote">${esc(message)}</p>`:'<p class="muted">还没有分享记录</p>'}
+   ${m.feeling?`<p class="share-feeling">${esc(m.feeling)}</p>`:''}
+   ${m.response?`<p class="share-reply"><b>对方的回应</b>${esc(m.response)}</p>`:''}
+   ${m.share_reason?`<details class="share-reason" data-key="${esc(reasonKey)}" ${reasons.has(reasonKey)?'open':''}>
+    <summary>
+     <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 17c0-3-4-3.5-4-8a7 7 0 1 1 14 0c0 4.5-4 5-4 8zM9 20h6m-4 2h2M12 17v-6m-2-2 2 2 2-2"/></svg>
+     <strong>为什么分享</strong>
+    </summary><p>${esc(m.share_reason)}</p></details>`:''}
+  </div>
+  <div class="share-info">
+   <div class="share-caption"><h3>最近判断</h3><span class="chip ${/失败/.test(outcome)?'bad':/已发送/.test(outcome)?'good':''}">${esc(outcome)}</span>
+    ${r.last_at?`<time>判断于 ${stamp(r.last_at)}</time>`:''}
+   </div>
+   ${r.last&&r.last!==outcome&&r.last!==message&&r.last!==m.share_reason?`<p>${esc(r.last)}</p>`:''}
+   <div class="share-pending">
+    <div class="share-caption"><h3>待跟进</h3><small>${r.pending.length?r.pending.length+' 件':'暂无'}</small></div>
+    ${r.pending.map(t=>`<div class="share-task"><b>${esc(t.title)}</b><small>${t.status==='等待发送回执'?'等待发送回执':'最早判断 · '+stamp(t.next_at)}</small><small>截止 · ${stamp(t.expires_at)}</small></div>`).join('')}
+    <p class="muted">今日剩余 ${remaining} 次${r.last_sent&&r.last_sent!==m.sent_at?' · 上次发送 '+stamp(r.last_sent):''}</p>
+   </div>
+  </div>
+ </div></details>`;
+}).join('');
+for(const button of $('shareSummary').querySelectorAll('button[data-profile]')){
+ button.onclick=e=>{e.preventDefault();maibot.navigate('anniversaries',{profile_id:button.dataset.profile})};
+}
+const empty=!d.share_summary.length;
+for(const id of ['shareSettings','shareContext','shareFooter'])$(id).hidden=empty;
+if(empty){
+ $('shareMode').textContent=settings.configured?'待添加交流对象':'主动交流未开启';
+ $('shareSummary').innerHTML=`<div class="share-start">
+ <ol><li>${settings.configured?'':'<span class="step" aria-hidden="true">1</span>'}<div><b>想让麦麦主动找谁？</b>
+ <p>${settings.memory_enabled===false?'先在「插件配置 → 交流与记忆」开启原生记忆连接。':''}新建个人资料，选好人物画像和「交流与提醒聊天流」后保存。</p></div></li>
+ ${settings.configured?'':'<li><span class="step" aria-hidden="true">2</span><div><b>启用主动交流</b><p>前往「插件配置 → 交流与记忆 → 主动交流」，开启后即可设置联系时段。</p></div></li>'}</ol>
+ <button class="btn primary" id="openProfiles">新建个人资料 →</button></div>`;
+ $('openProfiles').onclick=()=>maibot.navigate('anniversaries',{category:'profile'});
+}
 }
 let chosenPlace='', navigation=null,accountAvatar='',loadingAvatar=false;
 async function loadMapAvatar(){
@@ -878,7 +1003,9 @@ function paintWallet(d){
    $('monthFlow').insertAdjacentHTML('beforeend',`<div class="cash-bar" title="本月收入与支出占比"><i style="width:${ratio}%"></i></div>`);
   }
   $('sharedMoments').hidden=!moments.length;
-  $('momentList').innerHTML=moments.map(m=>`<p><time>${esc(m.at)}</time> · ${esc(m.name)}　${esc(m.title)}</p>`).join('');
+  $('momentCount').textContent=`最近 ${moments.length} 条`;
+  $('momentPreview').textContent=moments.length ? `${moments[0].name} · ${moments[0].title}` : '';
+  $('momentList').innerHTML=moments.map(m=>`<div><time>${esc(m.at)}</time><b>${esc(m.name)}</b><p>${esc(m.title)}</p></div>`).join('');
  }
  $('pantryStock').innerHTML=d.pantry ? `<span class="chip good">🥬 食材 ${esc(d.pantry.raw)} 餐</span><span class="chip warn">🍱 留餐 ${esc(d.pantry.ready)} 餐</span>` : '';
  $('rentNote').innerHTML=(d.rent||'').split('；').filter(Boolean).map(line=>{

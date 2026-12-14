@@ -201,6 +201,20 @@ function profileOverview(row){
  const intimacy=['普通','熟悉','亲近','亲密'][level];
  add('span',row.relationship&&row.relationship!=='普通关系'?row.relationship+' · '+intimacy:intimacy,head,'tag').dataset.level=level;
  add('span',row.intimacy_mode==='manual'?'手动设置':'自动判断',head,'tag');
+ if(row.intimacy_mode!=='manual'){
+  const stamp=v=>v.replace('T',' ').slice(0,16);
+  if(row.relationship_reason)add('p','判断依据　'+row.relationship_reason);
+  if(row.person_id&&data.memory_enabled){
+   const state=row.review_state||{};
+   add('p','上次复核　'+(state.checked?stamp(state.checked):'暂无记录')+'　·　'+(row.next_review?'下次复核　'+stamp(row.next_review):'定期复核已关闭'));
+   if(state.note)add('p',state.note);
+   const check=add('button','重新判断关系',box,'maibot-button');check.type='button';
+   check.onclick=()=>run(async()=>{
+    if(!await canLeave())return;
+    if(await reviewed('recheck',{profile_id:row.id})){await refresh(row.id);message('关系已复核')}
+   });
+  }
+ }
  const date=row.next_date_info;
  if(date)add('p',date.title+' · '+date.next_date+' · '+(date.days_left?date.days_left+' 天后':'今天'));
  const scores=add('div','',box,'scores');
@@ -411,13 +425,13 @@ $('personSave').onclick=()=>run(async()=>{const saved=await reviewed('edit_perso
 
 $('closeSaveProgress').onclick=()=>{$('saveProgress').hidden=true};
 async function reviewed(action,payload){
- $('saveProgress').querySelector('strong').textContent=action==='sync'?'记忆同步进度':'资料保存进度';
+ $('saveProgress').querySelector('strong').textContent=action==='recheck'?'关系复核进度':action==='sync'?'记忆同步进度':'资料保存进度';
  const started=Date.now(),buttons=['save','personSave','remove'].map(id=>[$(id),$(id).disabled,$(id).textContent]);
  const show=(text,busy=true)=>{$('saveStage').textContent=text;$('saveActivity').hidden=!busy;message(text)};
- const trigger=document.activeElement;if(trigger.tagName==='BUTTON'&&!buttons.some(([button])=>button===trigger))buttons.push([trigger,trigger.disabled,trigger.textContent]);trigger.insertAdjacentElement('afterend',$('saveProgress'));
+ const trigger=document.activeElement;if(trigger.tagName==='BUTTON'&&!buttons.some(([button])=>button===trigger))buttons.push([trigger,trigger.disabled,trigger.textContent]);(action==='recheck'?$('save'):trigger).insertAdjacentElement('afterend',$('saveProgress'));
  $('saveProgress').hidden=false;$('closeSaveProgress').hidden=true;
  for(const [button] of buttons){button.disabled=true;button.textContent='正在核对…'}
- show(action==='sync'?'正在提交记忆同步…':'正在提交资料修改…');$('saveElapsed').textContent='已等待 0 秒';
+ show(action==='recheck'?'正在复核人物关系…':action==='sync'?'正在提交记忆同步…':'正在提交资料修改…');$('saveElapsed').textContent='已等待 0 秒';
  $('saveProgress').scrollIntoView({block:'nearest'});
  const timer=setInterval(()=>{$('saveElapsed').textContent=`已等待 ${Math.floor((Date.now()-started)/1000)} 秒`},1000);
  try{
@@ -847,7 +861,9 @@ $('intro').textContent=pageIntro[maibot.page.id];document.title=$('heading').tex
 if(maibot.page.id==='world')setInterval(()=>{if(!viewDrafts.size&&$('saveActivity').hidden&&!document.querySelector('dialog[open]')&&!document.activeElement?.matches('input,select'))run(renderView)},15000);
 await run(async()=>{if(category){const chats=await maibot.query('chats');chatChoices=chats.items;
  const last=chats.layout?.[maibot.page.id];if(pageMeta.categories.includes(last))category=last;
- $('category').value=lastCategory=category;await refresh()}if(pageMeta.view)await renderView();message('')});
+ const profileId=maibot.page.id==='anniversaries'?maibot.page.state?.profile_id:'';
+ if(profileId||maibot.page.id==='anniversaries'&&maibot.page.state?.category==='profile')category='profile';
+ $('category').value=lastCategory=category;await refresh(profileId||'')}if(pageMeta.view)await renderView();message('')});
 if(maibot.page.id!=='records')return;
 const panel=document.createElement('details');panel.className='panel';const title=document.createElement('summary');title.textContent='最近的生活图片（最多四张）';panel.append(title);document.querySelector('main')?.after(panel);
 panel.addEventListener('toggle',async()=>{if(!panel.open)return;try{const data=await maibot.query('record_support',{section:'images'});while(panel.children.length>1)panel.lastChild.remove();if(!data.items.length){const empty=document.createElement('p');empty.textContent='还没有生活图片，聊天中可以让麦麦展示刚做的东西。';panel.append(empty)}for(const item of data.items){const card=document.createElement('div');card.className='view-card';const text=document.createElement('p');text.textContent=item.status+' · '+item.description;card.append(text);if(item.image){const img=document.createElement('img');img.src=item.image;img.alt=item.description;img.style.cssText='max-width:100%;max-height:240px;border-radius:8px';card.append(img)}const sent=document.createElement('p');sent.textContent=data.deliveries.filter(row=>row.experience_id===item.id).map(row=>row.at.slice(0,19).replace('T',' ')+' · '+row.status+(row.error?' · '+row.error:'')).join('；');card.append(sent);panel.append(card)}}catch(error){const p=document.createElement('p');p.textContent=error.message;panel.append(p)}});

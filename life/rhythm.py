@@ -95,6 +95,55 @@ class Rhythm:
             if not setting:
                 store.put("runtime", {"id": "occupation_default", **identity.model_dump()})
             store.put("runtime", {"id": "occupation", "setting": setting, "name": setting or identity.name, "rules": rules})
+        self.apply_rest_days(rules, now)
+
+    def automatic_shifts(self, rule_ids):
+        return [r for key in rule_ids if (r := self.engine.store.find("routine", key))
+                and r["kind"] == "work" and r["status"] == "active" and r["revision"] == 1]
+
+    def work_rest_day(self, now):
+        if now.weekday() not in self.config.life.rest_days():
+            return False
+        identity = self.engine.store.find("runtime", "occupation") or {}
+        return bool(self.automatic_shifts(identity.get("rules", [])))
+
+    def apply_rest_days(self, rule_ids, now):
+        store = self.engine.store
+        rules = self.automatic_shifts(rule_ids)
+        rest = self.config.life.rest_days()
+        # 整天平移，早晚两班一起走。兼职保留原来的出勤天数。
+        original = {r["id"]: set(r.get("original_weekdays", r["weekdays"])) for r in rules}
+        days = set().union(*original.values())
+        moved = dict(zip(sorted(days & rest), sorted(set(range(7)) - days - rest)))
+        changed = {}
+        for rule in rules:
+            source = original[rule["id"]]
+            target = {moved.get(d, d) for d in source} - rest
+            if target != set(rule["weekdays"]):
+                rule.update(original_weekdays=sorted(source), weekdays=sorted(target), updated_at=now.isoformat())
+                changed[rule["id"]] = rule
+        if not changed:
+            return
+        with store.db:
+            for issue in store.all("routine_issue"):
+                if issue["routine_id"] in changed:
+                    store.delete("routine_issue", issue["id"])
+            for plan in store.all("plan"):
+                rule = changed.get(plan.get("routine_id"))
+                if not rule or plan["status"] not in {"scheduled", "blocked"}:
+                    continue
+                day = plan["routine_date"]
+                if (date.fromisoformat(day).weekday() in rule["weekdays"] or self.engine.time(plan["start"]) <= now
+                        or any("after" in change for change in plan["changes"])):
+                    continue
+                travel = store.find("plan", plan["travel_id"]) if plan.get("travel_id") else None
+                if travel and travel["status"] in {"active", "paused", "completed"}:
+                    continue
+                self.engine.transition(plan["id"], "cancel", plan["session_id"], now)
+                store.delete("occurrence", f"{rule['id']}:{rule['revision']}:{day}")
+            for rule in changed.values():
+                store.put("routine", rule)
+        self.spatial.reconcile(now)
 
     def cancel(self, rule_id: str, session: str, now) -> dict:
         rule = self.engine.owned("routine", rule_id, session)
@@ -120,11 +169,12 @@ class Rhythm:
 
     def materialize(self, now):
         zone = ZoneInfo(self.engine.timezone)
+        rules = [rule for rule in self.engine.store.all("routine") if rule["status"] == "active"]
+        if not rules:
+            return
         attended = {(p["routine_id"], p.get("routine_date")) for p in self.engine.store.all("plan")
                     if p.get("routine_id") and p["kind"] in {"work", "study"} and p["status"] in {"active", "paused", "awaiting_confirmation", "completed"}}
-        for rule in self.engine.store.all("routine"):
-            if rule["status"] != "active":
-                continue
+        for rule in rules:
             for offset in range(self.config.rhythm.horizon_days):
                 day = now.date() + timedelta(days=offset)
                 if not matches(rule, day) or (rule["id"], day.isoformat()) in attended:

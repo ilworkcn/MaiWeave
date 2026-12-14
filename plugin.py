@@ -39,6 +39,7 @@ from .interfaces.webui import WebUI
 from .life.continuity import Continuity
 from .life.anniversaries import Anniversaries
 from .interfaces.review import Reviews
+from .interfaces import relationships
 from .interfaces.tool_results import bounded, query_life
 
 
@@ -119,11 +120,13 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
         # 展示分组仍指向原配置节，保存时沿用原有配置键。
         groups = [
             ("life", "life", "生活开关", "控制生活推进与自主活动。", ["enabled", "autonomous"]),
-            ("profile", "life", "角色设定", "设定麦麦的身份、生活背景和兴趣。", ["timezone", "occupation", "interests", "background"]),
+            ("profile", "life", "角色设定", "设定麦麦的身份、生活背景和兴趣。", ["timezone", "occupation", "work_rest_mode", "work_rest_days", "interests", "background"]),
             ("sleep", "life", "日常作息", "关闭作息可全天候交流；开启后按 24 小时制安排睡眠。", ["schedule_enabled", "nap_quiet", "sleep_skip_private_planner", "sleep_skip_group_planner", "sleep_hour", "wake_hour"]),
             ("sleep_defer", "life", "睡前聊天", "聊得晚了，麦麦会慢慢犯困，起床时间照旧。", ["sleep_defer_enabled", "sleep_defer_minutes", "sleep_defer_decay_minutes", "sleep_defer_notify"]),
             ("wake", "life", "睡眠唤醒", "设置私聊唤醒概率、唤醒词语和醒来后留给聊天的时间。", ["wake_enabled", "private_wake_probability", "wake_minutes", "wake_keywords"]),
             ("economy", "life", "经济设置", "设置麦麦的存款、货币和每月账单。", ["opening_balance", "currency_name", "monthly_allowance", "monthly_rent", "monthly_utilities", "rent_day"]),
+            ("memory", "memory", "原生记忆", "连接 MaiBot 原生记忆。", ["enabled", "base_url", "session_cookie"]),
+            ("relationships", "memory", "人物关系", "按人物复核关系依据，依据变化时再判断。", ["relationship_days"]),
             ("planning", "life", "更新与规划", "设置生活推进和自主规划的检查间隔。", ["tick_seconds", "planning_interval_minutes"]),
             ("weather", "world", "实时天气", "填写城市，查看当地天气和预报。", ["weather_enabled", "weather_provider", "weather_api_key", "city", "country_code"]),
             ("explore", "world", "自主见闻", "安排时间了解感兴趣的事，再把发现带回生活。", ["explore_enabled", "explore_topics", "explore_daily_limit", "explore_interval_minutes"]),
@@ -186,7 +189,7 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
             {"id": "context", "title": "聊天上下文", "sections": ["context"], "order": 3},
             {"id": "connections", "title": "交流与记忆", "sections": ["proactive", "limits", "quota", "memory"], "order": 4},
         ]}
-        advanced = ["planning", "world_updates", "rhythm_details", "dream_details", "followup_details", "retry_details", "image_retry", "reading_details", "books", "context_limits", "book_context", "retention", "plugin"]
+        advanced = ["planning", "relationships", "world_updates", "rhythm_details", "dream_details", "followup_details", "retry_details", "image_retry", "reading_details", "books", "context_limits", "book_context", "retention", "plugin"]
         schema["layout"]["tabs"].extend([
             {"id": "models", "title": "模型设置", "sections": ["model_default", "model_arrangement", "model_expression", "model_information", "image_service", "image_use"], "order": 5},
             {"id": "advanced", "title": "高级设置", "sections": advanced, "order": 6},
@@ -223,6 +226,7 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
         self.anniversaries = Anniversaries(self.store)
         self.reviews = Reviews(self)
         self.engine = LifeEngine(self.store, self.config.life.timezone, self.now())
+        relationships.migrate_scores(self)
         wallet = self.engine.wallet
         wallet.currency_name = self.config.life.currency_name.strip()
         if wallet.account()["opening"] != self.config.life.opening_balance and not self.store.count("payment"):
@@ -293,8 +297,7 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
             await self.on_load()
 
     async def run_life(self):
-        current = self.store.find("runtime", "occupation") or {}
-        if self.config.life.enabled and current.get("setting") != self.config.life.occupation.strip():
+        if self.config.life.enabled:
             await self.run_background("身份与日程", self.initialize_occupation)
         while True:
             if self.config.life.enabled:
@@ -313,6 +316,7 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
         setting = self.config.life.occupation.strip()
         current = self.store.find("runtime", "occupation") or {}
         if current.get("setting") == setting:
+            self.rhythm.apply_rest_days(current.get("rules", []), now)
             return
         default = self.store.find("runtime", "occupation_default")
         if not setting and default:
@@ -342,7 +346,7 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
             except Exception as error:
                 self.last_errors[name] = str(error)
                 self.ctx.logger.exception("%s失败", name)
-        for name, job in [("到点办事", self.scheduled_tools.tick), ("外部世界", self.world.refresh), ("自主见闻", self.world.process),
+        for name, job in [("到点办事", self.scheduled_tools.tick), ("关系复核", self.reviews.tick), ("外部世界", self.world.refresh), ("自主见闻", self.world.process),
                           ("梦境生成", self.dreams.process), ("生活接续", self.continuity.process),
                           ("日记安排", self.arrange_diary), ("自主生活", self.plan_life),
                           ("主动交流", self.share_cycle), ("生活日记", self.diary.process), ("日记发空间", self.diary_publisher.process), ("书籍阅读", self.books.process)]:
@@ -841,7 +845,7 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
                        leap_month: bool = False, enabled: bool = True, **kwargs):
         session, user = kwargs["stream_id"], kwargs.get("user_id", "")
         if action == "list":
-            return {"profiles": [p for p in self.store.all("profile") if p["session_id"] == session],
+            return {"profiles": [p for p in self.store.all("profile", omit=("review_state",)) if p["session_id"] == session],
                     "anniversaries": self.anniversaries.upcoming(self.now().date(), session)}
         if anniversary_id:
             existing = self.store.get("anniversary", anniversary_id)
@@ -975,12 +979,14 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
             return self.engine.close_goal(goal_id, kwargs["stream_id"])
         raise ValueError("未知目标操作")
 
-    @Tool("maiweave_relationship", description="根据当前真实互动小幅调整与当前用户的熟悉、信任、亲近程度。必须说明原因；boundary 是完整边界约定，unresolved 是当前未解决事项，空字符串可清除。", parameters=schema({"change": RelationshipChange.model_json_schema()}, ["change"]))
+    @Tool("maiweave_relationship", description="根据当前真实互动小幅调整与当前用户的熟悉、信任、亲近程度。必须说明原因；boundary 是完整边界约定，unresolved 是当前未解决事项，空字符串可清除。", parameters=schema({"change": RelationshipChange.model_json_schema(), "relationship_changed": {"type": "boolean", "description": "仅双方明确确认关系变化（如确立恋爱、分手、复合）时填 true，稍后核对原生记忆。玩笑、假设和情绪波动不填。"}}, ["change"]))
     @operation
-    async def relationship(self, change: dict, **kwargs):
+    async def relationship(self, change: dict, relationship_changed: bool = False, **kwargs):
         relation = self.engine.relate(kwargs["stream_id"], kwargs["user_id"], RelationshipChange.model_validate(change), self.now())
         self.continuity.relationship_thread(relation, self.now())
-        return relation
+        if relationship_changed and self.config.memory.enabled:
+            relationships.request_check(self, kwargs["stream_id"], kwargs["user_id"])
+        return {key: value for key, value in relation.items() if key not in {"score_level", "score_offset"}}
 
     @Tool("maiweave_emotion", description="具体事件影响心情或压力时，记录一次小幅变化并说明原因。", parameters=schema({
         "mood": {"type": "number", "minimum": -10, "maximum": 10},
@@ -1080,7 +1086,7 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
         activity = current["title"] if current and self.engine.visible(current, session) else "正在处理其他安排" if current else "空闲"
         state = self.engine.state()
         message = (
-            f"MaiWeave 0.13.8\n启用：{self.config.life.enabled}\n当前：{activity}\n"
+            f"MaiWeave 0.13.9\n启用：{self.config.life.enabled}\n当前：{activity}\n"
             f"精力：{state['energy']:.0f}；饥饿：{state['hunger']:.0f}；心情：{state['mood']:.0f}\n"
             f"聊天流：{session}\n原生记忆连接：{'已配置' if self.config.memory.enabled else '未配置'}\n"
             f"最近运行错误：{self.last_error or '无'}"

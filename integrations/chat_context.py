@@ -49,7 +49,7 @@ LABELS = {"work": "工作与语气", "encounters": "群聊接话","life_images":
           "anniversaries": "纪念日", "continuity": "生活接续", "goals": "目标",
           "experiences": "近期经历", "environment": "天气与资讯", "places": "地点",
           "dreams": "梦境", "habits": "习惯", "已入账收支": "已入账收支", "虚拟钱包": "虚拟钱包", "通勤车费": "通勤车费"}
-OMIT = {"history", "changes", "memory_id", "memory_revision", "payload", "material"}
+OMIT = {"review_state", "score_offset", "score_level", "history", "changes", "memory_id", "memory_revision", "payload", "material"}
 
 
 def dump(value):

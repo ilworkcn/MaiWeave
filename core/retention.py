@@ -114,7 +114,9 @@ class Retention:
                 counts[session] = counts.get(session, 0) + 1
         ordinary = [e for e in events if not e.get("keep") and e["importance"] < 7 and e["id"] not in retained]
         delete["experience"] = select(ordinary, cfg.experience_days, cfg.experience_count, "occurred_at", protected_events)
-        summary = []
+        summary = [dict(category="shared_moments", label="近期共同经历与笑点", total=len(retained),
+                        days=0, limit=0, protected=len(retained), remove=0,
+                        policy=f"每个聊天流保护最近 {store.moment_window} 条")]
         for category, label, rows, days, count, protected in (
             ("plan", "已结束日程", terminal, cfg.plan_days, cfg.plan_count, protected_plans),
             ("experience", "普通生活经历", ordinary, cfg.experience_days, cfg.experience_count, protected_events),
@@ -252,6 +254,12 @@ class Retention:
                 if key not in row.setdefault("notice_ids", []):
                     row["notice_ids"].append(key)
                     sharing_updates[session] = row
+        # 对方接话后，等待标记可能是索引的最后一项。先排除本轮补回的报信。
+        delete["sharing"] = {r["id"] for r in shares if r["id"] not in sharing_updates
+                             and not r.get("experience_ids") and not r.get("notice_ids") and not r.get("waiting_for_reply")}
+        if delete["sharing"]:
+            summary.append(dict(category="empty_sharing", label="空分享索引", total=len(delete["sharing"]),
+                                days=0, limit=0, protected=0, remove=len(delete["sharing"]), policy="无待办时清理"))
         self.sharing_updates = sharing_updates
         summary.append(dict(category="sharing_index", label="旧分享索引", total=sum(len(r.get("notice_ids", [])) + len(r.get("experience_ids", [])) for r in store.all("sharing")), days=0, limit=0, protected=0,
                             remove=index_removed, policy="话题到期清理"))

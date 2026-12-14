@@ -145,7 +145,7 @@ async def test_old_config_adds_retention_and_keeps_preferences(plugin):
     upgraded=rebuild_plugin_config_data(plugin.get_default_config(),old)
     assert upgraded['retention']['experience_count']==3000
     assert upgraded['proactive']['daily_limit']==7
-    assert upgraded['plugin']['config_version']=='0.13.8'
+    assert upgraded['plugin']['config_version']=='0.13.9'
 
 async def test_old_receipts_without_timezone(plugin):
     now=plugin.now()
@@ -418,3 +418,26 @@ async def test_missing_picture_can_be_generated_again_after_cleanup(plugin):
     assert "image_file" not in draft and p.store.find("image_test", "测试图") is None
     assert not p.store.find("experience_image", "已删除的经历")
     assert p.retention.preview(now)["total"] == 0
+
+
+def test_recent_shared_moments_and_empty_index_cleanup(plugin):
+    p = plugin
+    now = p.now() + timedelta(days=1)
+    with p.store.db:
+        for i in range(43):
+            details = {"共同经历": "u"}
+            if i % 2:
+                details["共同笑点"] = "锅底天文台"
+            p.store.put("experience", {"id": str(i), "session_id": "b" if i == 42 else "a",
+                "occurred_at": (now - timedelta(days=300-i)).isoformat(), "importance": 2, "details": details})
+        p.store.put("experience", {**p.store.get("experience", "0"), "replayed_at": now.isoformat()})
+        p.store.put("sharing", {"id": "empty", "experience_ids": [], "notice_ids": []})
+        p.store.put("sharing", {"id": "waiting", "experience_ids": [], "waiting_for_reply": "effect"})
+    preview = p.retention.preview(now)
+    assert next(r for r in preview["rows"] if r["category"] == "shared_moments")["protected"] == 41
+    result = p.retention.daily(now)
+    assert result["removed"] == preview["total"]
+    assert {r["id"] for r in p.store.all("experience")} == {str(i) for i in range(43)} - {"1", "2"}
+    assert p.store.find("sharing", "empty") is None
+    assert p.store.get("sharing", "waiting")["waiting_for_reply"] == "effect"
+    assert p.retention.daily(now) is None

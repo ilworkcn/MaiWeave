@@ -223,7 +223,7 @@ class Spatial:
     def reconcile(self, now):
         """沿整条未完成时间线重算后续路线，固定安排冲突进入待调整。"""
         engine, store = self.engine, self.engine.store
-        plans = store.all("plan")
+        plans = store.plans_in(*ACTIVE, "blocked")
         origin, available = engine.state()["location"], now
         used = set()
         pending = [p for p in plans if not tool_plan(p) and not p.get("activity_id") and p["status"] in ACTIVE | {"blocked"}]
@@ -316,7 +316,7 @@ class Spatial:
             with store.db:
                 store.put("plan", plan)
         with store.db:
-            for trip in store.all("plan"):
+            for trip in store.plans_in("scheduled"):
                 if trip.get("activity_id") and trip["status"] == "scheduled" and trip["id"] not in used:
                     trip["status"] = "cancelled"
                     store.put("plan", trip)

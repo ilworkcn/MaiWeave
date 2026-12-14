@@ -158,3 +158,40 @@ async def test_timeline_reschedule_shows_local_ranges(plugin):
     night = start.replace(hour=23, minute=45)
     changed = plugin.timeline_changes(dict(before=before, after=dict(start=night.isoformat(), end=(night+timedelta(minutes=30)).isoformat())), start)
     assert "23:45–" in changed[0]["after"] and changed[0]["after"].endswith("日 00:15")
+
+
+async def test_dashboard_and_sharing_bound_full_reads(plugin, monkeypatch):
+    from collections import Counter
+
+    p = plugin
+    now = p.now().replace(hour=12)
+    p.config.life.schedule_enabled = False
+    cfg = p.config.proactive
+    cfg.enabled = cfg.group_enabled = True
+    cfg.session_ids = ["a", "b", "c"]
+    cfg.daily_limit = 1
+    with p.store.db:
+        for session in cfg.session_ids:
+            p.store.put("share_receipt", dict(id=session, session=session, created=now.isoformat(),
+                        sent_at=now.isoformat(), settled=True, record_id="old", outcome="实际已发送"))
+        for i in range(12):
+            p.store.put("experience", dict(id=str(i), session_id="a" if i % 2 else "", summary=str(i),
+                        occurred_at=now.isoformat(), importance=3, score_reason="", source="reported", details={}))
+
+    reads = Counter()
+    original = p.store.all
+
+    def counted(category, **kwargs):
+        reads[category] += 1
+        return original(category, **kwargs)
+
+    monkeypatch.setattr(p.store, "all", counted)
+    await p.living.share(now)
+    assert {r["session"] for r in p.living.share_decisions if "1/1" in r["reason"]} == set(cfg.session_ids)
+    assert reads["share_receipt"] <= 1 and reads["experience"] == 0
+    reads.clear()
+    monkeypatch.setattr(p, "now", lambda: now)
+    panel = await p.ui_dashboard()
+    assert [row["sent"] for row in panel["share_summary"]] == [1, 1, 1]
+    assert reads["plan"] <= 1 and reads["share_receipt"] <= 1 and reads["experience"] == 0
+    assert panel["experience_count"] == 12 and len(panel["moments"]) == 4
