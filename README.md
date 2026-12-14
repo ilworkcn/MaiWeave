@@ -126,13 +126,13 @@
 - **靠真实资料，不凭空胡编**：天气（Open-Meteo / 心知天气）、城市地点、书架正文和联网检索都有明确出处。学习和休闲涉及具体作品、展览或菜谱时可以顺手查资料；没查到资料就只写过程和感受，不瞎编章节、台词或数据。
 - **把一天写进日记，也能发到空间**：每天整理当天经历写第一人称日记，还能整理成随笔和配图，预览修改后手动或自动发到 QQ 空间（需搭配 MaiBot OneBot 适配器与 SnowLuma 或 NapCat）。[查看空间发布步骤 →](docs/使用手册.md#日记发空间)
 
-### 🥣 九点到公司，几点出门？
+### 🥣 吃过早饭，麦麦去哪儿了？
 
-昨天没补齐的发票，麦麦改到今天 **09:00** 去公司补交。从住处走到楼下街道要 3 分钟，再到公司要 15 分钟，她 **08:42** 就出门了。
+早上 **07:46**，麦麦在街口早餐铺花了 8 虚拟元，喝了碗热粥，吃了包子。**10:06** 再看地图，她已经在公司上了一个多小时的班。上午忙到十二点，下午一点还在这儿接着干。
 
 <p align="center">
-  <sub>「此刻生活」实机演示 · 示例日程</sub><br>
-  <a href="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/life-overview.webp"><img src="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/life-overview.webp" width="800" alt="08:43，麦麦出门 1 分钟，地图标出到公司还要走 17 分钟，最近收支里有 8 虚拟元的早餐"></a>
+  <sub>「此刻生活」实机演示 · 上午工作</sub><br>
+  <a href="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/life-overview.webp"><img src="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/life-overview.webp" width="800" alt="10:06，麦麦在公司办公室工作了 66 分钟，左侧是接下来的日程和天气，右侧显示心情、存款、冰箱和最近收支"></a>
 </p>
 
 <table>
@@ -145,6 +145,15 @@
     <td align="center"><a href="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/life-reschedule.webp"><img src="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/life-reschedule.webp" width="294" alt="补交发票的工作从 12 月 12 日 14:44 改到 12 月 13 日 09:00，详情保留了原先的打算和改期记录"></a></td>
   </tr>
 </table>
+
+### 💬 麦麦和谁更熟？
+
+在「此刻生活」里打开**主动交流**，就能看到麦麦和每个人的关系、今天主动聊了几次，还有哪些事等着回。点一下关系标签或进度条，就能翻到对应的人物资料。
+
+<p align="center">
+  <sub>「主动交流」实机演示 · 三位示例人物</sub><br>
+  <a href="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/life-relationships.webp"><img src="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/life-relationships.webp" width="800" alt="三张私聊卡片分别展示恋人、好友和普通关系，蓝色、绿色和粉色进度条依次表示熟悉、信任和亲近"></a>
+</p>
 
 ### 📚 周五的换书会，周一就开始忙了
 
