@@ -285,3 +285,62 @@ async def test_story_continues_an_earlier_shift_without_reopening_work(plugin, m
             assert not row["shift_scene"].get("carried_from")
             assert not row["shift_scene"]["next_shift"]
             assert not p.store.all("activity_memory")
+
+
+async def test_work_rest_days(plugin, monkeypatch):
+    p = plugin
+    p.worker.cancel()
+    await asyncio.gather(p.worker, return_exceptions=True)
+    at = datetime.fromisoformat("2026-11-23T07:00:00+08:00")
+    duty = WeeklyDuty(kind="work", title="花店日班", location="花店", weekdays=[2, 3, 4, 5, 6],
+                      start_time="10:00", duration_minutes=480)
+    ask = AsyncMock(return_value=Occupation(name="花店员工", duties=[duty]))
+    monkeypatch.setattr(p.continuity, "ask", ask)
+    p.config.life.occupation = "花店员工"
+
+    async def week(mode):
+        p.config.life.work_rest_mode = mode
+        await p.initialize_occupation(at)
+        p.rhythm.materialize(at)
+        plans = [r for r in p.store.all("plan") if r["kind"] == "work" and r["status"] == "scheduled"]
+        assert all(r["pay"] > 0 and r["location"] == "花店" for r in plans)
+        return sorted(p.engine.time(r["start"]).weekday() for r in plans)
+
+    assert await week("根据职业安排") == [2, 3, 4, 5, 6]
+    assert await week("周六、周日双休") == [0, 1, 2, 3, 4]
+    p.config.life.work_rest_days = ["周三", "周日"]
+    assert await week("指定休息日") == [0, 1, 3, 4, 5]
+    assert await week("根据职业安排") == [2, 3, 4, 5, 6]
+    rule = p.store.get("runtime", "occupation")["rules"][0]
+    p.rhythm.skip(rule, "2026-11-28", "", at)
+    assert await week("周六、周日双休") == [0, 1, 2, 3, 4]
+    assert await week("根据职业安排") == [2, 3, 4, 6]
+    ask.assert_awaited_once()
+    fields = p.get_webui_config_schema()["sections"]["profile"]["fields"]
+    assert fields["work_rest_days"]["multiple"] and len(fields["work_rest_days"]["choices"]) == 7
+
+
+async def test_split_shift_rest_days_and_manual_changes(plugin):
+    from maiweave.core.models import PlanPatch, RoutineInput
+
+    p = plugin
+    p.worker.cancel()
+    await asyncio.gather(p.worker, return_exceptions=True)
+    at = datetime.fromisoformat("2026-11-23T07:00:00+08:00")
+    p.config.life.work_rest_mode = "周六、周日双休"
+    job = WeeklyDuty(kind="work", title="早班", location="书店", weekdays=[5, 6],
+                     start_time="09:00", duration_minutes=120)
+    duties = [job, job.model_copy(update={"title": "晚班", "start_time": "16:00"}),
+              job.model_copy(update={"kind": "study", "title": "周末课"})]
+    p.rhythm.apply_occupation("书店兼职", Occupation(name="书店兼职", duties=duties), {}, at)
+    p.rhythm.materialize(at)
+    rules = p.store.get("runtime", "occupation")["rules"]
+    assert [p.store.get("routine", k)["weekdays"] for k in rules] == [[0, 1], [0, 1], [5, 6]]
+    plan = next(r for r in p.store.all("plan") if r.get("routine_id") == rules[0])
+    p.engine.change_plan(plan["id"], PlanPatch(title="临时替班"), "", at)
+    p.rhythm.save(RoutineInput(**job.model_copy(update={"weekdays": [4]}).model_dump(),
+                               anchor_date=at.date().isoformat()), "", at, rules[1])
+    p.config.life.work_rest_mode = "根据职业安排"
+    p.rhythm.apply_rest_days(rules, at)
+    assert p.store.get("plan", plan["id"])["status"] == "scheduled"
+    assert [p.store.get("routine", k)["weekdays"] for k in rules] == [[5, 6], [4], [5, 6]]

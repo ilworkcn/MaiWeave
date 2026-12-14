@@ -120,7 +120,7 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
         # 展示分组仍指向原配置节，保存时沿用原有配置键。
         groups = [
             ("life", "life", "生活开关", "控制生活推进与自主活动。", ["enabled", "autonomous"]),
-            ("profile", "life", "角色设定", "设定麦麦的身份、生活背景和兴趣。", ["timezone", "occupation", "interests", "background"]),
+            ("profile", "life", "角色设定", "设定麦麦的身份、生活背景和兴趣。", ["timezone", "occupation", "work_rest_mode", "work_rest_days", "interests", "background"]),
             ("sleep", "life", "日常作息", "关闭作息可全天候交流；开启后按 24 小时制安排睡眠。", ["schedule_enabled", "nap_quiet", "sleep_skip_private_planner", "sleep_skip_group_planner", "sleep_hour", "wake_hour"]),
             ("sleep_defer", "life", "睡前聊天", "聊得晚了，麦麦会慢慢犯困，起床时间照旧。", ["sleep_defer_enabled", "sleep_defer_minutes", "sleep_defer_decay_minutes", "sleep_defer_notify"]),
             ("wake", "life", "睡眠唤醒", "设置私聊唤醒概率、唤醒词语和醒来后留给聊天的时间。", ["wake_enabled", "private_wake_probability", "wake_minutes", "wake_keywords"]),
@@ -297,8 +297,7 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
             await self.on_load()
 
     async def run_life(self):
-        current = self.store.find("runtime", "occupation") or {}
-        if self.config.life.enabled and current.get("setting") != self.config.life.occupation.strip():
+        if self.config.life.enabled:
             await self.run_background("身份与日程", self.initialize_occupation)
         while True:
             if self.config.life.enabled:
@@ -317,6 +316,7 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
         setting = self.config.life.occupation.strip()
         current = self.store.find("runtime", "occupation") or {}
         if current.get("setting") == setting:
+            self.rhythm.apply_rest_days(current.get("rules", []), now)
             return
         default = self.store.find("runtime", "occupation_default")
         if not setting and default:

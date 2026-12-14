@@ -30,8 +30,28 @@ class PluginSection(PluginConfigBase):
 
 
 class LifeConfig(PluginConfigBase):
-    occupation: str = setting("身份与职业（选填）", default="", description="按自己的设定填写，例如初二学生、凝聚态物理博士生、自由译者。留空时首次从麦麦人设读取，固定课程和班次可在「日程与作息」调整。")
     """先设置角色与作息，再按需要调整模型和更新频率。"""
+
+    occupation: str = setting("身份与职业（选填）", default="", description="按自己的设定填写，例如初二学生、凝聚态物理博士生、自由译者。留空时首次从麦麦人设读取，固定课程和班次可在「日程与作息」调整。")
+    work_rest_mode: Literal["根据职业安排", "周六、周日双休", "指定休息日"] = setting(
+        "工作休息日偏好", default="根据职业安排", description="只调整自动生成的固定工作班次，保留课程和手动修改过的安排。")
+    work_rest_days: list[Literal["周一", "周二", "周三", "周四", "周五", "周六", "周日"]] = setting(
+        "指定休息日", default_factory=lambda: ["周六", "周日"], description="选择「指定休息日」时生效，可选 1 至 6 天。")
+
+    @field_validator("work_rest_days")
+    @classmethod
+    def validate_rest_days(cls, days):
+        if not 1 <= len(set(days)) <= 6:
+            raise ValueError("请选择 1 至 6 个休息日")
+        return list(dict.fromkeys(days))
+
+    def rest_days(self):
+        if self.work_rest_mode == "根据职业安排":
+            return set()
+        if self.work_rest_mode == "周六、周日双休":
+            return {5, 6}
+        return {"一二三四五六日".index(day[1]) for day in self.work_rest_days}
+
 
     __ui_label__ = "角色生活"
     enabled: bool = setting("启用生活与情感引擎", default=True, description="控制生活推进和对话工具")

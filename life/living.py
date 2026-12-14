@@ -590,7 +590,10 @@ class Living:
             if notes:
                 note = max(notes, key=lambda n: n["finished_at"])
                 book.update(thoughts=note["thoughts"][:300], question=note["question"][:200])
+        rest_day = self.rhythm.work_rest_day(now)
         habit = self.rhythm.candidate(now)
+        if rest_day and habit and habit["kind"] == "work":
+            habit = None
         if habit and habit["kind"] == "sleep" and not config.schedule_enabled:
             habit = None
         next_step = self.continuity.next_step()
@@ -642,6 +645,8 @@ class Living:
             meals = [p["title"] for p in completed if p["kind"] == "meal" and not p["session_id"]][:6]
             stock = wallet.pantry_notes()
             day_kind = "周末" if now.weekday() >= 5 else "工作日"
+            if rest_day:
+                day_kind = "固定工作休息日，不自行补班，保留已有安排"
             spending_room = wallet.spending_room(now, completed)
             window = now - timedelta(hours=2)
             reading_seconds = sum(min(p["elapsed_seconds"], (engine.time(p["end"]) - max(window, engine.time(p["start"]))).total_seconds())
