@@ -93,8 +93,12 @@ console.log('键盘查看当前试画与提示词通过');
  let page;
  const paint=new Function('$','esc','maibot',code+';return paintShares')(get,String,{navigate:id=>{page=id}});
  for(const configured of [false,true]){
-  paint({share_settings:{mode:'自然交流',configured},share_summary:[]});
+  paint({share_settings:{mode:'自然交流',configured,memory_enabled:configured},share_summary:[]});
   assert(ui.shareSummary.innerHTML.includes('交流与提醒聊天流'));
+  assert.equal(ui.shareSummary.innerHTML.includes('原生记忆连接'),!configured);
+  assert(ui.shareSettings.hidden&&ui.shareFooter.hidden&&ui.shareContext.hidden);
+  assert.equal(ui.shareSummary.innerHTML.includes('undefined'),false);
+  assert.equal(ui.shareMode.textContent,configured?'待添加交流对象':'主动交流未开启');
   assert.equal(ui.shareSummary.innerHTML.includes('启用主动交流'),!configured);
   ui.openProfiles.onclick();assert.equal(page,'anniversaries');
  }

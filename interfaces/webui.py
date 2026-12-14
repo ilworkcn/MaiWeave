@@ -575,12 +575,21 @@ class WebUI:
         share_decisions = self.living.receipts.history(self.living.share_decisions, self.now().tzinfo)
         if share_summary or share_decisions:
             streams = {row["stream_id"]: row for row in await self.ctx.chat.get_all_streams(platform="all_platforms")}
-            profiles = {row["session_id"]: row.get("name", "") for row in self.store.all("profile")}
+            profiles = {(p["session_id"], str(p["user_id"])): p for p in self.store.all("profile")}
+            names = {p["session_id"]: p.get("name", "") for p in profiles.values()}
             for row in [*share_summary, *share_decisions]:
                 session = row["session"]
                 stream = streams.get(session, {})
                 group = bool(stream.get("group_id") or stream.get("is_group_session"))
                 if "pending" in row and stream and not group:
+                    user = str(stream.get("user_id") or "")
+                    profile = profiles.get((session, user))
+                    if user and profile:
+                        relation = self.engine.relationship(session, user)
+                        row["bond"] = {"id": profile["id"], "relationship": profile.get("relationship", ""),
+                                       "level": self.living.intimacy(session, user),
+                                       "manual": profile.get("intimacy_mode") == "manual",
+                                       **{k: relation[k] for k in ("familiarity", "trust", "closeness")}}
                     hold = self.living.presence.hold_state(session, self.now())
                     if hold:
                         row["hold"] = {key: hold[key] for key in ("status", "expires_at")}
@@ -590,7 +599,7 @@ class WebUI:
                     row["session_name"] = "全部聊天"
                 else:
                     row["session_name"] = (stream.get("group_name") or stream.get("user_cardname") or
-                        stream.get("user_nickname") or profiles.get(session) or
+                        stream.get("user_nickname") or names.get(session) or
                         ("群聊" if group else "私聊" if stream else "未找到聊天资料"))
                 platform = stream.get("platform", "")
                 platform = {"qq": "QQ", "internal": "WebUI"}.get(platform, platform)
@@ -599,7 +608,7 @@ class WebUI:
                     ("群号 " if group else "账号 ") + str(target) if target else ""] if part)
         now, state = self.now(), self.engine.state()
         cfg = self.config.proactive
-        share_settings = {"configured": cfg.enabled, "enabled": cfg.enabled and self.config.life.enabled, "mode": cfg.mode, "hours": f"{cfg.start_hour:02}:00—{cfg.end_hour:02}:00" if cfg.start_hour != cfg.end_hour else "全天",
+        share_settings = {"memory_enabled": self.config.memory.enabled, "configured": cfg.enabled, "enabled": cfg.enabled and self.config.life.enabled, "mode": cfg.mode, "hours": f"{cfg.start_hour:02}:00—{cfg.end_hour:02}:00" if cfg.start_hour != cfg.end_hour else "全天",
                           "interval": cfg.cooldown_minutes, "retry": cfg.retry_minutes,
                           "next_check": (display_time(self.next_share_check.isoformat()) if self.next_share_check and self.next_share_check > now else "下一轮生活更新时")
                               if cfg.enabled and self.config.life.enabled else "主动交流已关闭" if not cfg.enabled else "生活与情感引擎已关闭"}

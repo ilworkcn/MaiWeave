@@ -60,6 +60,21 @@ async def test_energy_and_mood_share_sample_times(plugin):
     assert all(p["mood"] == 50 - 2 * p["energy"] for p in points)
 
 
+async def test_share_card_shows_only_matching_private_relationship(plugin):
+    plugin.ctx.chat.get_all_streams.return_value = [
+        {"stream_id": "personal", "user_id": 101},
+        {"stream_id": "group", "group_id": "103", "user_id": "101"},
+        {"stream_id": "other", "user_id": "102"}]
+    for session in ("personal", "group", "other"):
+        await plugin.ui_save_profile("小满", session, "101", intimacy_mode="manual", intimacy=3, relationship="恋人")
+    data = await plugin.ui_overview()
+    cards = {r["session"]: r for r in data["share_summary"]}
+    profile = next(p for p in (await plugin.ui_editor_records("profile"))["records"] if p["session_id"] == "personal")
+    assert cards["personal"]["bond"] == {"id": profile["id"], "level": 3, "manual": True,
+                                        "relationship": "恋人", **profile["interaction"]}
+    assert "bond" not in cards["group"] and "bond" not in cards["other"]
+
+
 async def test_share_card_names_channels_and_dates_last_decision(plugin):
     now = plugin.now()
     plugin.config.proactive.enabled = True

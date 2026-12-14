@@ -205,6 +205,40 @@ dialog{top:calc(var(--maibot-viewport-top,0px) + 88px);bottom:auto;margin:0 auto
 #confirmActions{justify-content:flex-end;margin-top:18px}
 #editFields .btn{display:block;width:100%;margin:5px 0 10px}
 #actionMessage{font-size:14px;line-height:1.7}
+.share-start{display:flex;gap:22px;align-items:center;padding:18px 20px;border-radius:12px;background:color-mix(in srgb,var(--accent) 6%,var(--card))}
+.share-start ol{display:flex;gap:24px;margin:0;padding:0;list-style:none;flex:1}
+.share-start li{display:flex;align-items:flex-start;gap:12px;flex:1}
+.share-start li+li{border-inline-start:1px solid color-mix(in srgb,var(--ink) 18%,transparent);padding-inline-start:24px}
+.share-start .step{display:grid;place-items:center;flex:none;width:28px;height:28px;border-radius:50%;font-size:14px;font-weight:600;background:color-mix(in srgb,var(--accent) 16%,var(--card));color:var(--ink)}
+.share-start b{font-size:16px;line-height:28px}
+.share-start p{color:var(--muted);margin:4px 0 0;font-size:14px;line-height:1.65}
+.share-start .btn{white-space:nowrap}
+#proactiveCard [hidden]{display:none}
+@media(max-width:900px){
+ .share-start,.share-start ol{flex-direction:column;align-items:stretch;gap:15px}
+ .share-start li+li{border:0;padding:0}
+ .share-start{padding:16px}
+}
+.share-bond{display:inline-flex;align-items:center;gap:6px;color:inherit;background:none;border:0;padding:2px;cursor:pointer;font:inherit;font-size:12px;vertical-align:middle}
+.share-bond b{border-radius:99px;padding:3px 9px;background:color-mix(in srgb,var(--ink) 9%,var(--card))}
+.share-bond[data-level="1"] b{background:color-mix(in srgb,#609ed3 23%,var(--card))}
+.share-bond[data-level="2"] b{background:color-mix(in srgb,var(--accent) 22%,var(--card))}
+.share-bond[data-level="3"] b{background:color-mix(in srgb,#dd7792 25%,var(--card))}
+.share-bond:hover b{text-decoration:underline}
+.share-bond span{color:var(--muted)}
+.share-recipient summary:has(.bond-bars){grid-template-columns:auto minmax(0,1fr) minmax(225px,26%) auto auto auto}
+.bond-bars{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-inline:6px 14px;color:inherit;border:0;background:none;cursor:pointer;padding:5px 0;font:inherit;font-size:13px}
+.bond-bars:hover{color:var(--accent)}
+.bond-bars span{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:5px 2px}
+.bond-bars progress{width:100%;height:5px;accent-color:var(--bar);border:0;background:color-mix(in srgb,var(--bar) 16%,transparent);border-radius:6px;overflow:hidden}
+.bond-bars progress::-webkit-progress-bar{background:transparent}
+.bond-bars progress::-webkit-progress-value{background:var(--bar);border-radius:6px}
+@media(max-width:1000px){
+ .share-recipient summary:has(.bond-bars){grid-template-columns:auto minmax(0,1fr) auto auto;gap:7px}
+ .share-recipient summary:has(.bond-bars) .chip{grid-column:2/4;grid-row:2;justify-self:start}
+ .bond-bars{grid-column:2/4;grid-row:3;margin:0;max-width:400px}
+}
+@media(max-width:550px){.bond-bars{grid-column:1/-1}.share-bond{display:flex;flex-wrap:wrap}}
 </style></head><body><div class="wrap">
 <header class="top"><div class="row brand"><img id="brandIcon" alt="MaiWeave 图标"><div><div class="eyebrow">MAIWEAVE · 麦织</div><h1>此刻，生活正在继续</h1></div></div><div class="toolbar"><span id="refreshTime" class="muted"></span><button id="refresh" class="btn">刷新实况</button></div></header>
 <p id="error" class="error" role="status" hidden></p><div id="loading" class="loading">正在翻开今天的生活…</div>
@@ -224,7 +258,7 @@ dialog{top:calc(var(--maibot-viewport-top,0px) + 88px);bottom:auto;margin:0 auto
 <section class="map-pane travel-pane"><div id="mapPosition"></div><div id="mapRoute"></div></section>
 <section class="map-pane places-pane"><div class="map-lookup"><input id="mapSearch" type="search" aria-label="搜索地点" placeholder="搜索地点名称" autocomplete="off"><select id="mapPlace" aria-label="查看地点"></select></div><div id="mapDetails"></div></section></div></div></section>
 <section class="card wide"><div class="section-title"><div><div class="eyebrow">一天的节奏</div><h2 id="timelineTitle">今日轨迹</h2></div><div class="tabs" aria-label="选择日程日期"><button class="btn" data-day="-1">昨天</button><button class="btn" data-day="0" aria-pressed="true">今天</button><button class="btn" data-day="1">明天</button></div></div><div id="timeline" class="timeline" aria-label="全天日程分布"></div><div class="hours"><span>00:00</span><span>06:00</span><span>12:00</span><span>18:00</span><span>24:00</span></div><div id="legend" class="legend"></div><div id="agenda" class="agenda"></div><small id="timelineNote"></small></section>
-<section class="card wide" id="proactiveCard"><div class="section-title"><div class="share-heading"><span class="share-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5H4l-2 2V11.5a9.5 9.5 0 0 1 19 0Z"/><path d="M7 10h10M7 14h6"/></svg></span><h2>主动交流</h2></div><span class="pill" id="shareMode"></span></div><div id="shareSettings" class="share-settings"></div><p id="shareContext" class="share-context"></p><div id="shareSummary"></div><details id="sharedMoments" hidden><summary>一起经历过的事</summary><div id="momentList"></div></details><p class="share-footer">按生活时区零点重计 · 日常回复和日程回信单独计</p></section>
+<section class="card wide" id="proactiveCard"><div class="section-title"><div class="share-heading"><span class="share-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5H4l-2 2V11.5a9.5 9.5 0 0 1 19 0Z"/><path d="M7 10h10M7 14h6"/></svg></span><h2>主动交流</h2></div><span class="pill" id="shareMode"></span></div><div id="shareSettings" class="share-settings"></div><p id="shareContext" class="share-context"></p><div id="shareSummary"></div><details id="sharedMoments" hidden><summary>一起经历过的事</summary><div id="momentList"></div></details><p id="shareFooter" class="share-footer">按生活时区零点重计 · 日常回复和日程回信单独计</p></section>
 <div class="life-columns wide"><div class="life-stack">
 <section class="card chart-card"><div class="section-title"><h2>状态的起伏 <small>过去24小时</small></h2><div class="tabs" aria-label="选择状态曲线"><button class="btn" data-chart="energy" aria-pressed="true">精力</button><button class="btn" data-chart="mood">心情</button><button class="btn" data-chart="stress">压力</button><button class="btn" data-chart="hunger">饥饿</button></div></div><div id="chart" class="chart"></div><div id="chartHint" class="chartHint">过去24小时</div></section>
 <section class="card book-card"><div class="section-title"><div><div class="eyebrow">读到哪里，想到哪里</div><h2>书页之间</h2></div><button class="btn" data-page="books">书架 →</button></div><div id="book"></div></section>
@@ -505,10 +539,18 @@ $('shareSummary').innerHTML=d.share_summary.map(r=>{
  const response=m.followup==='answered'?'已接话':m.followup==='closed'?'已聊完':m.observed_at?'对方有新消息':m.sent_at?'暂未收到回应':'';
  const state=wait||(r.pending.length?r.pending.length+' 件待跟进':r.last_outcome||'等待判断');
  const tone=wait?'warn':/失败/.test(state)?'bad':/已发送/.test(state)?'good':'';
+ const bond=r.bond,level=bond&&['普通','熟悉','亲近','亲密'][bond.level];
+ const label=bond&&bond.relationship&&bond.relationship!=='普通关系'?bond.relationship+' · '+level:level;
+ const link=bond?`type="button" data-profile="${esc(bond.id)}" title="查看人物资料"`:'';
+ const badge=bond?`<button class="share-bond" ${link} data-level="${bond.level}"><b>${esc(label)}</b><span>${bond.manual?'手动设置':'自动判断'} ↗</span></button>`:'';
+ const bars=bond?`<button class="bond-bars" ${link}>${[['熟悉','familiarity','#608cb4'],['信任','trust','var(--accent)'],['亲近','closeness','#cf738c']].map(([name,key,color])=>{
+   const score=Math.round(bond[key]);
+   return `<span style="--bar:${color}">${name}<b>${score}</b><progress aria-label="${name}" max="100" value="${score}"></progress></span>`;
+ }).join('')}</button>`:'';
  return `<details class="share-recipient" data-key="${esc(r.session)}" ${open.has(r.session)||d.share_summary.length===1&&!$('shareSummary').children.length?'open':''}>
  <summary class="share-top"><span class="share-avatar" aria-hidden="true">${esc([...r.session_name][0])}</span>
- <span class="share-copy"><b role="heading" aria-level="3">${esc(r.session_name)}</b> <small>${esc(r.session_detail)}</small><span>${m.feeling?'<strong>'+esc(m.feeling)+' · </strong>':''}${esc(summary)}</span></span>
- <span class="share-quota"><strong>${r.sent}</strong> / ${r.limit}<small>今天已发送</small></span>
+ <span class="share-copy"><b role="heading" aria-level="3">${esc(r.session_name)}</b> ${badge} <small>${esc(r.session_detail)}</small><span>${m.feeling?'<strong>'+esc(m.feeling)+' · </strong>':''}${esc(summary)}</span></span>
+ ${bars}<span class="share-quota"><strong>${r.sent}</strong> / ${r.limit}<small>今天已发送</small></span>
  <span class="chip ${tone}">${esc(state)}</span></summary>
  <div class="share-body"><ol class="share-history"><li><b>最近分享</b> ${response?'<span class="chip">'+response+'</span>':''}
  <time>${stamp(m.sent_at)}</time><p>${esc(m.sent_text||m.topic)}</p>
@@ -519,12 +561,19 @@ $('shareSummary').innerHTML=d.share_summary.map(r=>{
  ${r.pending.length?r.pending.map(t=>`<div class="share-task"><b>${esc(t.title)}</b><small>${t.status==='等待发送回执'?'等待发送回执':'最早判断 · '+stamp(t.next_at)}</small><small>截止 · ${stamp(t.expires_at)}</small></div>`).join(''):'<p class="muted">暂无待跟进事项</p>'}
  <p class="muted">今日剩余 ${remaining} 次 · 上次发送 ${stamp(r.last_sent)}</p></div></div></details>`;
 }).join('');
-if(!d.share_summary.length){
- $('shareSummary').innerHTML=`<div class="empty"><strong>还没有设置主动交流对象</strong>
- <p>在「人物与纪念日」的「个人资料」中点击「新建」，选择人物画像和「交流与提醒聊天流」后保存。</p>
- ${settings.configured?'':'<p>在「插件配置 → 交流与记忆 → 主动交流」中打开「启用主动交流」。</p>'}
- <button class="btn" id="openProfiles">前往人物与纪念日 →</button></div>`;
- $('openProfiles').onclick=()=>maibot.navigate('anniversaries');
+for(const button of $('shareSummary').querySelectorAll('button[data-profile]')){
+ button.onclick=e=>{e.preventDefault();maibot.navigate('anniversaries',{profile_id:button.dataset.profile})};
+}
+const empty=!d.share_summary.length;
+for(const id of ['shareSettings','shareContext','shareFooter'])$(id).hidden=empty;
+if(empty){
+ $('shareMode').textContent=settings.configured?'待添加交流对象':'主动交流未开启';
+ $('shareSummary').innerHTML=`<div class="share-start">
+ <ol><li>${settings.configured?'':'<span class="step" aria-hidden="true">1</span>'}<div><b>想让麦麦主动找谁？</b>
+ <p>${settings.memory_enabled===false?'先在「插件配置 → 交流与记忆」开启原生记忆连接。':''}新建个人资料，选好人物画像和「交流与提醒聊天流」后保存。</p></div></li>
+ ${settings.configured?'':'<li><span class="step" aria-hidden="true">2</span><div><b>启用主动交流</b><p>前往「插件配置 → 交流与记忆 → 主动交流」，开启后即可设置联系时段。</p></div></li>'}</ol>
+ <button class="btn primary" id="openProfiles">新建个人资料 →</button></div>`;
+ $('openProfiles').onclick=()=>maibot.navigate('anniversaries',{category:'profile'});
 }
 }
 let chosenPlace='', navigation=null,accountAvatar='',loadingAvatar=false;
