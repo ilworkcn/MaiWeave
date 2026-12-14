@@ -8,7 +8,7 @@ import re
 import hashlib
 import random
 from uuid import uuid4
-from collections import deque
+from collections import defaultdict, deque
 from datetime import datetime, timedelta
 
 from ..integrations.host import query, send_details
@@ -208,7 +208,7 @@ class Living:
         hours = [self.config.life.sleep_hour, self.config.life.wake_hour]
         previous = store.find("runtime", "sleep_hours")
         changed = previous is not None and previous["hours"] != hours
-        plans = [p for p in store.all("plan") if p["autonomous"] and p["kind"] == "sleep"
+        plans = [p for p in store.plans_in("scheduled", "active", "paused", "blocked") if p["autonomous"] and p["kind"] == "sleep"
                  and p["status"] in {"scheduled", "active", "paused", "blocked"}
                  and (p.get("sleep_deadline") or p["motivation"] in {"按习惯休息，恢复精力", "回到住处后按作息休息"})]
         seen = set()
@@ -281,7 +281,7 @@ class Living:
             return
         self.engine.advance(now)
         self.greetings.replies.clear()
-        for plan in self.engine.store.all("plan"):
+        for plan in self.engine.store.plans_in("scheduled", "active", "paused", "blocked"):
             if plan["autonomous"] and plan["kind"] == "sleep" and plan["status"] in {"scheduled", "active", "paused", "blocked"}:
                 self.engine.transition(plan["id"], "cancel", plan["session_id"], now)
         with self.engine.store.db:
@@ -377,8 +377,8 @@ class Living:
         if until < now:
             raise ValueError("临时事件的结束时间请设为当前或未来的时间")
         changes = []
-        for plan in store.all("plan"):
-            if plan["status"] not in {"scheduled", "active"} or plan["kind"] == "travel":
+        for plan in store.plans_in("scheduled", "active"):
+            if plan["kind"] == "travel":
                 continue
             if engine.time(plan["start"]) > max(now + timedelta(hours=6), until):
                 continue
@@ -971,8 +971,8 @@ class Living:
         close = recipient["场景"] == "私聊" and recipient.get("有效亲密度", 0) >= 2
         pool, candidates = [], []
         # 同一经历对不同聊天可能是续集，也可能是第一次听说。
-        sent = {r["experience_id"]: r["sent_text"][:120] for r in self.engine.store.all("share_receipt")
-                if r["session"] == session and r.get("experience_id") and r.get("sent_text") and r.get("sent_at")
+        sent = {r["experience_id"]: r["sent_text"][:120] for r in self.engine.store.session_receipts(session)
+                if r.get("experience_id") and r.get("sent_text") and r.get("sent_at")
                 and not r.get("notice") and timedelta() <= now - self.receipts.time(r["sent_at"], now.tzinfo) < timedelta(days=7)}
         for item in available:
             plan = self.engine.store.find("plan", item.get("plan_id", "")) or {}
@@ -997,8 +997,10 @@ class Living:
     def intro_finished(row):
         return row.get("photo_intro") and row["outcome"] in {"实际已发送", "Planner 选择沉默", "Planner 未调用工具"}
 
-    def share_ready(self, record_id, session, now):
-        rows = [r for r in self.engine.store.all("share_receipt") if r["session"] == session and (r.get("record_id") == record_id or record_id in r.get("candidate_ids", []))]
+    def share_ready(self, record_id, session, now, receipts=None):
+        if receipts is None:
+            receipts = self.engine.store.session_receipts(session)
+        rows = [r for r in receipts if r.get("record_id") == record_id or record_id in r.get("candidate_ids", [])]
         rows = [r for r in rows if not self.intro_finished(r)]
         if record_id.startswith("personal:") and any(r["outcome"] in {"稍后再聊", "Planner 选择沉默", "Planner 未调用工具", "未确认结果"} for r in rows):
             return False
@@ -1010,7 +1012,7 @@ class Living:
         """实际发送后登记分享索引，跟进记录保留最近一次发送时间。"""
         store = self.engine.store
         with store.db:
-            for row in store.all("share_receipt"):
+            for row in store.pending_receipts():
                 if row.get("photo_intro") or not row.get("sent_at") or not row.get("record_id") or row.get("settled"):
                     continue
                 sent = store.find("sharing", row["session"]) or {"id": row["session"], "experience_ids": []}
@@ -1039,24 +1041,30 @@ class Living:
     def thread_key(item):
         return f"thread:{item['id']}:{item.get('updated_at', item['due_at'])}"
 
-    def share_summary(self, now):
+    def share_summary(self, now, history_rows=None):
         """按接收聊天流展示额度、待办和最近判断。"""
         cfg, store = self.config.proactive, self.engine.store
         result = []
+        by_session = defaultdict(list)
+        for row in store.all("share_receipt") if history_rows is None else history_rows:
+            by_session[row["session"]].append(row)
+        threads = store.all("thread")
         for session in dict.fromkeys([*cfg.session_ids, *(p["session_id"] for p in store.all("profile"))]):
-            times = self.receipts.sent_times(session, now.tzinfo)
-            history = sorted([r for r in [*self.share_decisions, *store.all("share_receipt")] if r["session"] in {session, "全部"}], key=lambda r: self.receipts.time(r["created"], now.tzinfo), reverse=True)
+            rows = by_session[session]
+            times = self.receipts.sent_times(session, now.tzinfo, rows)
+            decisions = [r for r in self.share_decisions if r["session"] in {session, "全部"}]
+            history = sorted([*decisions, *rows, *by_session["全部"]], key=lambda r: self.receipts.time(r["created"], now.tzinfo), reverse=True)
             latest = next((r for r in history if r["session"] in {session, "全部"}), {})
             share = max((r for r in history if r["session"] == session and r.get("sent_at")
                          and r.get("mode") != "群聊接话" and not r.get("notice") and not r.get("plan_promise")),
                         key=lambda r: self.receipts.time(r["sent_at"], now.tzinfo), default={})
             pending = []
-            for item in store.all("thread"):
+            for item in threads:
                 end = self.engine.time(item.get("expires_at") or item["due_at"]) + (timedelta() if item.get("expires_at") else timedelta(days=1))
                 if item["session_id"] != session or item["status"] != "open" or item["requested_at"] or end <= now:
                     continue
                 at = self.engine.time(item["due_at"])
-                receipts = [r for r in store.all("share_receipt") if r["session"] == session and r.get("record_id") == self.thread_key(item)]
+                receipts = [r for r in rows if r.get("record_id") == self.thread_key(item)]
                 waiting = any(r["outcome"] in {"MaiBot 已受理", "生成中", "待核对"} for r in receipts)
                 attempts = [self.engine.time(r.get("finished_at") or r["created"]) for r in receipts if not self.intro_finished(r)]
                 if attempts:
@@ -1173,6 +1181,11 @@ class Living:
         if due_sessions is not None:
             sessions = [s for s in sessions if s in due_sessions]
 
+        since = now - timedelta(hours=6)
+        earliest_date = (since - timedelta(days=2)).date().isoformat()
+        recent_events = [e for e in engine.store.experiences_since(earliest_date)
+                         if since < engine.time(e["occurred_at"]) <= now]
+
         async def share_one(session):
             if bedtime_chat and session != bedtime_chat:
                 return
@@ -1194,20 +1207,23 @@ class Living:
                     return
             if ordinary_hours and not hold and not pause and config.daily_limit:
                 self.receipts.waiting_mood(session, now)
-            replies = [engine.time(r["responded_at"]) for r in engine.store.all("share_receipt")
-                       if r["session"] == session and r.get("responded_at") and r.get("followup") == "answered"]
+            receipts = engine.store.session_receipts(session)
+            replies = [engine.time(r["responded_at"]) for r in receipts
+                       if r.get("responded_at") and r.get("followup") == "answered"]
             sent = engine.store.find("sharing", session) or {"id": session, "experience_ids": []}
             if any(row["session"] == session and row.get("mode") != "群聊接话" and row["outcome"] in {"MaiBot 已受理", "生成中"}
-                   for row in self.engine.store.all("share_receipt")):
+                   for row in receipts):
                 retry.add(session)
                 record("跳过", "上一次主动交流正在等待回执", session)
                 return
-            greeting = await self.greetings.candidate(session, now, greeting_window) if greeting_window and photo_keys is None and due_sessions is None else None
+            greeting = None
+            if greeting_window and photo_keys is None and due_sessions is None:
+                greeting = await self.greetings.candidate(session, now, greeting_window)
+                receipts = engine.store.session_receipts(session)
             if not ordinary_hours and not greeting:
                 record("跳过", "当前处于作息问候窗口，本聊天流暂无合适问候", session)
                 return
-            in_window = [e for e in engine.store.all("experience") if engine.visible(e, session)
-                         and timedelta() <= now - engine.time(e["occurred_at"]) < timedelta(hours=6)]
+            in_window = [e for e in recent_events if engine.visible(e, session)]
             unseen = [e for e in in_window if e["id"] not in sent["experience_ids"]]
             # 同一日程的重复记录、已分享内容的原样复述不再参与选题。
             previous = [e for e in in_window if e["id"] in sent["experience_ids"]]
@@ -1216,7 +1232,7 @@ class Living:
             finished = [e for e in unseen if not self.pending_share_result(e) and not e["details"].get("共同经历")
                         and e.get("plan_id") not in plans_sent
                         and not (e.get("plan_id") and e["summary"].strip() in summaries and not e["details"])]
-            available = [e for e in finished if self.share_ready(e["id"], session, now)]
+            available = [e for e in finished if self.share_ready(e["id"], session, now, receipts)]
             state = engine.state()
             tired = state["energy"] <= 25
             resting_events = [e for e in available if tired and e["importance"] < 7]
@@ -1257,7 +1273,7 @@ class Living:
                     notices.append((f"anniversary:{item['id']}:{item['next_date']}",
                                     f"今天是{item['person']}的{item['title']}，按用户配置的{item['calendar_label']}{item['date_label']}计算。"
                                     "结合已记录的资料自然表达祝福；资料中填写了出生年份时，可以提及年龄。", None))
-            for plan in engine.plans(session):
+            for plan in sorted(engine.store.plans_in("scheduled", "active", "awaiting_confirmation"), key=lambda p: engine.time(p["start"])):
                 if plan["session_id"] != session or not plan["participants"] or tool_plan(plan):
                     continue
                 remaining = (engine.time(plan["start"]) - now).total_seconds() / 60
@@ -1531,7 +1547,7 @@ class Living:
             if thread and thread.get("photo_subject"):
                 subject = thread["photo_subject"]
                 event = photos[record_id]
-                previous = [r for r in engine.store.all("share_receipt") if r["session"] == session and r["record_id"] == record_id]
+                previous = [r for r in engine.store.session_receipts(session) if r["record_id"] == record_id]
                 if config.mode == "主动表达" or any(r.get("photo_intro") for r in previous):
                     receipt = await self.send_promised_photo(row, event, thread, now)
                     self.settle_shares()

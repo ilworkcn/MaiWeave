@@ -124,6 +124,9 @@ class NativeMemory:
                     result = json.load(response)
             else:
                 raise
+        if (method == "GET" and path.startswith("/facts/") and result.get("success") is False
+                and result.get("claim") is None and result.get("error") == "事实 claim 不存在"):
+            return {"claim": None}
         if result.get("success") is False:
             raise RuntimeError(result.get("error") or result.get("message") or "原生记忆操作失败")
         return result
@@ -149,13 +152,14 @@ class NativeMemory:
         return result
 
     def _request_retry(self, method, path, payload=None):
-        if share_deadline.get() is not None:
-            return self._once(method, path, payload)
-        for attempt in range(3):
+        attempts = 1 if share_deadline.get() is not None else 3
+        for attempt in range(attempts):
             try:
                 return self._once(method, path, payload)
             except (URLError, TimeoutError, ConnectionError) as error:
-                if method != "GET" or attempt == 2 or (isinstance(error, HTTPError) and error.code not in {408, 429, 500, 502, 503, 504}):
+                if method == "GET" and path.startswith("/facts/") and isinstance(error, HTTPError) and error.code == 404:
+                    return {"claim": None}
+                if method != "GET" or attempt + 1 == attempts or (isinstance(error, HTTPError) and error.code not in {408, 429, 500, 502, 503, 504}):
                     raise
                 time.sleep(2 ** attempt)
 

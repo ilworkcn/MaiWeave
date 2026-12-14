@@ -181,7 +181,13 @@ async def recheck(p, profile, now, force=False):
     elif profile["review_state"].get("uncertain"):
         state["uncertain"] = True
         state["note"] = state.get("note", "") + "关系依据不足或有冲突，保留原判断。"
+    elif "relationship" in profile and "intimacy" in profile:
+        # 依据没变时，新关联的自动档案也要拿到上次的判断，互动分仍按聊天流维护。
+        result = {"relationship": profile["relationship"], "level": profile["intimacy"],
+                  "reason": profile.get("relationship_reason", "")}
     with p.store.db:
+        if p.store.find("profile", profile["id"]) != profile:
+            return p.store.get("profile", profile["id"])
         for row in linked:
             if p.store.find("profile", row["id"]) != row:
                 continue

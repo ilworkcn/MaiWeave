@@ -169,11 +169,12 @@ class Rhythm:
 
     def materialize(self, now):
         zone = ZoneInfo(self.engine.timezone)
+        rules = [rule for rule in self.engine.store.all("routine") if rule["status"] == "active"]
+        if not rules:
+            return
         attended = {(p["routine_id"], p.get("routine_date")) for p in self.engine.store.all("plan")
                     if p.get("routine_id") and p["kind"] in {"work", "study"} and p["status"] in {"active", "paused", "awaiting_confirmation", "completed"}}
-        for rule in self.engine.store.all("routine"):
-            if rule["status"] != "active":
-                continue
+        for rule in rules:
             for offset in range(self.config.rhythm.horizon_days):
                 day = now.date() + timedelta(days=offset)
                 if not matches(rule, day) or (rule["id"], day.isoformat()) in attended:

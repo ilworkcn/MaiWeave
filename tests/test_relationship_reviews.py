@@ -193,3 +193,68 @@ async def test_moving_or_deleting_profile_releases_initial_scores(plugin):
     assert p.engine.relationship("b", "u")["closeness"] == 85
     await p.ui_delete_profile(row["id"])
     assert p.living.intimacy("b", "u") == 0
+
+
+@pytest.mark.parametrize("code", [200, 404, 403])
+async def test_missing_previous_fact(plugin, monkeypatch, code):
+    from io import BytesIO
+    from urllib.error import HTTPError
+
+    p = plugin
+    row = prepare(p)
+    now = p.now()
+    row = await relationships.recheck(p, row, now)
+    p.memory.person_facts.return_value = [fact("在看书", claim_id=str(i)) for i in range(500)]
+    monkeypatch.setattr(p.memory, "uses_host_session", lambda: False)
+    monkeypatch.setattr(p.memory, "cookie", lambda: "test")
+
+    def lookup(request, **kwargs):
+        assert request.full_url.endswith("/facts/first")
+        if code == 200:
+            return BytesIO(json.dumps({"success": False, "claim": None, "error": "事实 claim 不存在"}).encode())
+        raise HTTPError(request.full_url, code, "error", {}, None)
+
+    monkeypatch.setattr("maiweave.integrations.memory.urlopen", lookup)
+    if code == 403:
+        with pytest.raises(HTTPError):
+            await relationships.recheck(p, row, now)
+        assert p.store.get("profile", row["id"]) == row
+        return
+    checked = await relationships.recheck(p, row, now)
+    assert checked["review_state"]["claims"] == []
+    assert checked["relationship"] == "恋人"
+    assert p.memory.connection["status"] == "已连接"
+    assert p.ctx.llm.generate.await_count == 1
+
+
+async def test_same_evidence_syncs_new_auto_profile_once(plugin):
+    p = plugin
+    row = prepare(p)
+    now = p.now()
+    row = await relationships.recheck(p, row, now)
+    other = p.anniversaries.save_profile("阿青", "b", "u", person_id="pid")
+    manual = p.anniversaries.save_profile("阿青", "c", "u", person_id="pid")
+    manual.update(intimacy_mode="manual", intimacy=1, relationship="朋友")
+    with p.store.db:
+        p.store.put("profile", manual)
+    for days in (7, 14):
+        row = await relationships.recheck(p, row, now + timedelta(days=days))
+        synced = p.store.get("profile", other["id"])
+        assert (synced["relationship"], synced["intimacy"]) == ("恋人", 3)
+        assert synced["review_state"] == row["review_state"]
+        assert p.engine.relationship("b", "u")["closeness"] == 85
+        assert len(p.engine.relationship("b", "u")["history"]) == 1
+        assert p.store.get("profile", manual["id"]) == manual
+    assert p.ctx.llm.generate.await_count == 1
+
+
+async def test_uncertain_review_does_not_sync_retained_relationship(plugin):
+    p = plugin
+    row = prepare(p)
+    now = p.now()
+    row = await relationships.recheck(p, row, now)
+    answer(p, "普通关系", 0, False)
+    row = await relationships.recheck(p, row, now, force=True)
+    other = p.anniversaries.save_profile("阿青", "b", "u", person_id="pid")
+    await relationships.recheck(p, row, now + timedelta(days=7))
+    assert "relationship" not in p.store.get("profile", other["id"])

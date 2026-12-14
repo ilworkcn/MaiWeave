@@ -276,7 +276,7 @@ class ShareReceipts:
             self.store.put("share_receipt", row)
 
     async def refresh(self, now, session=None):
-        for row in self.store.all("share_receipt"):
+        for row in self.store.pending_receipts():
             if row.get("execution_plan") or (session is not None and (row["session"] != session or row["outcome"] != "MaiBot 已受理")):
                 continue
             if row["outcome"] == "待核对":
@@ -404,7 +404,7 @@ class ShareReceipts:
         return at.replace(tzinfo=zone) if at.tzinfo is None else at.astimezone(zone)
 
     def recent(self, session, now):
-        return sorted((r for r in self.store.all("share_receipt") if r["session"] == session and r.get("mode") != "群聊接话" and r.get("sent_at")
+        return sorted((r for r in self.store.session_receipts(session) if r.get("mode") != "群聊接话" and r.get("sent_at")
                        and timedelta() <= now - self.time(r["sent_at"], now.tzinfo) < SHARE_CONTEXT_WINDOW),
                       key=lambda r: self.time(r["sent_at"], now.tzinfo), reverse=True)
 
@@ -592,13 +592,15 @@ class ShareReceipts:
         return {"topic": row.get("topic", "生活分享"), "status": status, "response": row["response"],
                 **({"心情": row["feeling"]} if row.get("feeling") else {})}
 
-    def history(self, skips, zone):
-        rows = [{"mode": "自然交流", **row} for row in [*skips, *self.store.all("share_receipt")]]
+    def history(self, skips, zone, receipts=None):
+        if receipts is None:
+            receipts = self.store.all("share_receipt")
+        rows = [{"mode": "自然交流", **row} for row in [*skips, *receipts]]
         return sorted(rows, key=lambda row: self.time(row["created"], zone), reverse=True)[:10]
 
-    def sent_times(self, session, zone):
+    def sent_times(self, session, zone, rows=None):
         times = []
-        for row in self.store.all("share_receipt"):
+        for row in self.store.session_receipts(session) if rows is None else rows:
             if row["session"] == session and row.get("mode") != "群聊接话" and not row.get("plan_promise") and row.get("sent_at"):
                 times.append(self.time(row["sent_at"], zone))
         return times

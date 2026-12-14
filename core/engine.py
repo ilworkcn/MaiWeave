@@ -70,7 +70,7 @@ def read_life_status(store: Store, now: datetime, *, enabled: bool, schedule_ena
               "hunger": None, "stress": None, "sleep_debt": None, "outdoor": None}
     if state is None:
         return result
-    plans = store.all("plan", omit=("changes",))
+    plans = store.plans_in(*ACTIVE)
     current = next((p for p in plans if p["status"] in ACTIVE and not tool_plan(p)
                     and datetime.fromisoformat(p["start"]) <= now < datetime.fromisoformat(p["end"])), None)
     upcoming = min((p for p in plans if p["status"] in ACTIVE
@@ -141,7 +141,7 @@ class LifeEngine:
     def _check_interval(self, start: datetime, end: datetime, exclude: str = ""):
         if end <= start:
             raise ValueError("结束时间必须晚于开始时间")
-        for plan in self.store.all("plan"):
+        for plan in self.store.plans_in(*ACTIVE):
             excluded = {exclude} if isinstance(exclude, str) else exclude
             if plan["id"] not in excluded and plan["status"] in ACTIVE and not tool_plan(plan) and not (plan.get("activity_id") and plan["status"] == "scheduled"):
                 if start < self.time(plan["end"]) and end > self.time(plan["start"]):
@@ -505,7 +505,7 @@ class LifeEngine:
         cursor = self.time(state["updated_at"])
         if now <= cursor:
             return state
-        plans = [p for p in self.store.all("plan") if p["status"] in ACTIVE]
+        plans = self.store.plans_in(*ACTIVE)
         boundaries = {cursor, now}
         sleep_changes = {}
         for start, end in sleep_windows:
@@ -658,11 +658,11 @@ class LifeEngine:
             self.progress_goal(plan)
 
     def current(self, now: datetime, plans=None) -> dict | None:
-        return next((p for p in (self.store.all("plan") if plans is None else plans) if p["status"] in ACTIVE and not tool_plan(p)
+        return next((p for p in (self.store.plans_in(*ACTIVE) if plans is None else plans) if p["status"] in ACTIVE and not tool_plan(p)
                      and self.time(p["start"]) <= now < self.time(p["end"])), None)
 
     def free_minutes(self, now: datetime) -> int:
-        starts = [self.time(p["start"]) for p in self.store.all("plan")
+        starts = [self.time(p["start"]) for p in self.store.plans_in(*ACTIVE)
                   if p["status"] in ACTIVE and not tool_plan(p) and self.time(p["start"]) > now]
         return int((min(starts) - now).total_seconds() / 60) if starts else 720
 

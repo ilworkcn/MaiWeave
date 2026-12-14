@@ -97,7 +97,10 @@ class Reviews:
                 event = p.store.get("experience", payload["experience_id"])
                 native = await p.memory.query(event["summary"], event["session_id"])
                 if event["memory_id"]:
-                    native = {"相关记忆": native, "当前事实": await p.memory.fact(event["memory_id"])}
+                    current = await p.memory.fact(event["memory_id"])
+                    if "claim" in current and current["claim"] is None:
+                        raise ValueError("原生事实已不存在，请重新核对")
+                    native = {"相关记忆": native, "当前事实": current}
                 record["proposed"] = event
                 payload = event
             record["person_id"] = person_id
@@ -138,6 +141,8 @@ class Reviews:
             with p.store.db:
                 p.store.put("review", record)
             result = await generate(p.ctx, p.store, p.config, "资料核对", prompt, Assessment)
+            if record.get("review_state") and (not result.confirmed or result.conflicts):
+                state["uncertain"] = True
             if (record.get("review_state") and profile.get("intimacy_mode", "auto") == "auto"
                     and profile.get("person_id") == person_id
                     and profile.get("relationship") in {"恋人", "伴侣"} and result.relationship == "普通关系"
