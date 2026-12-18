@@ -26,7 +26,7 @@ from .core.store import Store
 from .integrations.chat_context import ChatContext, discovered_tools, farewell_intent, without_sleep_tail
 from .integrations.chat_schedule import ChatSchedule
 from .core.retention import Retention
-from .integrations.share_receipts import planner_task, output_summary, short_reply
+from .integrations.share_receipts import GREETING_STYLE, planner_task, output_summary, short_reply
 from .integrations.world import World
 from .life.spatial import Spatial
 from .life.rhythm import Rhythm
@@ -548,7 +548,7 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
                                           if t.get("function", {}).get("name") != "maiweave_show_life"]
         self.living.receipts.turn[session] = task
         receipt = self.store.find("share_receipt", task) if task else None
-        if receipt and (receipt.get("photo_intro") or receipt.get("personal")):
+        if receipt and (receipt.get("photo_intro") or receipt.get("personal") or receipt.get("greeting_hint")):
             kwargs["tool_definitions"] = [t for t in kwargs.get("tool_definitions", [])
                                           if t.get("function", {}).get("name") in {"reply", "stop", "wait"}]
             return {"action": "continue", "modified_kwargs": kwargs}
@@ -672,7 +672,7 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
         original_items = output_items
         task = self.living.receipts.turn.get(session_id)
         execution = self.store.find("share_receipt", task) if task else None
-        if execution and execution.get("personal"):
+        if execution and (execution.get("personal") or execution.get("greeting_hint")):
             # 闲聊只做一次开口选择，正文解析出的额外排程也在这里收住。
             calls = [i for i in output_items if i.get("item_type") == "FunctionCallItem"]
             if calls:
@@ -732,6 +732,9 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
         if not self.config.life.enabled:
             return {"action": "continue"}
         session = kwargs["session_id"]
+        # 主动表达已选好本次问候的素材，避免再次附上完整起居和日程。
+        if kwargs.get("request_type") != "maisaka.replyer" and GREETING_STYLE in (kwargs.get("extra_prompt") or ""):
+            return {"action": "continue"}
         book_id = self.books.mentioned_book(kwargs.get("reply_reason", "")) or self.chat_books.get(session, "")
         await self.chat_context.identify(session)
         text = self.chat_context.topics.get(session, "") + " " + kwargs.get("reply_reason", "")

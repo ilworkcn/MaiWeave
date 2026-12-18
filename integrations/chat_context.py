@@ -6,6 +6,7 @@ from collections import deque
 from copy import deepcopy
 from datetime import timedelta
 from ..core.engine import work_now
+from ..life.scenes import local_detail, usable_experience
 from ..core.models import SHARE_ACKNOWLEDGEMENT
 
 
@@ -177,6 +178,15 @@ class ChatContext:
         group = self.kinds.get(session) == "group"
         mode = {1: "精简", 2: "均衡", 3: "丰富"}[cfg.group_mode if group else cfg.private_mode]
         reply = stage == "回复"
+        greeting = ""
+        if reply and chatting and session in self.proactive_turns:
+            # Planner 已清除本轮任务号，回复时从待投递回执认出本次问候。
+            greeting = next((r["greeting_hint"] for r in p.store.pending_receipts()
+                             if r["session"] == session and r.get("greeting_hint")
+                             and r["outcome"] == "MaiBot 已受理" and "reply" in r.get("calls", {}).values()), "")
+            if greeting:
+                mode = "精简"
+                text = ""
         utterance = self.messages.get(session) or text
         short_ack = (self.kinds.get(session) == "private" and chatting and session not in self.proactive_turns
                      and not book_id and SHARE_ACKNOWLEDGEMENT.fullmatch(utterance.strip()))
@@ -199,6 +209,8 @@ class ChatContext:
                     "state": {k: state[k] for k in ("location", "energy", "mood")}, "current": current,
                     "sleep_policy": {"sleeping": p.living.sleeping(now), "quiet": p.living.quiet_sleep(now, session), "mode": "按作息生活" if p.config.life.schedule_enabled else "全天候交流",
                                      "awake_until": awake.isoformat() if awake else ""}}
+        if greeting:
+            snapshot["current"].pop("title", None)
         from .life_images import asks_progress
         incoming = self.messages.get(session, text)
         response = p.living.receipts.incoming.get((session, self.speakers.get(session, "")), {})
@@ -277,11 +289,12 @@ class ChatContext:
                 value = {k: v for k, v in value.items() if k not in {"工具", "说明"}}
             if value:
                 candidates.append((0 if key == "pending_changes" else 1 if key == "bookshelf" and book_id else 2 if relevant else 3, key, value))
+        add("问候", greeting, True)
         private = self.kinds.get(session) == "private"
         identity = p.config.life.occupation.strip() or (store.find("runtime", "occupation") or {}).get("name")
         if identity and identity != "未设定":
             add("日常身份", identity, current.get("kind") in {"study", "work"})
-        recent_life = store.recent_life(session) if not short_ack else []
+        recent_life = [e for e in store.recent_life(session) if usable_experience(e)] if not short_ack else []
         if not working:
             recent_work = next((e for e in recent_life[:8]
                                 if "手头工作" in e["details"] and
@@ -426,8 +439,9 @@ class ChatContext:
                 if row.get("completed") and not (continuation_topic or named):
                     continue
                 item = select_fields(row, ("id", "activity", "subject", "next_action", "next_date", "experience_id", "completed", "location"))
-                item["progress"] = row.get("details", {}).get("进度", "")
-                item["background"] = row.get("details", {}).get("结果") or row.get("details", {}).get("过程", "")
+                details = row.get("details", {})
+                item["progress"] = local_detail(details.get("进度"))
+                item["background"] = local_detail(details.get("结果") or details.get("过程"))
                 event = store.find("experience", row.get("experience_id", ""))
                 if event and engine.visible(event, session):
                     item["source"] = event["source"]
@@ -439,6 +453,21 @@ class ChatContext:
             add("continuity", {k: v[-count:] for k, v in continuity.items() if v}, continuation_topic)
             if p.config.continuity.goal_planning:
                 add("goals", [g for g in rows("goal") if g["status"] == "active"], continuation_topic)
+        if cfg.experiences and chatting and not short_ack and not greeting and re.search(
+                r"你.{0,12}(?:遇见|碰见|碰到|店员|同事|同学|顾客|客人|老板|师傅)|那(?:位|个|家)|上次|后来|还记得", utterance):
+            # 只取问到的人的相遇片段。不要让相同职业、不同地点的近事挤掉前情。
+            terms = set(re.findall(r"(?=(\w{2}))", utterance[:200])) - {"那个", "那位", "那家", "后来", "上次", "今天", "记得"}
+            matches = []
+            for e in store.encounters("" if group else session, now):
+                details = e["details"]
+                score = sum(w in details["遇见的人"] or w in details.get("地点", "") for w in terms)
+                if score and usable_experience(e):
+                    matches.append((score, e))
+            if matches:
+                experience_topic = True
+                best = max(score for score, _ in matches)
+                recent_life = [{**e, "details": select_fields(e["details"], ("地点", "遇见的人", "互动"))}
+                               for score, e in matches if score == best][:3]
         if cfg.experiences and (experience_topic or mode != "精简"):
             add("experiences", [select_fields(e, ("id", "summary", "occurred_at", "source", "evidence", "details"))
                                 for e in recent_life if "书名" not in e["details"]][:count], experience_topic)

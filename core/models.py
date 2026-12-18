@@ -229,7 +229,13 @@ class PrivateMoment(BaseModel):
     group_wide: bool = False
 
 
+class ContinuationClosure(BaseModel):
+    continuation_id: str = Field(min_length=1, max_length=80)
+    evidence: str = Field(min_length=2, max_length=500)
+
+
 class ChatArrangements(BaseModel, extra="forbid"):
+    closed_continuations: list[ContinuationClosure] = Field(default_factory=list, max_length=4)
     moments: list[PrivateMoment] = Field(default_factory=list, max_length=4)
 
     photos: list[PhotoPromise] = Field(default_factory=list, max_length=8)
@@ -238,17 +244,20 @@ class ChatArrangements(BaseModel, extra="forbid"):
 
     @model_validator(mode="before")
     @classmethod
-    def optional_moments(cls, value):
-        # 可选的生活片刻格式有误时，仍然处理明确约定。
-        if isinstance(value, dict) and "moments" in value:
-            entries = value["moments"]
-            valid = []
-            for item in entries[:4] if isinstance(entries, list) else []:
-                try:
-                    valid.append(PrivateMoment.model_validate(item))
-                except ValueError:
+    def optional_items(cls, value):
+        # 可选片刻或念头的格式有误时，仍然处理明确约定。
+        if isinstance(value, dict):
+            for key, model in (("moments", PrivateMoment), ("closed_continuations", ContinuationClosure)):
+                if key not in value:
                     continue
-            return {**value, "moments": valid}
+                entries = value[key]
+                valid = []
+                for item in entries[:4] if isinstance(entries, list) else []:
+                    try:
+                        valid.append(model.model_validate(item))
+                    except ValueError:
+                        continue
+                value = {**value, key: valid}
         return value
 
 
@@ -282,6 +291,7 @@ class ActivityMeaning(BaseModel):
 
 
 class ActivityOutcome(ActivityMeaning, SharingScore):
+    related_encounter: int | None = None
     share_point: str | None = Field(default=None, description="这次最想讲的一件具体小事，平常经过留空")
     meal_ready: bool = Field(default=False, description="这次做出了留给角色自己吃的一餐")
     hourly_pay: int = Field(default=0, ge=0, description="这次经历里遇到的临时工作时薪，按钱包单位填写")

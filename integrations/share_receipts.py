@@ -12,6 +12,7 @@ from ..core.wallet import Wallet
 from .usage import generate, _once
 
 EARLY_REPLY_LIMIT = 8
+GREETING_STYLE = "只写此刻发给对方的一两句问候。按平时的口吻，只接一个话题，省去起居流程和状态汇报。"
 
 TASK = re.compile(r'^<plugin_proactive_task id="(proactive:ilworkcn\.maiweave:\d+)" plugin_id="ilworkcn\.maiweave">')
 
@@ -198,6 +199,8 @@ class ShareReceipts:
                     if thread.get("agreed_time"):
                         style = "只发此刻赴约的那一句话，直接聊约好的事。时态以本次发言任务为准。"
                     reference = f"{style}\n这条私聊的依据：{intent}\n请直接写聊天气泡里的原话。"
+                elif row.get("greeting_hint"):
+                    style = GREETING_STYLE
                 else:
                     context = await self.recent_chat(session)
                     reference = "最近聊天：" + json.dumps(context, ensure_ascii=False) + "\n本次发言任务：" + intent
@@ -247,6 +250,7 @@ class ShareReceipts:
             raise
         finally:
             row["finished_at"] = datetime.now(now.tzinfo).isoformat()
+            row.pop("greeting_hint", None)
             with self.store.db:
                 self.store.put("share_receipt", row)
 
@@ -361,6 +365,7 @@ class ShareReceipts:
                     row.update(outcome="未确认结果", delivery="尚无已发送或 stop 的回执")
             if row["outcome"] != "MaiBot 已受理":
                 row["finished_at"] = now.isoformat()
+                row.pop("greeting_hint", None)
             latest = self.store.get("share_receipt", row["id"])
             if latest["outcome"] == "MaiBot 已受理" and latest["calls"] == row["calls"] and latest != row:
                 if row["outcome"] == "MaiBot 已受理":

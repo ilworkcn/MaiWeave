@@ -4,6 +4,7 @@ import json
 import re
 from datetime import timedelta
 from ..integrations.host import query
+from .scenes import imagined_contact, usable_experience
 
 
 def says_goodnight(text):
@@ -169,7 +170,7 @@ class Greetings:
         for plan in sorted(completed, key=lambda p: p["end"], reverse=True):
             if self.long_sleep(plan):
                 return {"kind": "早安", "until": self.engine.time(plan["end"]) + timedelta(hours=1),
-                        "reason": "刚结束一段睡眠，开始今天的生活"}
+                        "reason": "到了早晨"}
         starts = [self.engine.time(p["start"]) for p in plans if p["kind"] == "sleep"
                   and p["status"] == "scheduled" and now < self.engine.time(p["start"]) <= now + timedelta(hours=24)
                   and self.engine.time(p["end"]) - self.engine.time(p["start"]) >= timedelta(hours=3)]
@@ -180,6 +181,37 @@ class Greetings:
             if not crossing:
                 return {"kind": "晚安", "until": bedtime, "reason": "手边的活动即将收尾，准备按作息休息"}
         return None
+
+    def greeting_hint(self, session, now, kind, previous):
+        """问候可以只是一句招呼。素材限定为这个聊天可见的日常。"""
+        note = f"像平常一样跟对方说{kind}，一句招呼也好。最多带一件小事，别翻旧话题逐个追问。分清彼此的经历，不临时约见面。天气和行程只用这次给出的近况。"
+        recent = " ".join(previous)
+        hints = []
+        if kind == "早安" and not re.search(r"打算|安排|计划|准备去|点去|今天要|待会|等会|一会儿去", recent):
+            plans = [r for r in self.store.plans_in("scheduled") if self.engine.visible(r, session)
+                     and r["kind"] not in {"travel", "sleep", "diary"} and not r.get("participants")
+                     and now < self.engine.time(r["start"]) and self.engine.time(r["start"]).date() == now.date()
+                     and not imagined_contact(r["title"])]
+            if plans:
+                hints.append("今天打算" + min(plans, key=lambda p: p["start"])["title"][:50])
+        if kind == "早安" and not re.search(r"天气|下[雨雪]|气温|晴天|多云", recent):
+            weather = self.living.world.cached_weather(now)
+            if weather and not weather.get("stale") and weather.get("label"):
+                hints.append("眼下天气" + weather["label"][:16])
+        event = next((r for r in self.store.recent_life(session) if r.get("share_point") and usable_experience(r)
+                      and timedelta() <= now - self.engine.time(r["occurred_at"]) < timedelta(hours=24)), None)
+        if event:
+            day = "今天" if self.engine.time(event["occurred_at"]).date() == now.date() else "昨天"
+            hints.append(day + "的小事：" + event["share_point"][:72])
+        if kind == "早安" and not any(h.startswith("眼下天气") for h in hints):
+            note += "这次不聊天气。"
+        if previous:
+            if kind == "早安" and re.search(r"眯|被窝|赖床|刚起|刚醒|醒了|起床|洗漱|再睡", recent):
+                note += "这次略过起床过程和睡醒感受。"
+            note += "避免重复这些开场：" + " / ".join(t.replace("\n", " ")[:16].rstrip("。") for t in previous) + "。"
+        if hints:
+            note += "有感触再挑一件说：" + "；".join(hints) + "。"
+        return note
 
     async def candidate(self, session, now, window):
         streams = await self.living.ctx.chat.get_all_streams(platform="all_platforms")
@@ -202,7 +234,7 @@ class Greetings:
                 return None
             target = session
         else:
-            profile = next((p for p in profiles if any(m["user_id"] == p["user_id"] for m in recent)), None)
+            profile = next((p for p in profiles if any(str(m["user_id"]) == str(p["user_id"]) for m in recent)), None)
             if not profile:
                 return None
             target = profile.get("person_id") or f"{stream['platform']}:{profile['user_id']}"
@@ -219,24 +251,26 @@ class Greetings:
                and re.search(rf"(?:^|[，。！!？?～~\s])(?:{words})[啦呀啊哦哟喔喽咯]?(?=$|[，。！!？?～~\s])", (m.get("processed_plain_text") or "").strip()) for m in recent):
             return None
         previous = sorted((row for row in receipts if row.get("greeting_kind") == window["kind"]
-                           and row["session"] == session and row.get("sent_at")), key=lambda row: row["sent_at"], reverse=True)[:3]
-        context = [{"时间": m["timestamp"], "人物": m["user_nickname"], "内容": m.get("processed_plain_text") or ""}
-                   for m in reversed(recent[:10])]
-        intent = (f"现在有一个自然说{window['kind']}的机会：{window['reason']}。"
-                  f"本次窗口截止 {window['until'].isoformat()}，到期或已经睡下时调用 stop 结束本轮。"
-                  "结合关系、近期聊天和今天的感受判断是否真的想开口。对方期待问候或有日常小事想说时，可以直接打招呼。"
-                  "如果最近已互道问候，或对方刚说要休息，顺着已有交流结束本轮。"
-                  "想说时用一两句自然的话，聊聊此刻的小感受；选择沉默时调用 stop。"
-                  f"最近聊天：{json.dumps(context, ensure_ascii=False)}。"
-                  f"最近同类问候实际发送时间：{[row['sent_at'] for row in previous]}。")
-        if self.living.config.proactive.mode == "主动表达":
-            intent = (f"{window['reason']}，向对方自然说{window['kind']}，用一两句话接上最近话题。"
-                      f"最近聊天：{json.dumps(context, ensure_ascii=False)}。")
+                           and row["session"] == session and row.get("sent_at") and row.get("sent_text")),
+                          key=lambda row: row["sent_at"], reverse=True)[:3]
+        hint = ""
         if not group:
-            current = self.engine.current(now)
-            detail = current["title"] if current and current.get("decision", {}).get("source") == "晨起洗漱" else ""
-            intent = (f"现在是{now.isoformat(timespec='minutes')}。上次分享没有回复也可以开启新的问候，按当前作息和关系判断。只说这次问候和眼下的事，历史里的约定交给单独的到点提醒。"
-                      + (f"刚睡醒，正准备{detail}。" if detail else "") + intent)
+            hint = self.greeting_hint(session, now, window["kind"], [r["sent_text"][:65] for r in previous])
+        intent = f"现在是{now.isoformat(timespec='minutes')}。{window['reason']}。"
+        if self.living.config.proactive.mode == "主动表达":
+            intent += f"向对方自然说{window['kind']}，一两句话就好。"
+            if not group:
+                last = next((m for m in recent if str(m["user_id"]) == str(profile["user_id"]) and m.get("processed_plain_text")), None)
+                if last and now - self.engine.time(last["timestamp"]) < timedelta(days=1):
+                    intent += f"对方在{self.engine.time(last['timestamp']):%m-%d %H:%M}说过{json.dumps(last['processed_plain_text'][:72], ensure_ascii=False)}。"
+        else:
+            context = [{"时间": f"{self.engine.time(m['timestamp']):%m-%d %H:%M}",
+                        "人物": m["user_nickname"], "内容": (m.get("processed_plain_text") or "")[:120]}
+                       for m in reversed(recent[:6])]
+            intent += (f"现在有一个自然说{window['kind']}的机会，窗口截止 {window['until'].isoformat()}。"
+                       "结合关系和最近聊天判断是否想开口。上次分享没回也可以问候。窗口已过、这次已问候过、对方刚说要休息或想沉默就调用 stop。"
+                       f"最近聊天：{json.dumps(context, ensure_ascii=False)}。")
+        intent += hint + "历史约定交给单独的到点提醒。"
         if window["kind"] == "晚安":
             intent = "自己困了可以说先去睡，对方也困了就互道晚安。对方还在忙时顺着话题道别，熟人之间偶尔关心一句就好。" + intent
-        return {"key": key, "kind": window["kind"], "until": window["until"].isoformat(), "intent": intent}
+        return {"key": key, "kind": window["kind"], "until": window["until"].isoformat(), "intent": intent, "hint": hint}

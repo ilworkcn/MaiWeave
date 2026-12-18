@@ -9,6 +9,7 @@ from ..integrations.chat_context import brief, dump, select_fields
 from ..core.models import PlanInput
 from ..integrations.usage import generate
 from .living import in_hours, next_bedtime
+from .scenes import local_detail, usable_experience
 
 
 class DiaryMoment(BaseModel):
@@ -32,10 +33,14 @@ def writing_material(material):
         for row in material.get(key, []):
             if key == "活动":
                 item = select_fields(row, ("title", "kind", "status", "start", "end", "location", "food"))
+                if row.get("simulation") and not row.get("participants"):
+                    item["title"] = local_detail(row["title"])
+                    if not item["title"]:
+                        continue
                 scene = row.get("shift_scene") or {}
                 if scene.get("task"):
-                    item["手头的事"] = scene["task"]
-                    item["进展"] = scene.get("resolution") if scene.get("done") else scene.get("detail", "")
+                    item["手头的事"] = local_detail(scene["task"])
+                    item["进展"] = local_detail(scene.get("resolution") if scene.get("done") else scene.get("detail"))
             elif key == "经历":
                 item = select_fields(row, ("occurred_at", "summary", "source", "details"))
             else:
@@ -66,7 +71,7 @@ class Diary:
         end = start + timedelta(days=1)
         store = self.engine.store
         plans = [p for p in store.all("plan") if self.engine.time(p["start"]) < min(end, now) and self.engine.time(p["end"]) > start]
-        experiences = [e for e in store.all("experience") if start <= self.engine.time(e["occurred_at"]) < min(end, now)]
+        experiences = [e for e in store.all("experience") if start <= self.engine.time(e["occurred_at"]) < min(end, now) and usable_experience(e)]
         states = [s for s in store.all("state_history") if start <= self.engine.time(s["at"]) < min(end, now)]
         dreams = [d for d in store.all("dream") if d["status"] == "已生成" and start <= self.engine.time(d["sleep_end"]) < min(end, now)]
         feelings = [{"时间": change["at"], "分享": row["topic"][:80], "期待": row["expectation"], "心情": change["feeling"]}

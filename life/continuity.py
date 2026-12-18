@@ -5,6 +5,7 @@ import hashlib
 import json
 from datetime import timedelta
 
+from .scenes import CHAT_BOUNDARY, imagined_contact, local_detail, usable_experience
 from ..core.engine import uid
 from ..core.models import ActivityAssessment, ActivityOutcome, GoalOutline, ShiftScene, SCORE_GUIDE, photo_topic
 from ..integrations.usage import generate
@@ -33,14 +34,62 @@ class Continuity:
             persona = select_fields(persona, ("personality", "behavior_style"))
         return f"人设={json.dumps(brief(persona, 350, 3), ensure_ascii=False)}；生活背景={self.config.life.background[:400]}"
 
+    def memories(self, now, session=None):
+        """随手留下的打算逐渐淡出，保留原经历、作品进度和明确约定。"""
+        for row in self.engine.store.all("activity_memory"):
+            if session is not None and not self.engine.visible(row, session):
+                continue
+            if any(imagined_contact(row.get(k)) for k in ("activity", "subject", "next_action")):
+                continue
+            if row.get("completed") and not row.get("next_date") and not row.get("hourly_pay") and row.get("updated_at"):
+                hours = 12 if row.get("kind") in {"meal", "rest"} else 48
+                if now - self.engine.time(row["updated_at"]) > timedelta(hours=hours):
+                    continue
+            yield row
+
+    def open_continuations(self, now, session=None):
+        engine = self.engine
+        memories = [r for r in self.memories(now, session) if r.get("next_action")
+                    and r.get("kind") in {"study", "work", "leisure", "rest", "cook", "meal", "social"}
+                    and not (r.get("completed") and r["next_action"] == r.get("details", {}).get("接续缘由"))
+                    and (not r.get("next_date") or r["next_date"] <= now.date().isoformat())]
+        if not memories:
+            return []
+        linked = engine.store.continuation_plans()
+        arranged = {p["continuation_id"] for p in linked
+                    if p["status"] in {"scheduled", "active", "paused", "blocked", "awaiting_confirmation"}}
+        used = {(p["continuation_id"], p["continuation_experience_id"]) for p in linked
+                if p["status"] == "completed" and p.get("continuation_experience_id")}
+        for plan in linked:
+            if plan["status"] == "completed" and not plan.get("continuation_experience_id"):
+                memory = engine.store.find("activity_memory", plan["continuation_id"])
+                if (memory and memory.get("experience_id") != plan.get("experience_id")
+                        and engine.time(memory["updated_at"]) <= engine.time(plan["end"])):
+                    used.add((memory["id"], memory.get("experience_id")))
+        remaining = [r for r in memories if r["id"] not in arranged and (r["id"], r.get("experience_id")) not in used]
+        return sorted(remaining, key=lambda row: engine.time(row["updated_at"]))[-12:]
+
+    def close_continuation(self, candidate, session, now):
+        """聊天只收掉这次提过的打算。等待模型期间已变更或已排入日程的事项保留。"""
+        store = self.engine.store
+        with store.db:
+            current = store.find("activity_memory", candidate["id"])
+            if current != candidate or not self.engine.visible(current, session):
+                return
+            if any(p["continuation_id"] == candidate["id"] and p["status"] != "cancelled"
+                   and (p["status"] != "completed" or p.get("continuation_experience_id") == current.get("experience_id"))
+                   for p in store.continuation_plans()):
+                return
+            store.put("activity_memory", {**current, "next_action": "", "updated_at": now.isoformat()})
+
     def context(self, session, now):
         store = self.engine.store
         return {
             "preferences": [r for r in store.all("preference") if self.engine.visible(r, session)],
             "threads": [r for r in store.all("thread") if r["status"] == "open" and self.engine.visible(r, session)],
             "effects": [r for r in store.all("effect") if r["status"] == "active" and self.engine.time(r["expires_at"]) > now
-                        and r["session_id"] in {"", session}],
-            "continuations": [r for r in store.all("activity_memory") if self.engine.visible(r, session)][-12:],
+                        and r["session_id"] in {"", session} and not (r.get("plan_id") and imagined_contact(r["reason"]))],
+            "continuations": list(self.memories(now, session))[-12:],
         }
 
     def chat_arrangements(self, now):
@@ -91,11 +140,12 @@ class Continuity:
         last_scene = last.get("shift_scene") or {}
         if not last_scene.get("done"):
             last_scene = {}
-        carry = last_scene.get("next_shift", "")
+        carry = local_detail(last_scene.get("next_shift", ""))
         past = []
         history = ""
         if not carry:
             recent = [p for p in shifts if (p.get("shift_scene") or {}).get("done")
+                      and p["location"] == plan["location"] and not imagined_contact(p["shift_scene"].get("resolution"))
                       and timedelta() <= now - self.engine.time(p["end"]) < timedelta(days=7)]
             # 先排除讲完的小插曲和它的后续，再给模型最近三条可接续的经历。
             continued = {p["shift_scene"].get("previous_experience_id") for p in recent}
@@ -114,7 +164,9 @@ class Continuity:
             "固定班次先看日常身份和岗位交付物；在家办公也按职业处理单位或客户的事，所在房间只提供环境。"
             "人设里的旧身份与当前岗位冲突时沿用排班身份。零工看本次约定。职业未知时只描述这一次的差事。"
             "多数班次写日常。想想今天她会特别留意什么：一次取舍、意外的效果、与人打交道时的小插曲。"
-            "按岗位和地点决定会遇到谁，独处时也有自己的琢磨。琐事可以平常收尾。模拟人物限情景内，聊天对象的言行以聊天记录为准。"
+            "先看这份工作或课程和谁有关。需要协作、服务或讨论时，把对方具体的要求、反应和你如何处理写进detail与resolution。"
+            "按岗位、学段和场所写人物，用身份或特征称呼，不套用聊天对象。独立任务可以独自完成。"
+            f"{CHAT_BOUNDARY}"
             f"{history}"
             "同类工作可以照常做，细节写她在意的事、当时的取舍和原因。"
             "输出JSON：task写眼下要做什么，situation选日常、返工、赶工、受委屈；"
@@ -129,10 +181,14 @@ class Continuity:
             f"零工约定={(offer or {}).get('next_action', '')[:160]}；"
             f"本次类型={'课程或课题学习，按学生身份写课堂进度' if plan['kind'] == 'study' else '工作'}。"
             f"上次明确留给这次的事={carry or '无'}。"
-            + (f"上次已完成={last_scene['resolution']}。" if carry else "")
+            + (f"上次已完成={local_detail(last_scene['resolution'])}。" if carry else "")
             + "有遗留时沿用原对象和约定，从那个步骤往下做。next_shift只写确实留给下次同一班或课的未完步骤，多数时候填空字符串。"
         )
         scene = (await self.ask(prompt, ShiftScene, "班内情景")).model_dump()
+        scene["task"] = local_detail(scene["task"]) or plan["title"]
+        scene["detail"] = local_detail(scene["detail"])
+        scene["resolution"] = local_detail(scene["resolution"]) or scene["task"]
+        scene["next_shift"] = local_detail(scene["next_shift"])
         index = scene.pop("related_shift") or 0
         related = last if carry else past[index - 1] if 1 <= index <= len(past) else None
         if related and related.get("experience_id"):
@@ -161,6 +217,36 @@ class Continuity:
             if stress:
                 self.engine.affect(mood, stress, scene["detail"] or scene["task"], at, session=current["session_id"], plan_id=current["id"])
 
+    def encounter_prompt(self, plan):
+        """用同一地点留下的具体小事认人。排班有自己的前情，避免给同一班编两遍。"""
+        place = plan.get("location")
+        if not place or plan["kind"] not in {"social", "meal", "leisure", "study", "work"}:
+            return "", []
+        if not plan.get("shift_scene") and any(r["id"] in {"home", "kitchen", "bedroom"} and r["name"] == place
+               for r in self.engine.store.all("place")):
+            return "", []
+        prompt = ("有来往时，在details中写「遇见的人」（简短身份和能认出此人的特征）和「互动」（对方做了什么、你怎么接的）。"
+                  "人物属于生活场景，用身份称呼，和真实聊天对象分开。")
+        if plan.get("shift_scene"):
+            return prompt + "只提取班内已有的来往。", []
+        prompt += ("日程只记了要做什么，请补出现场。在有人接待、点餐、挑东西、请教或协作的场合，"
+                   "从在场另一个人的角度想一件眼前的小事，让对方先有一个具体动作或偏好，写出两人怎样相互影响。"
+                   "把这一来一回写进结果，略过例行的付款流程。路过、自助或独自做事时可以没有互动。")
+        before = self.engine.time(plan["start"])
+        rows = self.engine.store.encounters(plan["session_id"], before, place)
+        recent = {}
+        for row in rows:
+            if usable_experience(row):
+                recent.setdefault(row["details"]["遇见的人"], row)
+        past = list(recent.values())[:3]
+        if past:
+            previous = [(r["details"]["遇见的人"], r["details"]["互动"][:90]) for r in past]
+            prompt += (f"这里近七天遇到过（从1编号）：{json.dumps(previous, ensure_ascii=False)}。"
+                       "重访时优先想想上回那个人今天在忙什么。上次知道的事不用再问，接着具体物件或选择说今天的变化。"
+                       "确实认出同一人且事情有新进展时才沿用原称呼并填related_encounter序号。"
+                       "仅职业相同、重复上回的问答或没有新进展都填0。")
+        return prompt, past
+
     async def reflect(self, plan_id, now):
         store = self.engine.store
         plan = store.get("plan", plan_id)
@@ -188,10 +274,10 @@ class Continuity:
         record = {"id": plan_id, "session_id": plan["session_id"], "title": plan["title"], "status": "生成中", "error": "", "at": now.isoformat()}
         with store.db:
             store.put("reflection", record)
-        memories = [r for r in store.all("activity_memory") if self.engine.visible(r, plan["session_id"])]
+        memories = list(self.memories(now, plan["session_id"]))
         meanings = list(dict.fromkeys(r["activity"] for r in memories))
-        history = [select_fields(r, ("summary", "source", "occurred_at")) for r in self.engine.experiences(plan["session_id"], limit=8)
-                   if r["id"] not in {event["id"], (prior_event or {}).get("id")}][:4]
+        history = [select_fields(r, ("summary", "source", "occurred_at")) for r in store.recent_life(plan["session_id"])
+                   if usable_experience(r) and r["id"] not in {event["id"], (prior_event or {}).get("id")}][:4]
         goal = store.get("goal", plan["goal_id"]) if plan["goal_id"] else None
         goal_context = select_fields(goal or {}, ("title", "target_sessions", "completed_sessions"))
         if goal and plan.get("goal_step_id"):
@@ -199,7 +285,7 @@ class Continuity:
         plan_context = select_fields(plan, ("title", "kind", "start", "end", "location", "motivation", "participants"))
         event_fields = ("summary", "source", "details", "occurred_at")
         related = [select_fields(r, ("activity", "subject", "next_action")) for r in sorted(memories, key=lambda r: r.get("updated_at", ""))
-                   if r.get("kind") == plan["kind"] and r["id"] != plan.get("continuation_id")][-4:]
+                   if r.get("kind") == plan["kind"] and r["id"] != plan.get("continuation_id") and not plan.get("shift_scene")][-4:]
         prompt = (
             "整理角色这次活动的结果，输出 JSON 对象。activity 是稳定的活动类别，如阅读、烹饪、绘画；"
             "subject 填具体作品或对象名称，缺少名称时填空字符串。同义活动沿用已有类别，每部作品保留各自的名称。"
@@ -218,28 +304,32 @@ class Continuity:
                        "网上查到的内容与亲手做过的事分开写；后续想实践的事情放入next_action，适合的日期放入next_date。")
         elif plan["kind"] in {"study", "leisure"}:
             prompt += "本次没有外部资料。涉及真实作品、展览、菜谱和知识时只写过程、环境和感受，禁止编造具体回目、台词、剧情、配方和数据。"
+        encounters = []
         if enrich:
-            prompt += SCORE_GUIDE
+            scene_hint, encounters = self.encounter_prompt(plan)
+            prompt += SCORE_GUIDE + CHAT_BOUNDARY
             prompt += (f"{await self.work_background()}。结合角色会做的事和本次经历，遇到带薪帮工机会时，"
                        "在next_action写明约定的地点和具体工作，hourly_pay按人民币购买力填约定的整数时薪；普通临时帮工参考20～30元/小时，有明确约定照约定。普通见闻填0。")
             prompt += (
                 "为这次已完成的角色活动补充过程和结果，接续已有作品进度与细节，"
                 "按时长、人设和场合写她的选择、当时的念头和具体缘由。可以有小失误、犹豫或意外发现，也可以平静度过。"
                 "工作和课程沿用班内实际情景，保留人与人之间的细节。聊天对象的言行、花费、收入、物品归属和行程以已有记录为准。"
+                "最近经历只作背景，不能把别的事遗留的任务写进本次后续。日常里刚说过的感想没有新进展就留空。"
                 "share_point只挑一个让她意外、发笑、纠结或惦记的瞬间，写清起因和她自己的想法。接续时说清哪里变了。"
                 "有反差时可以写她心里冒出的俏皮话。调侃留在感想里，别为凑笑点编事故、台词或网上见闻。"
                 "例行交付、流水账、只记得好笑却讲不出内容的见闻，share_point填空字符串，通常1到4分。"
                 "summary与details写本次日程内完成的活动；标题或细节里提到的打算、下次和之后要做的事放入next_action。"
                 "cook是备菜烹饪，结果写饭菜是否做好、准备何时吃；做好当前这顿饭后，next_action写接着用餐，next_date为null。"
-                "meal是实际用餐，结果写吃了什么、是否吃完；饭后收拾可以留到之后。按本次活动区分做好饭和吃完饭。"
+                "meal是实际用餐，写具体吃了什么、是否吃完。按就餐地点和已有花费选择，饭后收拾可以留到之后。"
                 "为以后备餐、给别人做饭或烹饪尚未完成时，依据本次实际用途填写接续。"
-                "平淡的活动简记即可。"
+                "吃完饭、休息、洗漱、听歌等小事顺利结束，completed填true，next_action留空。"
                 "next_action只在这次经历留下具体想法或实际未完事项时填写，顺利收尾时填空字符串。"
                 "接续已有事项时写清这次做成了什么；原来惦记的事办完就收尾，新的想法依据这次经历。"
                 "如果前次completed为true且本次也已办完，next_action留空。只有这次结果带来了另一件具体事情时才填new_followup，例如买到种子后准备播种。重复确认已经办完的事情就此收尾。"
                 "activity描述本次实际做的活动；仍在做同一作品时沿用subject，换成买东西等后续活动时填写这次的具体对象。"
                 "返回activity、subject、summary、details（中文键和值的对象，包含过程、结果、进度）、"
-                "enjoyment（-5到5）、mood和stress（-5到5）、next_action（留下一件具体想尝试的事或尚未想明白的问题，顺其自然时可留空）、"
+                "enjoyment（喜爱程度）、mood（心情变化）、stress（压力变化）都填-5到5的数字，没变化填0。"
+                "next_action（留下一件具体想尝试的事或尚未想明白的问题，顺其自然时可留空）、"
                 "next_date（适合接续的日期 YYYY-MM-DD，例如周末再做一道菜；随时可做时为null）。"
                 "goal_units（本次有实质进展为1，失败或没有进展为0）、completed（这件作品或任务已经完成时为true）。角色的活动感想属于模拟；外部事实以提供的资料为依据。"
             )
@@ -253,6 +343,8 @@ class Continuity:
         if enrich and plan.get("routine_id") and plan.get("shift_scene"):
             prompt += ("本次课或班的收尾以现有经历为准。「下次接着做」已由课表或排班安排。"
                        "另有明确的班外事项才填new_followup；班外带薪零工沿用next_action和hourly_pay。")
+        if enrich and scene_hint:
+            prompt += scene_hint
         try:
             result = await self.ask(prompt, ActivityOutcome if enrich else ActivityAssessment, "活动结果" if enrich else "习惯归类")
             if research and result.activity == "上网了解" and not plan["title"].startswith(("上网", "查阅", "检索", "搜索")):
@@ -265,6 +357,21 @@ class Continuity:
                 if following.strip() == continuation["next_action"].strip():
                     following = ""
                 result = result.model_copy(update={"next_action": following.strip()})
+            if enrich:
+                # 只处理模型新拟的生活细节，不修改真实收发和用户确认的经历。
+                result.activity = local_detail(result.activity) or plan["kind"]
+                result.subject = local_detail(result.subject)
+                result.summary = local_detail(result.summary) or local_detail(event["summary"]) or "结束了这段活动"
+                if imagined_contact(result.score_reason):
+                    result.score_reason = local_detail(result.score_reason) or event["score_reason"]
+                    result.importance = min(result.importance, event["importance"])
+                result.details = {k: clean for k, v in result.details.items() if not imagined_contact(k) and (clean := local_detail(v))}
+                if imagined_contact(result.share_point):
+                    result.share_point = ""
+                if imagined_contact(result.next_action):
+                    result.next_action = ""
+                    result.next_date = None
+                    result.hourly_pay = 0
             if continuation and not continuation.get("completed", False) and plan["kind"] == continuation.get("kind"):
                 result = result.model_copy(update={"subject": continuation["subject"]})
             plan = store.get("plan", plan_id)
@@ -275,7 +382,14 @@ class Continuity:
                 plan.update(activity_key=key, activity_label=result.activity, subject=result.subject)
                 store.put("plan", plan)
                 if enrich and event["revision"] == 1:
-                    additions = {k: v for k, v in result.details.items() if k not in event["details"]}
+                    additions = {k: v for k, v in result.details.items()
+                                 if k not in event["details"] and k not in {"共同经历", "共同笑点", "关联词"}}
+                    person = additions.get("遇见的人", "").strip()
+                    interaction = additions.get("互动", "").strip()
+                    if (not scene_hint or not person or not interaction or person in {"你", "对方", "用户", "聊天对象"}
+                            or any(interaction == r["details"]["互动"] for r in encounters)):
+                        additions.pop("遇见的人", None)
+                        additions.pop("互动", None)
                     if continuation:
                         additions["接续缘由"] = continuation["next_action"]
                         if prior_event:
@@ -283,6 +397,14 @@ class Continuity:
                     event = self.engine.revise_experience(event["id"], additions, result.summary,
                                                          "依据已完成计划、已有进度和活动时长生成的角色模拟细节", plan["session_id"], now)
                     event.update(enjoyment=result.enjoyment, next_action=result.next_action)
+                    index = result.related_encounter or 0
+                    if 1 <= index <= len(encounters):
+                        prior = encounters[index - 1]
+                        before = prior["details"]["遇见的人"]
+                        # 同一店员的称呼有时会多出店名。仍需模型明确指认，职业相同不足以关联。
+                        if "遇见的人" in additions and (person == before or
+                                min(len(before), len(person)) >= 4 and (before in person or person in before)):
+                            event["previous_encounter_id"] = prior["id"]
                     if "share_point" in result.model_fields_set:
                         event["share_point"] = (result.share_point or "").strip()[:160]
                     self.engine.score_result(event, result.importance, result.score_reason)
@@ -293,7 +415,9 @@ class Continuity:
                         self.engine.wallet.settle_food(plan)
                         event = store.get("experience", event["id"])
                     if not plan.get("shift_scene"):
-                        self.engine.affect(result.mood, result.stress, result.summary, now, duration_hours=48, session=plan["session_id"], plan_id=plan["id"])
+                        hours = 4 if abs(result.mood) < 4 and abs(result.stress) < 3 else 48
+                        self.engine.affect(result.mood, result.stress, result.summary, now, duration_hours=hours,
+                                           session=plan["session_id"], plan_id=plan["id"])
                     previous = store.find("preference", key) or {"id": key, "session_id": plan["session_id"], "activity": result.activity, "score": 0, "samples": 0, "evidence_ids": []}
                     previous.update(score=round((previous["score"] * previous["samples"] + result.enjoyment) / (previous["samples"] + 1), 2),
                                     samples=previous["samples"] + 1, updated_at=now.isoformat())
