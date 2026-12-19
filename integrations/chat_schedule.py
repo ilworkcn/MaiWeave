@@ -159,6 +159,39 @@ class ChatSchedule:
             p.store.put("runtime", current)
         return True
 
+    def closure_candidates(self, session, ordered, now):
+        """只把本次私聊真正提到的邀约或分享交给原有的聊天安排判断。"""
+        replies = [(i, m) for i, m in enumerate(ordered) if not m["角色本人"] and
+                   re.search(r"不想|不太想|不去|不必|不需要|不用|没兴趣|不感兴趣|算了|不了|别再|不看|不约|"
+                             r"听完|看完|吃过|看过|聊完|讲完|说完|收到|看到了|看见了|知道了|说过了|讲过了", m["内容"])
+                   and not re.search(r"改天|下次再|晚点|稍后|之后再|再约|再说|没空|等我|忙完|还没|[？?]", m["内容"])]
+        if not replies:
+            return {}
+        candidates = {}
+        for row in self.p.continuity.open_continuations(now, session):
+            action = row["next_action"]
+            if (row.get("hourly_pay") or row.get("next_date") or row["kind"] in {"work", "study", "cook"}
+                    or not row.get("completed") and row["kind"] != "social"
+                    or not re.search(r"邀请|约.{0,6}(?:一起|去|来)|一起|分享|推荐|给.{1,8}看|聊聊|告诉|问问", action)):
+                continue
+            # 店员、同事等场景人物有自己的事情。公开念头还要能看出是对聊天对象的提议。
+            if not row["session_id"] and not (re.search(r"对方|聊天对象|用户|你|恋人|男朋友|女朋友", action)
+                                               or action.startswith(("一起", "下次一起"))):
+                continue
+            terms = set(re.findall(r"(?=(\w{2}))", row.get("subject", "") + " " + action))
+            terms.difference_update("一起 下次 以后 对方 分享 聊聊 邀请 一下 推荐 我们 朋友 问问 要不 可以 之前 出去 去看 看看".split())
+            for i, msg in replies:
+                if self.p.engine.time(msg["时间"]) < self.p.engine.time(row["updated_at"]):
+                    continue
+                # 公开生活里的想法须由麦麦在此处提出，其他人的拒绝不能替这个聊天做决定。
+                prior = [m["内容"] for m in ordered[max(0, i-3):i] if m["角色本人"]
+                         and self.p.engine.time(m["时间"]) >= self.p.engine.time(row["updated_at"])]
+                if row["session_id"] == session:
+                    prior.append(msg["内容"])
+                if any(term in line for line in prior for term in terms):
+                    candidates.setdefault(row["id"], (row, []))[1].append(msg["内容"])
+        return candidates
+
     async def _apply_chat(self, session, now, messages):
         p = self.p
         visible = [r for r in p.engine.plans(session) if not r.get("activity_id")]
@@ -196,6 +229,12 @@ class ChatSchedule:
                      '{"moments":[{"kind":"群聊反馈","index":1,"title":"鼓励"}]}。title只填鼓励或责备。旁人对话和玩笑略过。')
         if group or close:
             extra += "共同经历或笑点可用keywords列出原话中的别名、物件或梗词，最多4个。"
+        closures = self.closure_candidates(session, ordered, now) if p.chat_context.kinds.get(session) == "private" and user else {}
+        if closures:
+            pending = {key: row["next_action"][:120] for key, (row, _) in closures.items()}
+            extra += (f"本次私聊提到的生活念头（ID和打算）：{json.dumps(pending, ensure_ascii=False)}。"
+                      "只有对方明确婉拒这次邀约，或双方确实聊完、分享完这件事，才在closed_continuations数组填写"
+                      "continuation_id和evidence（逐字摘录对方表态的原话）。换话题、推迟、询问、自己的计划和作品进度保留。")
         photo_prompt = ""
         if any(not m["角色本人"] and any(w in m["内容"] for w in ("拍", "照片", "发图", "配图")) for m in messages):
             photo_prompt = ("另有约好到点发图时填写 photos，独立于日程 ID。每项为 subject（照片主体，如早餐）、due_at（含日期和时区）、"
@@ -224,7 +263,8 @@ class ChatSchedule:
             "例如去图书馆途中说‘到了再跟你说’，关联图书馆活动的arrival。对方追问还不算答复，麦麦说‘到啦’才算。"
             "单纯计划或泛泛道别无需报信。同一段对话已经报过时也提取answered。与报信有关的内容放promises。"
             f"近期完成：{[(r['id'], r['title'], r['location']) for r in recent]}；待报信：{[(r['plan_id'], r['when'], r['context'], r.get('topic','')) for r in linked]}；"
-            f"可调整日程：{json.dumps(plans, ensure_ascii=False)}；最近聊天（按先后）：{json.dumps(ordered, ensure_ascii=False)}"
+            f"可调整日程：{json.dumps(plans, ensure_ascii=False)}；最近聊天（按先后）：{json.dumps(ordered, ensure_ascii=False)}。"
+            "只返回提取结果，输入的最近聊天、日程和待报信清单不写入输出。没有变化时返回空对象。"
         )
         def validate(result):
             for photo in result.photos:
@@ -261,6 +301,11 @@ class ChatSchedule:
         for value in sorted(result.promises, key=lambda v: v.action == "answered"):
             spoken = next(m["时间"] for m in messages if m["角色本人"] and value.evidence in m["内容"])
             p.continuity.plan_promise(value, session, now, spoken)
+        for item in result.closed_continuations:
+            match = closures.get(item.continuation_id)
+            evidence = item.evidence.strip()
+            if match and len(evidence) >= 2 and any(evidence in line for line in match[1]):
+                p.continuity.close_continuation(match[0], session, now)
         if (close or group) and result.moments:
             self.save_moments(result.moments, ordered, session, user, concerns, now)
 

@@ -5,7 +5,7 @@ import re
 from typing import Literal
 from zoneinfo import ZoneInfo
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 Kind = Literal["sleep", "cook", "meal", "work", "study", "leisure", "travel", "rest", "social", "diary"]
 Source = Literal["reported", "observed", "simulated"]
@@ -118,11 +118,11 @@ class ExperienceInput(BaseModel):
 class ActivityChoice(BaseModel):
     cost: int = Field(default=0, ge=0, description="本次实际购买商品或用餐的预计支出，按钱包单位填写")
     groceries: int = Field(default=0, ge=0, description="实际买回的食材够自己吃几餐")
-    food: Literal["", "做好留餐", "现做现吃", "吃留餐", "外食", "受招待", "备料"] = ""
+    food: Literal["", "做好留餐", "现做现吃", "吃留餐", "外食", "受招待", "备料", "带便当", "吃便当"] = ""
     continuation_id: str = ""
     title: str = Field(min_length=1, max_length=160)
     kind: Kind = Field(description="cook 表示做饭，meal 表示吃饭；合并安排时明确包含吃饭并预留用餐时间。")
-    minutes: int = Field(ge=10, le=120)
+    minutes: int = Field(ge=10, le=180)
     location: str
     motivation: str
     goal_id: str = ""
@@ -134,10 +134,32 @@ class ActivityChoice(BaseModel):
 
     @model_validator(mode="before")
     @classmethod
-    def skip_unused_freshness(cls, value):
-        """普通生活活动沿用默认时效，只有联网检索才区分资料类型。"""
-        if isinstance(value, dict) and not value.get("research_query") and "research_freshness" in value:
-            return {**value, "research_freshness": "current"}
+    def normalize_activity(cls, value):
+        """无关选项不影响普通活动。买菜可以是单独的购物活动，保留餐数和实际支出。"""
+        if not isinstance(value, dict):
+            return value
+        data = value.copy()
+        if not data.get("research_query"):
+            data.pop("research_freshness", None)
+        if data.get("kind") not in ("meal", "cook") and not (
+                data.get("kind") == "leisure" and str(data.get("food", "")).strip() == "带便当"):
+            data.pop("food", None)
+        for key in ("food", "groceries", "cost"):
+            item = data.get(key)
+            if item is None or isinstance(item, str) and item.strip().lower() in {"", "无", "不适用", "none", "null"}:
+                data.pop(key, None)
+            elif isinstance(item, str):
+                data[key] = item.strip()
+        count = data.get("groceries")
+        if isinstance(count, str) and re.fullmatch(r"\d+\s*餐", count):
+            data["groceries"] = count[:-1].strip()
+        return data
+
+    @field_validator("groceries", "cost", mode="before")
+    @classmethod
+    def numeric_amount(cls, value):
+        if isinstance(value, bool):
+            raise ValueError("请填写非负整数")
         return value
 
 
@@ -229,7 +251,13 @@ class PrivateMoment(BaseModel):
     group_wide: bool = False
 
 
+class ContinuationClosure(BaseModel):
+    continuation_id: str = Field(min_length=1, max_length=80)
+    evidence: str = Field(min_length=2, max_length=500)
+
+
 class ChatArrangements(BaseModel, extra="forbid"):
+    closed_continuations: list[ContinuationClosure] = Field(default_factory=list, max_length=4)
     moments: list[PrivateMoment] = Field(default_factory=list, max_length=4)
 
     photos: list[PhotoPromise] = Field(default_factory=list, max_length=8)
@@ -238,17 +266,20 @@ class ChatArrangements(BaseModel, extra="forbid"):
 
     @model_validator(mode="before")
     @classmethod
-    def optional_moments(cls, value):
-        # 可选的生活片刻格式有误时，仍然处理明确约定。
-        if isinstance(value, dict) and "moments" in value:
-            entries = value["moments"]
-            valid = []
-            for item in entries[:4] if isinstance(entries, list) else []:
-                try:
-                    valid.append(PrivateMoment.model_validate(item))
-                except ValueError:
+    def optional_items(cls, value):
+        # 可选片刻或念头的格式有误时，仍然处理明确约定。
+        if isinstance(value, dict):
+            for key, model in (("moments", PrivateMoment), ("closed_continuations", ContinuationClosure)):
+                if key not in value:
                     continue
-            return {**value, "moments": valid}
+                entries = value[key]
+                valid = []
+                for item in entries[:4] if isinstance(entries, list) else []:
+                    try:
+                        valid.append(model.model_validate(item))
+                    except ValueError:
+                        continue
+                value = {**value, key: valid}
         return value
 
 
@@ -282,6 +313,7 @@ class ActivityMeaning(BaseModel):
 
 
 class ActivityOutcome(ActivityMeaning, SharingScore):
+    related_encounter: int | None = None
     share_point: str | None = Field(default=None, description="这次最想讲的一件具体小事，平常经过留空")
     meal_ready: bool = Field(default=False, description="这次做出了留给角色自己吃的一餐")
     hourly_pay: int = Field(default=0, ge=0, description="这次经历里遇到的临时工作时薪，按钱包单位填写")

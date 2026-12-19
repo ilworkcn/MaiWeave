@@ -397,7 +397,8 @@ class World:
 
     async def exploration_status(self, now):
         cfg = self.config.world
-        tasks = [r for r in self.engine.store.all("research_task") if r.get("autonomous") and r.get("attempts", 1)]
+        tasks = [r for r in self.engine.store.all("research_task", omit=("$.sources",))
+                 if r.get("autonomous") and r.get("attempts", 1)]
         today = [r for r in tasks if self.engine.time(r["at"]).date() == now.date()]
         recent = max((self.engine.time(r["at"]) for r in tasks), default=None)
         ready = False
@@ -411,7 +412,11 @@ class World:
             service = await self.search_status()
             ready = service["ready"]
             reason = "可由模型安排上网了解" if ready else service["summary"]
+        learned = [(r.get("subject") or r.get("query") or "")[:60] for r in tasks
+                   if not r.get("session_id") and r.get("status") == "已完成"
+                   and timedelta() <= now - self.engine.time(r["at"]) < timedelta(days=3)] if ready else []
         return {"ready": ready, "reason": reason, "used": len(today), "limit": cfg.explore_daily_limit,
+                "learned": learned[-6:],
                 "topics": cfg.explore_topics or self.config.life.interests}
 
     async def process(self, now):

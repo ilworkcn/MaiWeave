@@ -26,7 +26,7 @@ from .core.store import Store
 from .integrations.chat_context import ChatContext, discovered_tools, farewell_intent, without_sleep_tail
 from .integrations.chat_schedule import ChatSchedule
 from .core.retention import Retention
-from .integrations.share_receipts import planner_task, output_summary, short_reply
+from .integrations.share_receipts import GREETING_STYLE, SHARE_STYLE, current_task_items, planner_task, output_summary, short_reply
 from .integrations.world import World
 from .life.spatial import Spatial
 from .life.rhythm import Rhythm
@@ -247,7 +247,7 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
         self.diary = Diary(self.engine, self.ctx, self.config)
         self.diary_publisher = DiaryPublisher(self.engine, self.ctx, self.config)
         self.memory = NativeMemory(self.config.memory)
-        self.continuity = Continuity(self.engine, self.ctx, self.config)
+        self.continuity = Continuity(self.engine, self.ctx, self.config, self.world)
         self.life_images = LifeImages(self.engine, self.ctx, self.config)
         self.living = Living(self.engine, self.ctx, self.config, self.spatial, self.rhythm, self.world, self.continuity, self.memory)
         self.living.images = self.life_images
@@ -323,14 +323,18 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
             identity = Occupation.model_validate(default)
         else:
             places = [p["name"] for p in self.store.all("place")]
+            # 手填身份决定排班，人设里的其他职业、学籍只在自动识别时提取。
+            identity_source = (f"手填身份={setting}；生活背景={self.config.life.background[:400]}"
+                               if setting else await self.continuity.work_background())
             prompt = (
-                "为麦麦确定日常身份和一份可编辑的初始周安排。手填身份优先，照原文保留职业、学段、年级和专业；"
+                "为麦麦确定日常身份和一份可编辑的初始周安排。有手填身份时只排这个身份的工作或课程，照原文保留职业、学段、年级和专业；"
                 "留空时从人设提取，人设未提及身份就写未设定，duties填空数组。"
                 "上学、上课、实验、论文和组会用study；只有明确的职业排班用work。学生按具体学段和专业安排，"
                 "各类身份都可有自己的作息。自由接单或没有固定时段可留空。将相同时间的星期合并，最多四条，时段互不重叠。"
+                "普通长班跨过饭点时，把饭前、饭后的工作分成两条，留出能吃饭的空档，休息时间不算工时。明确要求连班时遵从原安排。"
                 "优先沿用符合身份的已有地点和具体校名。新课程地点随学段和活动命名，例如小学、中学、大学教学楼、大学实验室；学段未知可写学校。只返回JSON，name是身份全称，duties为数组，"
                 "每条含kind、title、location、weekdays（周一0至周日6）、start_time（HH:MM）、duration_minutes。"
-                f"手填身份={setting}；{await self.continuity.work_background()}；已有地点={places}"
+                f"{identity_source}；已有地点={places}"
             )
             identity = await self.continuity.ask(prompt, Occupation, "身份与日程")
         self.rhythm.apply_occupation(setting, identity, current, now)
@@ -537,6 +541,7 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
                 kwargs["tool_definitions"] = discovered_tools(kwargs["items"], kwargs["tool_definitions"], self.searchable_tools)
             kwargs["tool_definitions"] = self.life_images.tool_definitions(kwargs["tool_definitions"], session, kwargs["items"], turn)
         task = planner_task(kwargs["items"])
+        kwargs["items"] = current_task_items(kwargs["items"], task)
         if task:
             self.chat_context.proactive_turns.add(session)
         else:
@@ -548,7 +553,9 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
                                           if t.get("function", {}).get("name") != "maiweave_show_life"]
         self.living.receipts.turn[session] = task
         receipt = self.store.find("share_receipt", task) if task else None
-        if receipt and (receipt.get("photo_intro") or receipt.get("personal")):
+        # 日常分享的任务里已有选定的经历，重复附上其他近况会让 Planner 换题。
+        if receipt and (receipt.get("photo_intro") or receipt.get("personal") or receipt.get("greeting_hint")
+                        or (receipt.get("experience_id") and receipt.get("notice") is False)):
             kwargs["tool_definitions"] = [t for t in kwargs.get("tool_definitions", [])
                                           if t.get("function", {}).get("name") in {"reply", "stop", "wait"}]
             return {"action": "continue", "modified_kwargs": kwargs}
@@ -597,7 +604,6 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
                                           if tool.get("function", {}).get("name") in {"wait", "stop"}]
             kwargs["items"].append({"item_type": "UserMessageItem", "parts": [{"type": "text", "text": "这次主动联系的事情已有更新，本轮请静默结束。"}]})
             return {"action": "continue", "modified_kwargs": kwargs}
-        kwargs["items"] = [i for i in kwargs["items"] if i.get("meta", {}).get("item_id") != "maiweave-life-context"]
         latest = next((i for i in reversed(kwargs["items"]) if i["item_type"] == "UserMessageItem"), {})
         text = "".join(p["text"] for p in latest.get("parts", []) if p.get("type") == "text")
         # MaiBot 会在请求末尾追加提醒，话题采用接收事件中的用户消息。
@@ -672,7 +678,7 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
         original_items = output_items
         task = self.living.receipts.turn.get(session_id)
         execution = self.store.find("share_receipt", task) if task else None
-        if execution and execution.get("personal"):
+        if execution and (execution.get("personal") or execution.get("greeting_hint")):
             # 闲聊只做一次开口选择，正文解析出的额外排程也在这里收住。
             calls = [i for i in output_items if i.get("item_type") == "FunctionCallItem"]
             if calls:
@@ -732,6 +738,9 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
         if not self.config.life.enabled:
             return {"action": "continue"}
         session = kwargs["session_id"]
+        # 主动表达已选好问候或分享的素材，避免再次附上其他日程和经历。
+        if kwargs.get("request_type") != "maisaka.replyer" and (kwargs.get("extra_prompt") or "") in (GREETING_STYLE, SHARE_STYLE):
+            return {"action": "continue"}
         book_id = self.books.mentioned_book(kwargs.get("reply_reason", "")) or self.chat_books.get(session, "")
         await self.chat_context.identify(session)
         text = self.chat_context.topics.get(session, "") + " " + kwargs.get("reply_reason", "")
@@ -1086,7 +1095,7 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
         activity = current["title"] if current and self.engine.visible(current, session) else "正在处理其他安排" if current else "空闲"
         state = self.engine.state()
         message = (
-            f"MaiWeave 0.13.9\n启用：{self.config.life.enabled}\n当前：{activity}\n"
+            f"MaiWeave 0.13.10\n启用：{self.config.life.enabled}\n当前：{activity}\n"
             f"精力：{state['energy']:.0f}；饥饿：{state['hunger']:.0f}；心情：{state['mood']:.0f}\n"
             f"聊天流：{session}\n原生记忆连接：{'已配置' if self.config.memory.enabled else '未配置'}\n"
             f"最近运行错误：{self.last_error or '无'}"

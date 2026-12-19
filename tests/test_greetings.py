@@ -41,6 +41,7 @@ async def test_natural_greetings_use_planner_and_persist_once(plugin, kind):
     plugin.ctx.db.get.return_value = {"tool_name":"stop", "tool_data":json.dumps({"success":True}), "timestamp":now.isoformat()}
     await plugin.living.receipts.refresh(now)
     assert plugin.store.get("share_receipt",receipt["id"])["outcome"] == "Planner 选择沉默"
+    assert "greeting_hint" not in plugin.store.get("share_receipt", receipt["id"])
     plugin.ctx.db.get.return_value = [{"timestamp":now.isoformat(),"user_id":"u","user_nickname":"朋友","processed_plain_text":"今天天气很好"}]
     await plugin.on_unload()
     await plugin.on_load()
@@ -103,6 +104,7 @@ async def test_actual_sent_greeting_counts_toward_other_shares(plugin):
     plugin.ctx.db.get=AsyncMock(side_effect=get)
     await plugin.living.receipts.refresh(now)
     assert plugin.living.receipts.sent_times("a",now.tzinfo)==[now]
+    assert "greeting_hint" not in plugin.store.get("share_receipt", row["id"])
     plugin.config.proactive.start_hour=plugin.config.proactive.end_hour=0
     plugin.config.proactive.natural_greetings=False
     await plugin.living.share(now+timedelta(minutes=1))

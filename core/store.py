@@ -2,6 +2,7 @@
 
 import json
 import sqlite3
+from datetime import timedelta
 from pathlib import Path
 
 
@@ -34,6 +35,13 @@ class Store:
         marks = ",".join("?" for _ in statuses)
         rows = self.db.execute("SELECT data FROM records WHERE category='plan' "
                                f"AND json_extract(data,'$.status') IN ({marks}) ORDER BY rowid", statuses)
+        return [json.loads(data) for data, in rows]
+
+    def continuation_plans(self):
+        rows = self.db.execute("""
+            SELECT json_remove(data,'$.changes') FROM records WHERE category='plan'
+              AND json_extract(data,'$.continuation_id') != ''
+        """)
         return [json.loads(data) for data, in rows]
 
     def session_receipts(self, session):
@@ -82,6 +90,21 @@ class Store:
             ORDER BY json_extract(data,'$.occurred_at') DESC, rowid DESC LIMIT 12
         """, (session,))
         return [json.loads(row[0]) for row in rows]
+
+    def encounters(self, session, before, place=""):
+        """同地回顾只接同一来源。聊天追问还可看到公开生活里的相遇。"""
+        start = before - timedelta(days=7)
+        rows = self.db.execute("""
+            SELECT data FROM records WHERE category='experience'
+              AND json_extract(data,'$.source')='simulated'
+              AND json_extract(data,'$.session_id') IN (?,?)
+              AND (?='' OR json_extract(data,'$.details.地点')=?)
+              AND json_extract(data,'$.occurred_at') BETWEEN ? AND ?
+              AND json_extract(data,'$.details.遇见的人') IS NOT NULL
+              AND json_extract(data,'$.details.互动') IS NOT NULL
+            ORDER BY json_extract(data,'$.occurred_at') DESC, rowid DESC LIMIT 12
+        """, (session, session if place else "", place, place, start.isoformat(), before.isoformat()))
+        return [json.loads(data) for data, in rows]
 
     def moment_titles(self, session, user, group):
         """只读当前会话的检索字段。群内个人片段限定发言人，全群共同参与的才共享。"""

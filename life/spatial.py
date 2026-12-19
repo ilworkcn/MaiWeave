@@ -34,11 +34,15 @@ class Spatial:
                 elif state["location"] not in {p["name"] for p in store.all("place")}:
                     store.put("place", {"id": uid(), "name": state["location"], "outdoor": False, "description": "从已有生活状态保留的地点，请补充环境与路线"})
 
-        basic_supplies = "住宅街口的小店，卖鸡蛋、挂面、速冻食品、早餐和日用品，也可以取快递。"
+        # 地点用途每次规划都会读到，列出商品类别即可，避免把固定例菜当成采购单。
+        basic_supplies = "住宅街口的小店，能买到日常食材、速冻食品、早餐和日用品，也可以取快递。"
         shop_record = store.find("runtime", "neighborhood_shop")
         if shop_record:
             shop = store.find("place", shop_record["place_id"])
-            if shop and shop["name"] == "楼下便利店" and shop.get("description") == "住宅街口的小店，可以买早餐、补日用品，也可以顺路取快递。":
+            if shop and shop["name"] == "楼下便利店" and shop.get("description") in {
+                "住宅街口的小店，可以买早餐、补日用品，也可以顺路取快递。",
+                "住宅街口的小店，卖鸡蛋、挂面、速冻食品、早餐和日用品，也可以取快递。",
+            }:
                 with store.db:
                     store.put("place", {**shop, "description": basic_supplies})
         else:
@@ -195,13 +199,16 @@ class Spatial:
             raise ValueError(f"存款 {budget} {self.engine.wallet.currency_name}，不够支付从{self.place(origin)['name']}到{end}的车费")
         raise ValueError("地点之间没有连通路线，请先补充路线")
 
-    def travel_route(self, origin, destination):
+    def travel_route(self, origin, destination, *, reserve=0, quote=False):
+        """预估和实际出行都先找能负担的路线。询价时保留缺钱的路线以计算差额。"""
         route = self.route(origin, destination)
-        balance = self.engine.wallet.account()["balance"]
+        balance = self.engine.wallet.account()["balance"] - reserve
         if sum(leg.get("fare", 0) for leg in route["legs"]) > max(0, balance):
             try:
                 return self.route(origin, destination, budget=max(0, balance))
             except ValueError as error:
+                if quote:
+                    return route
                 raise FareShortfall(str(error), route) from error
         return route
 
@@ -244,7 +251,10 @@ class Spatial:
             duration = end - start
             plan.pop("commute", None)
             try:
-                route = self.travel_route(origin, plan["location"]) if plan["location"] else {"minutes": 0, "legs": [], "origin": origin, "destination": origin}
+                if plan.get("cost") and plan["cost"] > engine.wallet.account()["balance"]:
+                    raise ValueError("存款不足，暂缓本次消费")
+                route = (self.travel_route(origin, plan["location"], reserve=plan.get("cost", 0))
+                         if plan["location"] else {"minutes": 0, "legs": [], "origin": origin, "destination": origin})
                 minutes = route["minutes"] if plan["kind"] != "travel" else 0
                 earliest = available + timedelta(minutes=minutes)
                 proposed = max(start, earliest)
@@ -432,7 +442,7 @@ class Spatial:
         self.reconcile(now)
         return self.engine.store.get("plan", plan_id)
 
-    def schedule(self, value: PlanInput, session: str, now, autonomous: bool = False, user_id=None, sleep_deadline: str = "") -> dict:
+    def schedule(self, value: PlanInput, session: str, now, autonomous: bool = False, user_id=None, sleep_deadline: str = "", cost: int = 0) -> dict:
         """地点变化时，在活动前显式安排出行时间。"""
         self.engine.validate_plan(value, session, now)
         if tool_plan({**value.model_dump(), "session_id": session}):
@@ -469,7 +479,7 @@ class Spatial:
         target = self.place(value.location)
         start = self.engine.time(value.start)
         origin = self.projected_location(start, now)
-        route = self.route(origin, target["id"])
+        route = self.travel_route(origin, target["id"], reserve=cost, quote=True) if autonomous else self.route(origin, target["id"])
         travel_start = start - timedelta(minutes=route["minutes"])
         if route["minutes"]:
             if travel_start < now:
@@ -481,8 +491,11 @@ class Spatial:
             self.engine._check_interval(travel_start, start)
         value = value.model_copy(update={"location": target["name"]})
         plan = self.engine.create_plan(value, session, now, autonomous)
-        if sleep_deadline:
-            plan["sleep_deadline"] = sleep_deadline
+        if sleep_deadline or cost:
+            if sleep_deadline:
+                plan["sleep_deadline"] = sleep_deadline
+            if cost:
+                plan["cost"] = cost
             with self.engine.store.db:
                 self.engine.store.put("plan", plan)
         if route["minutes"]:

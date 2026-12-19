@@ -35,7 +35,7 @@ class Retention:
             if plan["status"] not in {"completed", "cancelled"} or self.time(plan["end"]) >= recent or plan.get("goal_id") in goals:
                 protected_plans.add(plan["id"])
             if plan["status"] == "completed":
-                if (plan.get("kind") == "meal" or plan.get("groceries")) and 0 <= (now.date() - self.time(plan["end"]).date()).days <= 7:
+                if (plan.get("kind") == "meal" or plan.get("groceries") or plan.get("shift_meal")) and 0 <= (now.date() - self.time(plan["end"]).date()).days <= 7:
                     protected_plans.add(plan["id"])
                 rule = plan.get("routine_id")
                 if rule in rules and (plan.get("shift_scene") or {}).get("done"):
