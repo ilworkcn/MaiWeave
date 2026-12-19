@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from maiweave.core.models import ActivityOutcome, Occupation, PlanInput, ShiftScene, WeeklyDuty
+from maiweave.core.wallet import SHIFT_HOURLY_PAY
 from test_plugin import plugin
 
 
@@ -344,3 +345,51 @@ async def test_split_shift_rest_days_and_manual_changes(plugin):
     p.rhythm.apply_rest_days(rules, at)
     assert p.store.get("plan", plan["id"])["status"] == "scheduled"
     assert [p.store.get("routine", k)["weekdays"] for k in rules] == [[5, 6], [4], [5, 6]]
+
+
+async def test_initial_roster_leaves_meal_gap_without_changing_existing_shifts(plugin, monkeypatch):
+    p = plugin
+    p.worker.cancel()
+    await asyncio.gather(p.worker, return_exceptions=True)
+    p.config.life.occupation = "书店店员"
+    p.ctx.config.get.return_value = {"personality": "大学三年级，每周一上课"}
+    at = datetime.fromisoformat("2026-11-23T07:00:00+08:00")
+    duty = WeeklyDuty(kind="work", title="店内值班", location="书店", weekdays=[0],
+                      start_time="09:00", duration_minutes=180)
+    afternoon = duty.model_copy(update={"start_time": "13:00", "duration_minutes": 300})
+    ask = AsyncMock(return_value=Occupation(name="书店店员", duties=[duty, afternoon]))
+    monkeypatch.setattr(p.continuity, "ask", ask)
+    await p.initialize_occupation(at)
+    await p.initialize_occupation(at)
+    ask.assert_awaited_once()
+    assert "手填身份=书店店员" in ask.await_args.args[0] and "大学三年级" not in ask.await_args.args[0]
+    assert "饭点" in ask.await_args.args[0] and "连班" in ask.await_args.args[0]
+    p.rhythm.materialize(at)
+    shifts = sorted((row for row in p.store.all("plan") if row["kind"] == "work"
+                     and p.engine.time(row["start"]).date() == at.date()), key=lambda row: row["start"])
+    assert [(r["start"][11:16], r["end"][11:16]) for r in shifts] == [("09:00", "12:00"), ("13:00", "18:00")]
+    assert sum(r["pay"] for r in shifts) == 8 * SHIFT_HOURLY_PAY
+
+
+@pytest.mark.parametrize("start,duration,target", [
+    ("09:00", 180, 2), ("12:00", 45, 2), ("18:00", 60, 0), ("23:30", 600, 2)])
+async def test_weekend_shift_moves_around_classes_and_travel(plugin, start, duration, target):
+    p = plugin
+    p.worker.cancel()
+    await asyncio.gather(p.worker, return_exceptions=True)
+    at = datetime.fromisoformat("2026-11-23T07:00:00+08:00")
+    p.config.life.work_rest_mode = "周六、周日双休"
+    job = WeeklyDuty(kind="work", title="店内值班", location="书店", weekdays=[1, 3, 5],
+                     start_time="09:00", duration_minutes=180)
+    lesson = WeeklyDuty(kind="study", title="课堂", location="大学", weekdays=[6 if start == "23:30" else 0],
+                        start_time=start, duration_minutes=duration)
+    roles = Occupation(name="兼职学生", duties=[job, job.model_copy(update={
+        "start_time": "13:00", "duration_minutes": 240}), lesson])
+    p.rhythm.apply_occupation(roles.name, roles, {}, at)
+    keys = p.store.get("runtime", "occupation")["rules"]
+    for key in keys[:2]:
+        assert p.store.get("routine", key)["weekdays"] == sorted([1, 3, target])
+    assert p.store.get("routine", keys[2])["weekdays"] == lesson.weekdays
+    p.config.life.work_rest_mode = "根据职业安排"
+    p.rhythm.apply_rest_days(keys, at)
+    assert all(p.store.get("routine", k)["weekdays"] == [1, 3, 5] for k in keys[:2])

@@ -17,7 +17,8 @@ from ..core.engine import LifeEngine
 from ..core.models import SHARE_REPLY_PAUSE, ActivityChoice, PlanInput
 from .anniversaries import Anniversaries
 from .greetings import Greetings, says_goodnight
-from .scenes import CHAT_BOUNDARY, imagined_contact, local_detail, planning_effects, usable_experience
+from .scenes import (CHAT_BOUNDARY, imagined_contact, local_detail, planning_effects,
+                     planning_preferences, topic_terms, usable_experience)
 from .presence import Presence
 from ..core.models import tool_plan
 from ..integrations.usage import generate
@@ -676,8 +677,9 @@ class Living:
                         entry["用途"] = place["description"][:48]
                     places.append(entry)
             context = self.continuity.context("", now)
+            preferences, repeated = planning_preferences(context["preferences"], completed, now, engine.time, continuations)
             influences = {key: [select_fields(r, fields) for r in rows] for key, fields, rows in (
-                ("preferences", ("activity", "score"), sorted(context["preferences"], key=lambda r: abs(r["score"]), reverse=True)[:8]),
+                ("preferences", ("activity", "score"), preferences),
                 ("threads", ("title", "due_at"), sorted(context["threads"], key=lambda r: r["due_at"])[:6]),
                 ("effects", ("reason", "mood", "stress"), planning_effects(context["effects"], recent_events)))}
             candidates = [select_fields(r, ("id", "activity", "subject", "next_action", "next_date", "location", "completed", "hourly_pay")) for r in continuations]
@@ -696,7 +698,9 @@ class Living:
                 "按这个实际作息安排生活，睡前最后30分钟再洗漱、收拾和放松收尾；更早的空闲继续日常活动。"
                 "普通休息用于恢复精力，休息结束后结合恢复程度和刚做过的事选择后续；已有日记等事项先按顺序完成，再准备入睡。"
                 f"今日实际活动与最近节奏：{json.dumps(balance, ensure_ascii=False)}；"
-                "结合累计时长、连续次数、饭点和身体状态决定继续还是换活动；有具体进展或兴致时可以继续。"
+                f"{'近三天反复做过的事：' + repeated + '。' if repeated else ''}"
+                "偏好已考虑最近做过的次数。空闲时结合兴趣、体力、天气、路程和预算，想想最近没做过的小事。"
+                "同一题材只换个细节或换种形式，留到有新想法再做。未完成的作品、约定和有新进展的事可以直接接着做。"
                 "做饭、备菜和烹饪使用cook，吃饭使用meal，洗碗收拾使用leisure。"
                 "刚做好这顿饭、尚未吃时，优先接着安排用餐，填入对应continuation_id。用餐时长根据饭菜内容、分量、身体状态和可用空档选择，简单吃点和慢慢吃一顿分别安排合适时间。"
                 "外卖和餐厅用餐可以直接安排meal；做饭并吃饭可合并为meal，标题写明两件事，时长包含烹饪和实际用餐。饥饿值达到65时优先解决吃饭，根据已有饭菜选择直接吃、点餐或做饭。"
@@ -709,7 +713,7 @@ class Living:
                 "余款宽裕时，结合口味、兴趣和手头的事决定要不要点道喜欢的菜、添点材料；没有想买的就把钱存着。"
                 f"家里的生食材够{pantry['raw']}餐，做好待吃的有{pantry['ready']}餐。"
                 f"接下来班次或课的起止和地点：{shift_times}。两班之间是空档，先扣往返路程再看够不够吃饭。{meal_window}"
-                "留餐在家里，要回家才能取用。时间紧就选赶得上的餐食；明早有安排，今晚做饭时也可以顺手备下一餐。"
+                "留餐在家里，要回家才能取用。留作在家吃的下一餐，不安排带便当外出。时间紧就选赶得上的餐食。"
                 f"最近几顿按从近到远：{meals}。冰箱里对应的采购记录：{stock['raw']}，留餐：{stock['ready']}。优先用得上的食材。"
                 f"今天是{day_kind}，按实际排班留出通勤时间。周末有整段空闲时，可多花点时间在爱好和出游上。"
                 "参考前两天同一餐吃过什么。连续吃过同一道菜时，可以换做法、搭配或主食；有留餐、偏好或赶时间时照常吃。"
@@ -717,10 +721,10 @@ class Living:
                 "临近饭点想想眼下怎么吃；下班或散步回家时，也可以为下一顿打算。冰箱见底时，看看沿路哪家店卖合适的食材、下一餐有没有时间下厨。"
                 "决定顺路买菜时可单独安排，标题写买什么，groceries填能做几餐，cost填总价。"
                 f"本次吃饭和备餐选项：{wallet.meal_options(pantry)}。"
-                "food只填选项里列出的中文类型，菜名写在title。外卖和买早餐属于外食。单独买菜或其他非餐食活动的food填空字符串。"
+                "food只填选项里列出的中文类型，菜名写在title。外卖和买早餐属于外食。其他活动省略food，没买食材省略groceries。"
                 f"钱包有{wallet.account()['balance']}{wallet.currency_name}。{wallet.rent_note()} 每单位按人民币1元估价，已知标价优先。早餐5～12、简餐15～30、饮料3～15、少量食材10～30、日用品或手工材料10～50，按品类和数量估总价。买东西或外食时cost填实际花费，取快递或使用已有物品填0。房租由钱包按月支付，车费沿用路线。"
                 f"日常身份：{(self.engine.store.find('runtime', 'occupation') or {}).get('name', self.config.life.occupation or '未设定')}。"
-                "课程和班次沿用日程。按学段、专业、职业和技能安排空闲时间；上课和课题研究用study，远程工作也可以在住处进行。"
+                "日常身份以这里的设定为准，课程和班次沿用日程。按学段、专业、职业和技能安排空闲时间；上课和课题研究用study，远程工作也可以在住处进行。"
                 "可接续念头有hourly_pay时，可在约定地点做这份零工，kind选work并填写continuation_id；结合技能、时薪、路程和空闲决定。"
                 f"此刻的习惯候选：{json.dumps(habit, ensure_ascii=False)}；目标下一步：{json.dumps(step, ensure_ascii=False)}；"
                 f"可接续的具体念头：{json.dumps(candidates, ensure_ascii=False)}。"
@@ -739,7 +743,7 @@ class Living:
                 "同类需求复用相同搜索词，例如咖啡馆、东北菜餐厅、安静的咖啡馆；保留菜系、环境等具体要求。"
                 "根据本次活动决定是否需要新地点，例如喝咖啡找咖啡馆、吃饭找餐厅、购物找商场，类别自由选择。"
                 f"自主见闻条件：{json.dumps(exploration, ensure_ascii=False)}。"
-                "ready为true时，可以安排10至30分钟上网了解。study或leisure涉及真实作品、菜谱、展览或知识时，也可以顺手查证，保留原活动标题和类别，research_query填写一个具体检索问题。"
+                "ready为false时省略research_query。仅当ready为true时，可以安排10至30分钟上网了解，或在study、leisure涉及真实作品、菜谱、展览或知识时顺手查证，填一个具体检索问题。"
                 "结合兴趣、订阅资料、最近经历或未完念头选择话题，并在motivation说明缘由。"
                 "新闻、天气、本地活动的research_freshness填current；菜谱、背景知识填knowledge。"
                 "查询近期信息时在问题中写明日期或城市；其他活动research_query留空。书架阅读与联网了解分别安排。"
@@ -829,7 +833,11 @@ class Living:
         if continuation_id and engine.store.find("activity_memory", continuation_id) != continuation:
             return "规划期间接续的事有了变化，稍后重新安排"
         state = engine.state()
-        free = engine.free_minutes(now)
+        # 地点已选定，按新的两段路线预留时间。旧的通勤会重算，不能再按原出发时刻截一次。
+        upcoming = min((p for p in engine.store.plans_in("scheduled", "active")
+                        if not p.get("activity_id") and not tool_plan(p) and engine.time(p["start"]) > now),
+                       key=lambda p: engine.time(p["start"]), default=None)
+        free = int((engine.time(upcoming["start"]) - now).total_seconds() / 60) if upcoming else engine.free_minutes(now)
         route = self.spatial.route(state["location"], location) if location else {"minutes": 0, "legs": []}
         travel_minutes = route["minutes"]
         minutes = min(minutes, free - travel_minutes)
@@ -851,21 +859,18 @@ class Living:
         if bedtime and kind != "sleep":
             home = self.spatial.place("home")["name"]
             return_minutes = self.spatial.route(location or state["location"], home)["minutes"]
-            minutes = min(minutes, int((bedtime - now).total_seconds() / 60) - travel_minutes - return_minutes)
-            if minutes < 1 and location != home:
+            before_sleep = int((bedtime - now).total_seconds() / 60) - travel_minutes - return_minutes
+            minutes = min(minutes, before_sleep)
+            if before_sleep < 1 and location != home:
                 title, kind, location, motivation = "回家准备休息", "rest", home, "收好手边的事，准备睡觉"
                 research_query = ""
                 source, book_id, goal_id, goal_step_id, continuation_id = "睡前收尾", "", "", "", ""
                 route = self.spatial.route(state["location"], home)
                 travel_minutes = route["minutes"]
                 minutes = min(free - travel_minutes, max(1, int((bedtime - now).total_seconds() / 60) - travel_minutes))
-        upcoming = sorted((p for p in engine.store.all("plan") if not p.get("activity_id")
-                           and p["status"] in {"scheduled", "active"} and engine.time(p["start"]) > now),
-                          key=lambda p: engine.time(p["start"]))
-        if upcoming:
-            next_plan = upcoming[0]
-            onward = self.spatial.route(location or state["location"], next_plan["location"])["minutes"] if next_plan["location"] else 0
-            minutes = min(minutes, int((engine.time(next_plan["start"]) - now).total_seconds() / 60) - travel_minutes - onward)
+        if upcoming and upcoming["location"]:
+            onward = self.spatial.route(location or state["location"], upcoming["location"])["minutes"]
+            minutes = min(minutes, free - travel_minutes - onward)
         if minutes < 1:
             return "预留出行时间后，剩余空档不足"
         start = now + timedelta(minutes=travel_minutes)
@@ -916,7 +921,10 @@ class Living:
 
     def share_activity(self, event):
         """用书籍关联和已有活动分类归类分享话题。"""
-        plan = self.engine.store.find("plan", event.get("plan_id", ""))
+        return self.activity_name(self.engine.store.find("plan", event.get("plan_id", "")))
+
+    @staticmethod
+    def activity_name(plan):
         if not plan:
             return "生活经历"
         if plan.get("book_id"):
@@ -927,8 +935,8 @@ class Living:
         }[plan["kind"]]
 
     def select_share(self, available, session, now, *, close=False):
-        """重要经历优先，日常话题参考本聊天流最近一天实际分享的类别。"""
-        eligible = []
+        """重要经历优先，日常话题参考本聊天实际讲过的事和类别。"""
+        eligible, topics, activities = [], {}, {}
         for event in available:
             plan = self.engine.store.find("plan", event.get("plan_id", ""))
             everyday = (close and event["importance"] >= 3 and bool(event.get("share_point", event["details"]) or event.get("_previous"))
@@ -936,6 +944,10 @@ class Living:
                         and (not plan or event["summary"] != "完成了" + plan.get("title", "")))
             if event["importance"] >= self.config.proactive.share_threshold or everyday:
                 eligible.append(event)
+                activities[event["id"]] = self.activity_name(plan)
+                topics[event["id"]] = topic_terms((plan or {}).get("subject"), event.get("summary"), event.get("share_point"))
+        if not eligible:
+            return None, ""
         counts, reactions = {}, {}
         for row in self.receipts.recent(session, now):
             activity = row.get("share_activity")
@@ -943,21 +955,25 @@ class Living:
                 continue
             answered = row.get("followup") in {"answered", "closed"} or bool(row.get("topic_echo"))
             if now - self.receipts.time(row["sent_at"], now.tzinfo) < timedelta(days=1):
-                counts[activity] = counts.get(activity, 0) + (1 if answered else 2)
+                terms = topic_terms(row.get("topic"), row.get("sent_text"))
+                for event in eligible:
+                    key = event["id"]
+                    if activities[key] == activity or topics[key] & terms:
+                        counts[key] = counts.get(key, 0) + (1 if answered else 2)
             reactions.setdefault(activity, []).append(answered)
         # 两次都没接上的话题排在其他候选后面，仍可分享有新进展的事。
         quiet = {activity for activity, replies in reactions.items() if replies[:2] == [False, False]}
-        eligible = [e for e in eligible if e.get("_previous") or self.share_activity(e) not in quiet] or eligible
+        eligible = [e for e in eligible if e.get("_previous") or activities[e["id"]] not in quiet] or eligible
         important = [e for e in eligible if e["importance"] >= 7]
         if important:
             event = max(important, key=lambda e: (e["importance"], self.engine.time(e["occurred_at"])))
             return event, "优先分享达到7分的重要经历"
-        event = max(eligible, key=lambda e: (bool(e.get("_previous")), -counts.get(self.share_activity(e), 0), e["importance"], self.engine.time(e["occurred_at"])), default=None)
+        event = max(eligible, key=lambda e: (bool(e.get("_previous")), -counts.get(e["id"], 0), e["importance"], self.engine.time(e["occurred_at"])), default=None)
         if event:
-            activity = self.share_activity(event)
+            activity = activities[event["id"]]
             if event.get("_previous"):
                 return event, "本聊天讲过这件事，看看这次有什么变化"
-            return event, f"优先选择近24小时向本聊天流较少分享且有接话的活动：{activity}，重复权重{counts.get(activity, 0)}；尚待回应的话题留出更多间隔"
+            return event, f"优先选择近24小时向本聊天流较少分享且有接话的活动：{activity}，重复权重{counts.get(event['id'], 0)}；尚待回应的话题留出更多间隔"
         return None, ""
 
     def share_candidates(self, available, session, now, recipient, *, user=""):
@@ -1456,7 +1472,7 @@ class Living:
                         f"{summary}细节={details[:600]}")
 
             def sharing_intent(item):
-                text = ("只挑一个瞬间，用一两句话说完。先把事情讲明白，让对方知道你为什么在意，省去其他工序和收尾。"
+                text = ("只挑一个瞬间，用一两句话说完。先点明手里在做什么，再说在意的地方。比较时说清在比什么，省去其他工序和收尾。"
                         "有前情就带一句来由，讲这次的变化；第一次提起要交代谁做了什么。"
                         "称呼和开头随语境变化，想听意见再问。"
                         + story(item) + f"分享缘由={item['score_reason'][:160]}。")
@@ -1465,7 +1481,7 @@ class Living:
                     if item.get("_joke"):
                         text += f"贴切时可以接你们一起玩过的梗「{item['_joke']}」。"
                 if recipient["场景"] == "私聊":
-                    text += "对方说过相关的事时，顺着那句话聊。"
+                    text += "只顺着对方实际说过的话聊，不追问对方为什么还没回消息。"
                     if not item.get("_joke") or decision.playful:
                         text += f"选题依据（仅供判断）：{decision.reason[:160]}。"
                     if not (decision.image and self.config.diary.chat_images_enabled and self.config.diary.image_service_enabled):
@@ -1475,8 +1491,9 @@ class Living:
             context = (f"当前时间={now.isoformat()}；当前活动={current['title'] if current else '空闲'}。"
                        "提到时间时按实际间隔说，拿不准就省略；此刻在做什么以当前活动为准。一次围绕选定的一件事说。作品情节、引文和数据只用经历中有依据的细节。"
                        + ("现在有些累，表达简短自然。" if tired else "")
-                       + f"接收人物近况：{json.dumps(presence, ensure_ascii=False)}；"
-                       + f"最近实际分享与回应：{json.dumps(self.receipts.context(session, now), ensure_ascii=False)}。")
+                       + f"接收人物近况：{json.dumps(presence, ensure_ascii=False)}。")
+            if notices:
+                context += f"最近实际分享与回应：{json.dumps(self.receipts.context(session, now), ensure_ascii=False)}。"
             decision = None
             if notices:
                 intent = notices[0][1] if promised or shared_notice or greeting else notices[0][1] + context

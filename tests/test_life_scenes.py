@@ -350,12 +350,14 @@ async def test_non_contacts_visible_in_experiences_and_private_recall(plugin):
     assert "小秘密" not in group and len(group) <= p.config.context.group_chars
 
 
-async def test_direct_greeting_only_skips_its_own_second_injection(plugin):
+@pytest.mark.parametrize("kind", ["问候", "分享"])
+async def test_direct_message_only_skips_its_own_second_injection(plugin, kind):
     p = plugin
     now = await prepare(p, "早安")
     p.config.proactive.mode = "主动表达"
-    from maiweave.integrations.share_receipts import GREETING_STYLE
-    args = dict(session_id="a", request_type="plugin.replyer", reply_tool_args={}, extra_prompt=GREETING_STYLE)
+    from maiweave.integrations.share_receipts import GREETING_STYLE, SHARE_STYLE
+    style = GREETING_STYLE if kind == "问候" else SHARE_STYLE
+    args = dict(session_id="a", request_type="plugin.replyer", reply_tool_args={}, extra_prompt=style)
     assert "modified_kwargs" not in await p.reply_context(**args)
     other = await p.reply_context(**{**args, "extra_prompt": "写一段朋友间的问候"})
     assert "此刻的生活" in other["modified_kwargs"]["extra_prompt"]

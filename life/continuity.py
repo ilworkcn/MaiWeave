@@ -67,7 +67,10 @@ class Continuity:
                         and engine.time(memory["updated_at"]) <= engine.time(plan["end"])):
                     used.add((memory["id"], memory.get("experience_id")))
         remaining = [r for r in memories if r["id"] not in arranged and (r["id"], r.get("experience_id")) not in used]
-        return sorted(remaining, key=lambda row: engine.time(row["updated_at"]))[-12:]
+        # 有实际进度或日期的事优先占用有限名额，避免被刚做完的零碎小事挤掉。
+        return sorted(remaining, key=lambda row: (
+            bool(not row.get("completed") or row.get("next_date") or row.get("hourly_pay")),
+            engine.time(row["updated_at"])))[-12:]
 
     def close_continuation(self, candidate, session, now):
         """聊天只收掉这次提过的打算。等待模型期间已变更或已排入日程的事项保留。"""
@@ -155,7 +158,7 @@ class Continuity:
                 scenes = [p["shift_scene"]["resolution"][:100] for p in past]
                 history = (
                     f"以下是过去已经发生的事（从1编号）：{json.dumps(scenes, ensure_ascii=False)}。"
-                    "先排除已经发生过的插曲。同样的对象、难题和处理结果换句话说也算重复。今天可以只是安静地做完分内事，related_shift填0。只有上次的事带来新结果时，才填对应序号并写清变化。"
+                    "先排除已经发生过的插曲。同样的难题、处理和结局，即使换了物件或人物也算重复。今天可以只是安静地做完分内事，related_shift填0。只有上次的事带来新结果时，才填对应序号并写清变化。"
                 )
         offer = store.find("activity_memory", plan.get("continuation_id", ""))
         available = max(1, int((self.engine.time(plan["end"]) - now).total_seconds() / 60))
@@ -168,7 +171,7 @@ class Continuity:
             "按岗位、学段和场所写人物，用身份或特征称呼，不套用聊天对象。独立任务可以独自完成。"
             f"{CHAT_BOUNDARY}"
             f"{history}"
-            "同类工作可以照常做，细节写她在意的事、当时的取舍和原因。"
+            "同类工作可以照常做，细节写她实际注意到的事。一次平常的来往就够了，不必总从遇到问题写到得到认可。"
             "输出JSON：task写眼下要做什么，situation选日常、返工、赶工、受委屈；"
             "load按这段任务实际占用的体力和注意力选常规、持续用力、高度专注、密集沟通。普通脑力活动或偶尔交谈选常规。"
             "detail写手头进度。遇到人为难写对方的身份、原要求和具体举动；熟人沿用已有经历。"
@@ -243,7 +246,7 @@ class Continuity:
             previous = [(r["details"]["遇见的人"], r["details"]["互动"][:90]) for r in past]
             prompt += (f"这里近七天遇到过（从1编号）：{json.dumps(previous, ensure_ascii=False)}。"
                        "重访时优先想想上回那个人今天在忙什么。上次知道的事不用再问，接着具体物件或选择说今天的变化。"
-                       "确实认出同一人且事情有新进展时才沿用原称呼并填related_encounter序号。"
+                       "确实认出同一人且事情有新进展时才沿用原称呼并在顶层填related_encounter序号，别放进details。"
                        "仅职业相同、重复上回的问答或没有新进展都填0。")
         return prompt, past
 
@@ -287,7 +290,7 @@ class Continuity:
         related = [select_fields(r, ("activity", "subject", "next_action")) for r in sorted(memories, key=lambda r: r.get("updated_at", ""))
                    if r.get("kind") == plan["kind"] and r["id"] != plan.get("continuation_id") and not plan.get("shift_scene")][-4:]
         prompt = (
-            "整理角色这次活动的结果，输出 JSON 对象。activity 是稳定的活动类别，如阅读、烹饪、绘画；"
+            "整理角色这次活动的结果，输出 JSON 对象。activity 按本次主要动作归类，只收拾画具、书本都归整理收纳；"
             "subject 填具体作品或对象名称，缺少名称时填空字符串。同义活动沿用已有类别，每部作品保留各自的名称。"
             f"已有类别：{json.dumps(meanings, ensure_ascii=False)}；活动：{json.dumps(plan_context, ensure_ascii=False)}；"
             f"现有经历：{json.dumps(select_fields(event, event_fields), ensure_ascii=False)}；目标：{json.dumps(goal_context, ensure_ascii=False)}；"
@@ -326,7 +329,7 @@ class Continuity:
                 "next_action只在这次经历留下具体想法或实际未完事项时填写，顺利收尾时填空字符串。"
                 "接续已有事项时写清这次做成了什么；原来惦记的事办完就收尾，新的想法依据这次经历。"
                 "如果前次completed为true且本次也已办完，next_action留空。只有这次结果带来了另一件具体事情时才填new_followup，例如买到种子后准备播种。重复确认已经办完的事情就此收尾。"
-                "activity描述本次实际做的活动；仍在做同一作品时沿用subject，换成买东西等后续活动时填写这次的具体对象。"
+                "实际推进同一作品时沿用subject。收纳、拍照、采购按这次做的事单独归类，别算成又创作了一次。"
                 "返回activity、subject、summary、details（中文键和值的对象，包含过程、结果、进度）、"
                 "enjoyment（喜爱程度）、mood（心情变化）、stress（压力变化）都填-5到5的数字，没变化填0。"
                 "next_action（留下一件具体想尝试的事或尚未想明白的问题，顺其自然时可留空）、"

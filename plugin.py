@@ -26,7 +26,7 @@ from .core.store import Store
 from .integrations.chat_context import ChatContext, discovered_tools, farewell_intent, without_sleep_tail
 from .integrations.chat_schedule import ChatSchedule
 from .core.retention import Retention
-from .integrations.share_receipts import GREETING_STYLE, planner_task, output_summary, short_reply
+from .integrations.share_receipts import GREETING_STYLE, SHARE_STYLE, planner_task, output_summary, short_reply
 from .integrations.world import World
 from .life.spatial import Spatial
 from .life.rhythm import Rhythm
@@ -323,14 +323,18 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
             identity = Occupation.model_validate(default)
         else:
             places = [p["name"] for p in self.store.all("place")]
+            # 手填身份决定排班，人设里的其他职业、学籍只在自动识别时提取。
+            identity_source = (f"手填身份={setting}；生活背景={self.config.life.background[:400]}"
+                               if setting else await self.continuity.work_background())
             prompt = (
-                "为麦麦确定日常身份和一份可编辑的初始周安排。手填身份优先，照原文保留职业、学段、年级和专业；"
+                "为麦麦确定日常身份和一份可编辑的初始周安排。有手填身份时只排这个身份的工作或课程，照原文保留职业、学段、年级和专业；"
                 "留空时从人设提取，人设未提及身份就写未设定，duties填空数组。"
                 "上学、上课、实验、论文和组会用study；只有明确的职业排班用work。学生按具体学段和专业安排，"
                 "各类身份都可有自己的作息。自由接单或没有固定时段可留空。将相同时间的星期合并，最多四条，时段互不重叠。"
+                "普通长班跨过饭点时，把饭前、饭后的工作分成两条，留出能吃饭的空档，休息时间不算工时。明确要求连班时遵从原安排。"
                 "优先沿用符合身份的已有地点和具体校名。新课程地点随学段和活动命名，例如小学、中学、大学教学楼、大学实验室；学段未知可写学校。只返回JSON，name是身份全称，duties为数组，"
                 "每条含kind、title、location、weekdays（周一0至周日6）、start_time（HH:MM）、duration_minutes。"
-                f"手填身份={setting}；{await self.continuity.work_background()}；已有地点={places}"
+                f"{identity_source}；已有地点={places}"
             )
             identity = await self.continuity.ask(prompt, Occupation, "身份与日程")
         self.rhythm.apply_occupation(setting, identity, current, now)
@@ -732,8 +736,8 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
         if not self.config.life.enabled:
             return {"action": "continue"}
         session = kwargs["session_id"]
-        # 主动表达已选好本次问候的素材，避免再次附上完整起居和日程。
-        if kwargs.get("request_type") != "maisaka.replyer" and GREETING_STYLE in (kwargs.get("extra_prompt") or ""):
+        # 主动表达已选好问候或分享的素材，避免再次附上其他日程和经历。
+        if kwargs.get("request_type") != "maisaka.replyer" and (kwargs.get("extra_prompt") or "") in (GREETING_STYLE, SHARE_STYLE):
             return {"action": "continue"}
         book_id = self.books.mentioned_book(kwargs.get("reply_reason", "")) or self.chat_books.get(session, "")
         await self.chat_context.identify(session)

@@ -9,9 +9,11 @@ from datetime import datetime, timedelta
 from .host import log_delivery, query, send_details
 from ..core.models import SHARE_ACKNOWLEDGEMENT, SHARE_CONTEXT_WINDOW, RelationshipChange, ShareDecision, ShareReaction
 from ..core.wallet import Wallet
+from ..life.scenes import topic_terms
 from .usage import generate, _once
 
 EARLY_REPLY_LIMIT = 8
+SHARE_STYLE = "按平时的口吻写一两句聊天原话。先点明在做什么，再讲在意的细节。只聊这件事，不催回复。"
 GREETING_STYLE = "只写此刻发给对方的一两句问候。按平时的口吻，只接一个话题，省去起居流程和状态汇报。"
 
 TASK = re.compile(r'^<plugin_proactive_task id="(proactive:ilworkcn\.maiweave:\d+)" plugin_id="ilworkcn\.maiweave">')
@@ -91,8 +93,14 @@ class ShareReceipts:
     async def recent_chat(self, session):
         history = await query(self.ctx, "Messages", filters={"session_id": session, "is_command": False},
                                         order_by="-timestamp", limit=10)
-        return [{"内容": item["processed_plain_text"][:500], "人物": item["user_nickname"],
-                 "时间": item["timestamp"]} for item in reversed(history or [])]
+        bot = (self.store.find("runtime", "chat_schedule:" + session) or {}).get("bot_id")
+        recent = []
+        for item in reversed(history or []):
+            account = item.get("account_id") or bot
+            own = account and str(item.get("user_id")) == str(account)
+            recent.append({"人物": "自己" if own else item["user_nickname"],
+                           "内容": item["processed_plain_text"][:500], "时间": item["timestamp"]})
+        return recent
 
     def share_feedback(self, session, now):
         """只用本聊天已送达的分享和追问，区分想看作品与自动配图。"""
@@ -124,7 +132,7 @@ class ShareReceipts:
             "群聊按本群话题判断。有效亲密度沿用插件关系计算，0普通、1熟悉、2亲近、3亲密；本聊天互动描述当前聊天的积累。"
             "关系手动设置作为用户偏好，原生画像提供人物资料。"
             "例行收工、换个物品重复近况、只有好笑却讲不出笑点时选等待。追问细节是兴趣线索，没听懂要补背景，简单夸奖只算接话。"
-            "同类话题多次没接上时换个话题。一次未回可以等，连续多次未回留些空间。reason说明对这个人的发送或等待缘由。"
+            "实际分享和标成自己的话都出自你，不能算对方回应过或感兴趣。同一件事换种形式讲也算重复，除非有了值得说的新变化。同类话题多次没接上时换个话题。一次未回可以等，连续多次未回留些空间。reason说明对这个人的发送或等待缘由。"
             f"当前时间={now.isoformat()}。"
         )
         if recipient.get("闲聊"):
@@ -192,6 +200,8 @@ class ShareReceipts:
             else:
                 reference = intent
                 style = "写一条可以直接发给聊天对象的即时消息。全文一到两句话，一段纯文本。按角色平时的口吻说。约好的回信直接给答案，生活分享讲清来由和最想说的地方；最近聊天只用来接话。"
+                if row.get("experience_id") and not row.get("notice"):
+                    style = SHARE_STYLE
                 if row.get("personal"):
                     style = "用角色平时的口吻只说一句简短的私聊原话，给对方留空间。"
                 if thread and (thread.get("plan_id") or thread.get("agreed_time")):
@@ -517,7 +527,7 @@ class ShareReceipts:
         if row.get("expectation") != "随手分享" or row.get("topic_echo") or SHARE_ACKNOWLEDGEMENT.fullmatch(text):
             return
         original = (row.get("sent_text") or "") + " " + row.get("topic", "")
-        if any(part in original for part in re.findall(r"(?=([一-鿿]{4}))", text[:600])):
+        if any(part in original for part in topic_terms(text)):
             row["topic_echo"] = True
 
     def receive(self, session, user, text, now):

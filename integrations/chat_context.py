@@ -178,13 +178,20 @@ class ChatContext:
         group = self.kinds.get(session) == "group"
         mode = {1: "精简", 2: "均衡", 3: "丰富"}[cfg.group_mode if group else cfg.private_mode]
         reply = stage == "回复"
-        greeting = ""
+        greeting = sharing = ""
         if reply and chatting and session in self.proactive_turns:
-            # Planner 已清除本轮任务号，回复时从待投递回执认出本次问候。
-            greeting = next((r["greeting_hint"] for r in p.store.pending_receipts()
-                             if r["session"] == session and r.get("greeting_hint")
-                             and r["outcome"] == "MaiBot 已受理" and "reply" in r.get("calls", {}).values()), "")
-            if greeting:
+            # Planner 已清除本轮任务号。沿用本聊天正在发送的分享，别让别的近况盖过选题。
+            receipt = next((r for r in p.store.pending_receipts() if r["session"] == session
+                            and r["outcome"] == "MaiBot 已受理" and "reply" in r.get("calls", {}).values()), {})
+            greeting = receipt.get("greeting_hint", "")
+            if not receipt.get("notice") and receipt.get("experience_id"):
+                event = p.store.find("experience", receipt["experience_id"])
+                if event and p.engine.visible(event, session) and usable_experience(event):
+                    point = event.get("share_point")
+                    sharing = event["summary"][:80]
+                    if point and point != event["summary"]:
+                        sharing += "。在意的是：" + point
+            if greeting or sharing:
                 mode = "精简"
                 text = ""
         utterance = self.messages.get(session) or text
@@ -209,7 +216,7 @@ class ChatContext:
                     "state": {k: state[k] for k in ("location", "energy", "mood")}, "current": current,
                     "sleep_policy": {"sleeping": p.living.sleeping(now), "quiet": p.living.quiet_sleep(now, session), "mode": "按作息生活" if p.config.life.schedule_enabled else "全天候交流",
                                      "awake_until": awake.isoformat() if awake else ""}}
-        if greeting:
+        if greeting or sharing:
             snapshot["current"].pop("title", None)
         from .life_images import asks_progress
         incoming = self.messages.get(session, text)
@@ -290,11 +297,13 @@ class ChatContext:
             if value:
                 candidates.append((0 if key == "pending_changes" else 1 if key == "bookshelf" and book_id else 2 if relevant else 3, key, value))
         add("问候", greeting, True)
+        if sharing:
+            add("本次主动分享", f"先说在做什么，再讲在意的细节。只聊这件事，不催回复。{sharing}", True)
         private = self.kinds.get(session) == "private"
         identity = p.config.life.occupation.strip() or (store.find("runtime", "occupation") or {}).get("name")
         if identity and identity != "未设定":
             add("日常身份", identity, current.get("kind") in {"study", "work"})
-        recent_life = [e for e in store.recent_life(session) if usable_experience(e)] if not short_ack else []
+        recent_life = [] if short_ack or sharing else [e for e in store.recent_life(session) if usable_experience(e)]
         if not working:
             recent_work = next((e for e in recent_life[:8]
                                 if "手头工作" in e["details"] and
@@ -391,7 +400,7 @@ class ChatContext:
                 states = [select_fields(r, ("user_id", "statement", "activity", "said_at")) for r in states]
             add("person_states", states, True)
         add("encounters", p.presence.encounter_context(session, self.speakers.get(session, ""), now, group, offer=stage == "Planner"), True)
-        if cfg.sharing and p.config.proactive.enabled:
+        if cfg.sharing and p.config.proactive.enabled and not sharing:
             acknowledgement = SHARE_ACKNOWLEDGEMENT.fullmatch(text.strip())
             if not acknowledgement and not short_ack:
                 topics = p.living.receipts.context(session, now)

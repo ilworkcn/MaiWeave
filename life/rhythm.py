@@ -107,6 +107,29 @@ class Rhythm:
         identity = self.engine.store.find("runtime", "occupation") or {}
         return bool(self.automatic_shifts(identity.get("rules", [])))
 
+    def fits_classes(self, shifts, day, classes):
+        """整天调班时，检查课程和班次之间是否还留得出去下一站的时间。"""
+        for shift in shifts:
+            start = time.fromisoformat(shift["start_time"])
+            for lesson in classes:
+                at = time.fromisoformat(lesson["start_time"])
+                gap = (at.hour - start.hour) * 60 + at.minute - start.minute
+                for offset in (-1, 0, 1):
+                    if lesson["frequency"] == "weekly" and (day + offset) % 7 not in lesson["weekdays"]:
+                        continue
+                    delta = gap + 1440 * offset
+                    free = max(delta - shift["duration_minutes"], -delta - lesson["duration_minutes"])
+                    if free < 0:
+                        return False
+                    if free < 1440 and lesson["location"] and shift["location"]:
+                        try:
+                            if free < self.spatial.route(shift["location"], lesson["location"])["minutes"]:
+                                return False
+                        except ValueError:
+                            if not offset:
+                                return False
+        return True
+
     def apply_rest_days(self, rule_ids, now):
         store = self.engine.store
         rules = self.automatic_shifts(rule_ids)
@@ -114,7 +137,18 @@ class Rhythm:
         # 整天平移，早晚两班一起走。兼职保留原来的出勤天数。
         original = {r["id"]: set(r.get("original_weekdays", r["weekdays"])) for r in rules}
         days = set().union(*original.values())
-        moved = dict(zip(sorted(days & rest), sorted(set(range(7)) - days - rest)))
+        available = sorted(set(range(7)) - days - rest)
+        moved = {}
+        if days & rest:
+            classes = [r for r in store.all("routine") if r["status"] == "active" and r["kind"] == "study"
+                       and r["frequency"] in {"daily", "weekly"} and r["interval"] == 1
+                       and (not r["until"] or r["until"] >= now.date().isoformat())]
+            for day in sorted(days & rest):
+                shifts = [r for r in rules if day in original[r["id"]]]
+                target = next((d for d in available if self.fits_classes(shifts, d, classes)), None)
+                if target is not None:
+                    moved[day] = target
+                    available.remove(target)
         changed = {}
         for rule in rules:
             source = original[rule["id"]]
