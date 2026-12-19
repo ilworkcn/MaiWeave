@@ -288,6 +288,9 @@ class LifeEngine:
             if plan:
                 plan["status"] = "completed"
                 plan["experience_id"] = record["id"]
+                if self.wallet.resolve_food(plan, plan["location"] or self.state()["location"]):
+                    # 实际发生的用餐可以确认，不能从已经用完的那份库存再扣一次。
+                    plan.pop("food", None)
                 plan["changes"].append({"at": now.isoformat(), "action": "record_completion", "source": value.source})
                 self.store.put("plan", plan)
                 if tool_plan(plan):
@@ -489,15 +492,15 @@ class LifeEngine:
             drain = {"work": 5, "study": 6, "travel": 6}.get(kind, 3)
             state["energy"] = bounded(state["energy"] + (self.REST_RECOVERY if kind == "rest" else -drain) * hours)
         state["hunger"] = bounded(state["hunger"] + (2 if kind == "sleep" else self.AWAKE_HUNGER) * hours)
-        state["mood"] = round(state["mood"] * (0.94 ** hours), 3)
+        # 休闲和社交按实际时长放松，具体感受由活动回顾记录。切成多段也只算这段时间。
+        baseline = 24 if kind in {"leisure", "social"} else 0
+        state["mood"] = round(baseline + (state["mood"] - baseline) * 0.94 ** hours, 3)
         stress_rate = {"work": 1.5, "study": 3}.get(kind, -2)
         state["stress"] = bounded(state["stress"] + stress_rate * hours)
 
     def _completion_effect(self, state: dict, plan: dict):
         if plan["kind"] == "meal":
             state["hunger"] = bounded(state["hunger"] - 55)
-        if plan["kind"] in {"leisure", "social"}:
-            state["mood"] = bounded(state["mood"] + 3, -100, 100)
 
     def advance(self, now: datetime, *, sleep_windows=()) -> dict:
         """按已有日程结算活动，并更新空闲时段的身体状态。"""
@@ -507,6 +510,11 @@ class LifeEngine:
             return state
         plans = self.store.plans_in(*ACTIVE)
         boundaries = {cursor, now}
+        # 跨日补算和在线推进都在生活时区的零点结算月账单。
+        midnight = (cursor + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+        while midnight < now:
+            boundaries.add(midnight)
+            midnight += timedelta(days=1)
         sleep_changes = {}
         for start, end in sleep_windows:
             sleep_changes[start] = True
@@ -524,6 +532,7 @@ class LifeEngine:
                     boundaries.add(finish)
         times = sorted(boundaries)
         sleeping = False
+        recovered = None
         by_id = {p["id"]: p for p in plans}
 
         missed_trip = False
@@ -540,6 +549,8 @@ class LifeEngine:
                 reason = f"前段出行未成，麦麦仍在{state['location']}，需要重新安排路线"
             elif route:
                 reason = self.wallet.pay_fare(plan, at)
+            elif plan.get("cost") and plan["cost"] > self.wallet.account()["balance"]:
+                reason = "存款不足，暂缓本次消费"
             if reason:
                 missed_trip = True
                 parent = by_id.get(plan.get("activity_id"), plan)
@@ -560,6 +571,18 @@ class LifeEngine:
                         current = None
                 seconds = (right - left).total_seconds()
                 kind = current["kind"] if current else ("sleep" if sleeping else "idle")
+                # 只记录离线补算的时长，实际日程已经有自己的 elapsed_seconds。
+                if not current and sleeping:
+                    if sleep_changes.get(left):
+                        previous = recovered or self.store.find("runtime", "offline_sleep")
+                        recovered = previous if previous and self.time(previous["end"]) == left else None
+                    if recovered is None:
+                        recovered = {"id": "offline_sleep", "start": left.isoformat(), "seconds": 0}
+                    recovered["seconds"] += seconds
+                    recovered["end"] = right.isoformat()
+                if kind == "leisure" and (current.get("groceries") or current.get("food") == "带便当"
+                                          or current.get("decision", {}).get("source") == "晨起洗漱"):
+                    kind = "idle"
                 self._evolve(state, seconds / 3600, kind)
                 if current:
                     scene = current.get("shift_scene")
@@ -599,15 +622,24 @@ class LifeEngine:
                         if tool_plan(plan) and not plan.get("tool_task"):
                             plan.update(status="blocked", blocking_reason="本次日程已经过时，工具未执行")
                         elif plan["simulation"] and not plan["participants"]:
+                            shortage = self.wallet.resolve_food(plan, plan["location"] or state["location"])
+                            if shortage:
+                                plan.update(status="cancelled", blocking_reason=shortage)
+                                plan["changes"].append({"at": right.isoformat(), "action": "餐食不可用", "reason": shortage})
+                                continue
                             self._complete_simulation(plan, right)
                             self._completion_effect(state, plan)
                         else:
                             plan["status"] = "awaiting_confirmation"
+                if left.date() != right.date():
+                    self.wallet.settle_monthly_bills(right, reserved=self.wallet.committed_cost(plans))
                 for plan in plans:
                     if plan["status"] == "scheduled" and self.time(plan["start"]) <= right:
                         activate(plan, right)
             for plan in plans:
                 self.store.put("plan", plan)
+            if recovered:
+                self.store.put("runtime", recovered)
             for effect in self.store.all("effect"):
                 if effect["status"] != "active":
                     continue

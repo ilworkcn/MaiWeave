@@ -990,7 +990,7 @@ function paintWallet(d){
  if($('monthFlow')){
   $('monthFlow').hidden=!flow;
   if(flow)$('monthFlow').innerHTML=`本月 <span class="chip good">收入 +${esc(flow.income)}</span> <span class="chip bad">支出 −${esc(flow.spent)}</span> 净收支 ${esc(flow.income-flow.spent)} ${esc(d.currency_name)}`;
-  const food=[notes?.raw?.length?'采购 · '+notes.raw.join('、'):'',notes?.ready?.length?'留餐 · '+notes.ready.join('、'):''].filter(Boolean).join('　');
+  const food=[notes?.raw?.length?'采购 · '+notes.raw.join('、'):'',notes?.ready?.length?'留餐 · '+notes.ready.join('、'):'',d.pantry?.packed?'随身便当 · '+(d.pantry.packed_name||'已带上一份'):''].filter(Boolean).join('　');
   $('foodNotes').textContent=food||((d.pantry?.raw||d.pantry?.ready)?'这批餐食只记录了数量。':'冰箱空了。');
   const budget=d.spending_room;
   $('budget').hidden=!budget;
@@ -1007,7 +1007,7 @@ function paintWallet(d){
   $('momentPreview').textContent=moments.length ? `${moments[0].name} · ${moments[0].title}` : '';
   $('momentList').innerHTML=moments.map(m=>`<div><time>${esc(m.at)}</time><b>${esc(m.name)}</b><p>${esc(m.title)}</p></div>`).join('');
  }
- $('pantryStock').innerHTML=d.pantry ? `<span class="chip good">🥬 食材 ${esc(d.pantry.raw)} 餐</span><span class="chip warn">🍱 留餐 ${esc(d.pantry.ready)} 餐</span>` : '';
+ $('pantryStock').innerHTML=d.pantry ? `<span class="chip good">🥬 食材 ${esc(d.pantry.raw)} 餐</span><span class="chip warn">🍱 留餐 ${esc(d.pantry.ready)} 餐</span>${d.pantry.packed?'<span class="chip good">随身便当 1 份</span>':''}` : '';
  $('rentNote').innerHTML=(d.rent||'').split('；').filter(Boolean).map(line=>{
   const date=line.match(/\d{4}-\d{2}-\d{2}/)?.[0];
   const days=date?(Date.parse(date)-Date.parse(d.now.slice(0,10)))/86400000:null;

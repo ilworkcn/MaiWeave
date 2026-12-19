@@ -3,7 +3,9 @@
 import asyncio
 import hashlib
 import json
+import re
 from datetime import timedelta
+from difflib import SequenceMatcher
 
 from .scenes import CHAT_BOUNDARY, imagined_contact, local_detail, usable_experience
 from ..core.engine import uid
@@ -332,6 +334,7 @@ class Continuity:
                 "实际推进同一作品时沿用subject。收纳、拍照、采购按这次做的事单独归类，别算成又创作了一次。"
                 "返回activity、subject、summary、details（中文键和值的对象，包含过程、结果、进度）、"
                 "enjoyment（喜爱程度）、mood（心情变化）、stress（压力变化）都填-5到5的数字，没变化填0。"
+                "日常洗漱、收拾和普通休闲已经按时长结算，只有这次具体发生的事带来额外感受时才改变心情和压力。"
                 "next_action（留下一件具体想尝试的事或尚未想明白的问题，顺其自然时可留空）、"
                 "next_date（适合接续的日期 YYYY-MM-DD，例如周末再做一道菜；随时可做时为null）。"
                 "goal_units（本次有实质进展为1，失败或没有进展为0）、completed（这件作品或任务已经完成时为true）。角色的活动感想属于模拟；外部事实以提供的资料为依据。"
@@ -412,7 +415,8 @@ class Continuity:
                         event["share_point"] = (result.share_point or "").strip()[:160]
                     self.engine.score_result(event, result.importance, result.score_reason)
                     store.put("experience", event)
-                    if plan["kind"] == "cook" and not plan.get("food") and result.meal_ready:
+                    if (plan["kind"] == "cook" and not plan.get("food") and result.meal_ready
+                            and self.engine.wallet.pantry()["raw"] and self.engine.wallet.at_home(plan["location"])):
                         plan["food"] = "做好留餐"
                         store.put("plan", plan)
                         self.engine.wallet.settle_food(plan)
@@ -541,6 +545,27 @@ class Continuity:
             self.engine.store.put("thread", record)
         return record
 
+    @staticmethod
+    def same_activity(thread, plan):
+        """改期和小幅修正标题保留约定，换成另一件事不能代替原任务报完成。"""
+        if thread.get("when") != "completion":
+            return True
+        if thread.get("activity_kind", plan["kind"]) != plan["kind"]:
+            return False
+        title = thread.get("activity_title")
+        if not title and thread["title"].startswith("完成「") and thread["title"].endswith("」后报信"):
+            title = thread["title"][3:-4]
+        if not title or title == plan["title"]:
+            return True
+        before, after = ("".join(c for c in s if c.isalnum()) for s in (title, plan["title"]))
+        if before == after:
+            return True
+        if min(len(before), len(after)) < 6 or re.findall(r"\d+", before) != re.findall(r"\d+", after):
+            return False
+        # 只容忍一处单字笔误，避免长标题中的目标替换仍被相似度放行。
+        matches = sum(block.size for block in SequenceMatcher(None, before, after).get_matching_blocks())
+        return max(len(before), len(after)) - matches == 1
+
     def plan_promise(self, value, session, now, spoken=""):
         plan = self.engine.owned("plan", value.plan_id, session)
         ref = f"plan:{plan['id']}:{value.when}"
@@ -549,7 +574,8 @@ class Continuity:
             if not scene:
                 return
             ref += ":" + scene["started_at"]
-        old = next((r for r in self.engine.store.all("thread") if r["session_id"] == session and r["source_ref"] == ref), None)
+        old = next((r for r in self.engine.store.all("thread") if r["session_id"] == session
+                    and r["source_ref"] == ref and self.same_activity(r, plan)), None)
         if value.action == "answered":
             if old and old["status"] == "open" and (not spoken or self.engine.time(spoken) >= self.engine.time(old.get("promised_at") or old["created_at"])):
                 self.resolve_thread(old["id"], session, now)
@@ -566,6 +592,8 @@ class Continuity:
         if value.when == "task_completion":
             thread["task_started_at"] = scene["started_at"]
         thread["topic"] = value.topic
+        if value.when == "completion":
+            thread.update(activity_title=plan["title"], activity_kind=plan["kind"])
         thread.update(plan_id=plan["id"], when=value.when, destination=plan["location"], promised_at=spoken or now.isoformat())
         with self.engine.store.db:
             self.engine.store.put("thread", thread)
@@ -580,6 +608,8 @@ class Continuity:
         return self.engine.time(plan["start"] if when == "arrival" and plan["kind"] != "travel" else plan["end"])
 
     def promise_ready(self, thread, plan):
+        if not self.same_activity(thread, plan):
+            return False
         if thread["when"] == "task_completion":
             scene = plan.get("shift_scene") or {}
             return scene.get("started_at") == thread["task_started_at"] and bool(scene.get("done"))
@@ -609,7 +639,8 @@ class Continuity:
                     replaced = record["when"] == "task_completion" and (
                         scene.get("started_at") != record["task_started_at"]
                         or (plan["status"] == "completed" and not scene.get("done")))
-                    if replaced or not plan or plan["status"] == "cancelled" or (record["when"] == "arrival" and plan["location"] != record["destination"]):
+                    if (replaced or not plan or plan["status"] == "cancelled" or not self.same_activity(record, plan)
+                            or (record["when"] == "arrival" and plan["location"] != record["destination"])):
                         record.update(status="resolved", resolved_at=now.isoformat())
                         self.engine.store.put("thread", record)
                         continue

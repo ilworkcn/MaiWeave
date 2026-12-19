@@ -203,5 +203,5 @@ async def test_restore_state_keeps_plans_and_wallet(plugin):
     assert p.engine.current(now)["title"] == "读书"
     assert p.store.get("effect", "将来")["status"] == "active"
     later = p.engine.advance(now + timedelta(hours=1))
-    # 旧影响结束，读书完成仍有正常的休闲心情奖励。
-    assert (later["energy"], later["mood"], later["stress"]) == (97, 3, 0)
+    # 旧影响结束，阅读一小时只计算这一小时的放松。
+    assert (later["energy"], later["mood"], later["stress"]) == (97, 1.44, 0)

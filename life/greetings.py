@@ -153,10 +153,26 @@ class Greetings:
             r["session"] == session and r.get("greeting_kind") == "晚安" and r["outcome"] == "MaiBot 已受理"
             for r in self.store.all("share_receipt"))
 
-    def long_sleep(self, plan):
-        """把临时醒来前后、同一时刻结束的睡眠算在一起。"""
-        return sum(p.get("elapsed_seconds", 0) for p in self.store.all("plan")
-                   if p["kind"] == "sleep" and p["end"] == plan["end"]) >= 3 * 3600
+    def main_wake(self, now):
+        """早安和洗漱共用本次作息的实际睡眠，午睡不按新的一天处理。"""
+        cfg = self.living.config.life
+        wake = now.replace(hour=cfg.wake_hour, minute=0, second=0, microsecond=0)
+        if not cfg.schedule_enabled or not wake <= now < wake + timedelta(hours=1):
+            return None
+        start = self.living.sleep_window(wake - timedelta(seconds=1))[0]
+        recovered = self.store.find("runtime", "offline_sleep")
+        seconds, end = 0, start
+        if recovered and start <= self.engine.time(recovered["start"]) <= self.engine.time(recovered["end"]) <= now:
+            seconds = recovered["seconds"]
+            end = self.engine.time(recovered["end"])
+        for plan in self.store.all("plan", omit=("changes",)):
+            if plan["kind"] != "sleep" or plan["status"] not in {"completed", "cancelled"}:
+                continue
+            last = self.engine.time(plan.get("last_active_at") or plan["end"])
+            if start < last <= now and plan.get("elapsed_seconds"):
+                seconds += min(plan["elapsed_seconds"], (last - start).total_seconds())
+                end = max(end, last)
+        return end if seconds >= 3 * 3600 and end >= wake else None
 
     def window(self, now):
         life = self.living.config.life
@@ -164,13 +180,9 @@ class Greetings:
             return None
         if self.living.sleeping(now) or self.living.awake_until(now):
             return None
-        plans = self.store.all("plan")
-        completed = [p for p in plans if p["kind"] == "sleep" and p["status"] == "completed"
-                     and timedelta() <= now - self.engine.time(p["end"]) < timedelta(hours=1)]
-        for plan in sorted(completed, key=lambda p: p["end"], reverse=True):
-            if self.long_sleep(plan):
-                return {"kind": "早安", "until": self.engine.time(plan["end"]) + timedelta(hours=1),
-                        "reason": "到了早晨"}
+        if end := self.main_wake(now):
+            return {"kind": "早安", "until": end + timedelta(hours=1), "reason": "到了平时起床的时间"}
+        plans = self.store.plans_in("scheduled")
         starts = [self.engine.time(p["start"]) for p in plans if p["kind"] == "sleep"
                   and p["status"] == "scheduled" and now < self.engine.time(p["start"]) <= now + timedelta(hours=24)
                   and self.engine.time(p["end"]) - self.engine.time(p["start"]) >= timedelta(hours=3)]

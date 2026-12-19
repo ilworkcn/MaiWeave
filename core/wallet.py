@@ -11,6 +11,14 @@ SHIFT_HOURLY_PAY = 30
 MONTHLY_BILLS = {"rent": "房租", "utilities": "生活杂费"}
 
 
+class FoodUnavailable(ValueError):
+    """本次没有对应的餐食。重试时给模型选项，暂缓时只展示原因。"""
+
+    def __init__(self, reason, options):
+        self.reason = reason
+        super().__init__(reason + "。" + options)
+
+
 def rent_date(month, day):
     return month.replace(day=min(day, monthrange(month.year, month.month)[1]))
 
@@ -50,8 +58,12 @@ class Wallet:
 
     def meal_options(self, pantry):
         options = []
+        if pantry.get("packed"):
+            options.append('吃随身的便当 {"kind":"meal","food":"吃便当"}')
         if pantry["ready"] > 0:
             options.append('吃现成的 {"kind":"meal","food":"吃留餐"}')
+            if not pantry.get("packed"):
+                options.append('从家里带一份留餐出门 {"kind":"leisure","food":"带便当"}')
         if pantry["raw"] > 0:
             options.extend(['做完就吃 {"kind":"meal","food":"现做现吃"}',
                             '做完留着 {"kind":"cook","food":"做好留餐"}',
@@ -61,12 +73,43 @@ class Wallet:
             options.append('买成品餐或点外卖 {"kind":"meal","food":"外食","cost":%d}' % price)
         if balance >= 10:
             options.append('单独买菜 {"kind":"leisure","groceries":2,"cost":%d}' % min(18, balance))
+        if not options:
+            options.append("眼下没有可用的餐食和餐费，刚吃过就先安排其他活动")
         options.append('已有请客或供餐依据时 {"kind":"meal","food":"受招待"}')
         return "；".join(options)
 
-    def food_action(self, choice):
+    def at_home(self, location):
+        return not location or any((self.store.find("place", key) or {}).get("name") == location
+                                   for key in ("home", "kitchen", "bedroom"))
+
+    def meal_from_title(self, kind, title, location, pantry):
+        """识别手动或旧格式安排中明确取用的那份饭。普通饭局不猜来源。"""
+        if kind == "leisure" and re.search(r"便当|留餐|装好饭的饭盒", title) and re.search(
+                r"装[进入].{0,5}(?:袋|包)|装袋|取上|带上|拿上|带走", title):
+            return "带便当"
+        if kind == "meal":
+            if "便当" in title and not re.search(r"点一份|购买|买|外卖|便利店", title):
+                if pantry.get("packed") or not self.at_home(location):
+                    return "吃便当"
+                if re.search("手里|随身|带来|带的|带出|包里", title):
+                    return "吃便当"
+                if pantry["ready"] or re.search("冰箱|留的|留好|昨晚|自己做的", title):
+                    return "吃留餐"
+            if re.search(r"留餐|剩饭|剩菜|留(?:好|下)?的(?:饭|菜|早餐|午餐|晚餐)|冰箱里的饭", title):
+                return "吃留餐"
+        return ""
+
+    def food_action(self, choice, *, here="", offered=False):
         pantry = self.pantry()
-        food = choice.food
+        location = choice.location or here
+        food = choice.food or self.meal_from_title(choice.kind, choice.title, location, pantry)
+        if (choice.kind == "meal" and food in {"", "吃留餐"} and not choice.cost and pantry.get("packed")
+                and ("便当" in choice.title or not self.at_home(location))):
+            food = "吃便当"
+        if food == "受招待" and not offered:
+            raise FoodUnavailable("没有这顿请客或供餐的记录", self.meal_options(pantry))
+        if food == "带便当" and choice.kind != "leisure":
+            raise ValueError("出门前取便当请用 leisure，实际吃掉时用 meal 和吃便当。")
         if choice.groceries and not choice.cost:
             raise ValueError("买菜时用 cost 填总价，groceries 填买够几餐的整数。没有买菜就省略 groceries。")
         if (choice.kind == "meal" and choice.continuation_id and pantry["ready"] and not choice.cost
@@ -91,12 +134,12 @@ class Wallet:
                 elif pantry["raw"] and title.startswith(("煮", "做", "炒", "蒸", "煎")):
                     food = "现做现吃"
         if (choice.kind == "cook" and food not in {"做好留餐", "备料"}
-                or choice.kind == "meal" and food not in {"现做现吃", "吃留餐", "外食", "受招待"}):
+                or choice.kind == "meal" and food not in {"现做现吃", "吃留餐", "吃便当", "外食", "受招待"}):
             raise ValueError(f"请补全 {choice.kind} 对应的 food，买成品餐还要填餐费 cost。" + self.meal_options(pantry))
-        if food in {"备料", "做好留餐", "现做现吃"} and pantry["raw"] + choice.groceries < 1:
-            raise ValueError("家里食材已用完。" + self.meal_options(pantry))
-        if food == "吃留餐" and not pantry["ready"]:
-            raise ValueError("目前没有已经做好的留餐。" + self.meal_options(pantry))
+        if reason := self.food_shortage(food, pantry, choice.groceries, location):
+            raise FoodUnavailable(reason, self.meal_options(pantry))
+        if food in {"带便当", "吃便当", "吃留餐", "受招待"} and choice.cost and not choice.groceries:
+            raise ValueError("用已有餐食或受招待不用再付餐费，买餐请选择外食。")
         if food == "外食" and not choice.cost:
             raise ValueError("选择外食时用 cost 填实际餐费。" + self.meal_options(pantry))
         return food
@@ -140,12 +183,23 @@ class Wallet:
             rent["last_month"] = month
             rent["next"] = rent_date(next_month(due), rent["day"]).isoformat()
 
-    def _settle_monthly_bills(self, now):
+    def committed_cost(self, plans):
+        """已开始的消费（含正在前往的活动）完成时才入账，期间不能把同一笔钱交给房东。"""
+        for plan in plans:
+            if plan["status"] != "active":
+                continue
+            if plan.get("activity_id"):
+                plan = self.store.find("plan", plan["activity_id"]) or {}
+            if plan.get("cost") and not self.store.find("payment", "消费:" + plan["id"]):
+                return plan["cost"]
+        return 0
+
+    def settle_monthly_bills(self, now, *, reserved=None):
         self._settle_bill("allowance", "生活费", now)
         for key, label in MONTHLY_BILLS.items():
-            self._settle_bill(key, label, now)
+            self._settle_bill(key, label, now, reserved)
 
-    def _settle_bill(self, key, label, now):
+    def _settle_bill(self, key, label, now, reserved=None):
         rent = self.store.find("runtime", key)
         if not rent or not (rent["pending"] or rent["next"] and rent["next"] <= now.date().isoformat()):
             return
@@ -160,7 +214,12 @@ class Wallet:
                 self._post(purpose, bill["amount"], title, now)
                 rent["pending"].pop(0)
                 continue
+            if reserved is None:
+                reserved = self.committed_cost(self.store.plans_in("active"))
             requests = [r for r in self.store.all("money_request") if r["purpose"] == purpose]
+            if reserved and self.account()["balance"] - reserved < bill["amount"]:
+                # 等这次消费结清或取消后再按实际缺口询问。
+                break
             if self.account()["balance"] < bill["amount"]:
                 if not requests:
                     self._need(title, bill["amount"], "", now, purpose)
@@ -279,22 +338,56 @@ class Wallet:
         fare = sum(leg.get("fare", 0) for leg in plan["route"]["legs"])
         if not fare:
             return ""
-        self._settle_monthly_bills(now)
+        self.settle_monthly_bills(now, reserved=0)
         balance = self.account()["balance"]
         if balance < fare:
             return f"车费需要 {fare} {self.currency_name}，存款只有 {balance} {self.currency_name}"
         self._post("车费:" + plan["id"], -fare, plan["title"], now, plan.get("session_id", ""))
         return ""
 
+    def resolve_food(self, plan, location):
+        """手动、重复和自主安排在完成时都要核对现有库存。"""
+        if plan["kind"] not in {"meal", "cook", "leisure"}:
+            return ""
+        if not plan.get("food") and plan["kind"] == "leisure" and not re.search("便当|留餐|饭盒", plan["title"]):
+            return ""
+        pantry = self.pantry()
+        food = plan.get("food") or self.meal_from_title(plan["kind"], plan["title"], location, pantry)
+        reason = self.food_shortage(food, pantry, plan.get("groceries", 0), location)
+        if food and not reason:
+            plan["food"] = food
+        return reason
+
+    def food_shortage(self, food, pantry, groceries, location):
+        if food in {"吃留餐", "带便当", "做好留餐", "现做现吃", "备料"} and not self.at_home(location):
+            return "冰箱在家里，外出可用随身便当、外食或已约好的供餐"
+        if food in {"带便当", "吃留餐"} and not pantry["ready"]:
+            return "目前没有已经做好的留餐"
+        if food == "带便当" and pantry.get("packed"):
+            return "已经带了一份便当"
+        if food == "吃便当" and not pantry.get("packed"):
+            return "没有随身携带的便当"
+        if food in {"做好留餐", "现做现吃", "备料"} and pantry["raw"] + groceries < 1:
+            return "家里食材已用完"
+        return ""
+
     def settle_food(self, plan):
         """把本次实际买入、做成或吃掉的餐数记入冰箱。"""
         food, bought = plan.get("food", ""), plan.get("groceries", 0)
-        if bought or food in {"做好留餐", "现做现吃", "吃留餐"}:
+        if bought or food in {"做好留餐", "现做现吃", "吃留餐", "带便当", "吃便当"}:
             experience = self.store.get("experience", plan["experience_id"])
             if "家中余粮" not in experience["details"]:
                 pantry = self.pantry()
                 pantry["raw"] = max(0, pantry["raw"] + bought - int(food in {"做好留餐", "现做现吃"}))
-                pantry["ready"] += int(food == "做好留餐") - int(food == "吃留餐")
+                if food == "带便当" and pantry["ready"] and not pantry.get("packed"):
+                    batches = self.store.find("runtime", "food:ready") or {"items": []}
+                    items = batches["items"]
+                    named = items and sum(b["count"] for b in items) == pantry["ready"]
+                    pantry.update(packed=1, packed_name=items[0]["name"] if named else "")
+                    pantry["ready"] -= 1
+                elif food == "吃便当" and pantry.pop("packed", 0):
+                    pantry.pop("packed_name", None)
+                pantry["ready"] = max(0, pantry["ready"] + int(food == "做好留餐") - int(food == "吃留餐"))
                 # 老存档中没有名称的份数先吃，餐数仍以原来的结算为准。
                 for key, added in (("raw", bought), ("ready", int(food == "做好留餐"))):
                     batches = self.store.find("runtime", "food:" + key) or {"id": "food:" + key, "items": []}
@@ -313,6 +406,8 @@ class Wallet:
                     self.store.put("runtime", batches)
                 self.store.put("runtime", pantry)
                 experience["details"]["家中余粮"] = f"食材{pantry['raw']}餐，已做好{pantry['ready']}餐"
+                if food in {"带便当", "吃便当"}:
+                    experience["details"]["随身便当"] = "已装好一份" if food == "带便当" else "已经吃完"
                 self.store.put("experience", experience)
 
     def settle(self, plan, now):
@@ -353,8 +448,8 @@ class Wallet:
                 if not request["owed"]:
                     request["status"] = "已还清"
                 self.store.put("money_request", request)
-        if amount:
-            self._settle_monthly_bills(now)
+        if amount or cost:
+            self.settle_monthly_bills(now, reserved=0)
 
     def planning_note(self, now):
         rows = [r for r in self.store.all("money_request") if r["date"] == now.date().isoformat() and not r["source_session"] and not r.get("purchased_at") and not r["purpose"].startswith(("房租:", "生活杂费:", "通勤:"))]
@@ -389,7 +484,7 @@ class Wallet:
 
     def refresh(self, now):
         with self.store.db:
-            self._settle_monthly_bills(now)
+            self.settle_monthly_bills(now)
             balance = self.account()["balance"]
             for row in self.store.all("money_request"):
                 if row["status"] in {"待询问", "答应稍后给"}:
@@ -498,5 +593,5 @@ class Wallet:
             row.update(status=status, owed=row["amount"] if action == "lend" else 0, updated_at=now.isoformat())
             self.store.put("money_request", row)
             if action in {"lend", "give"}:
-                self._settle_monthly_bills(now)
+                self.settle_monthly_bills(now)
             return row

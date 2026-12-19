@@ -118,11 +118,11 @@ class ExperienceInput(BaseModel):
 class ActivityChoice(BaseModel):
     cost: int = Field(default=0, ge=0, description="本次实际购买商品或用餐的预计支出，按钱包单位填写")
     groceries: int = Field(default=0, ge=0, description="实际买回的食材够自己吃几餐")
-    food: Literal["", "做好留餐", "现做现吃", "吃留餐", "外食", "受招待", "备料"] = ""
+    food: Literal["", "做好留餐", "现做现吃", "吃留餐", "外食", "受招待", "备料", "带便当", "吃便当"] = ""
     continuation_id: str = ""
     title: str = Field(min_length=1, max_length=160)
     kind: Kind = Field(description="cook 表示做饭，meal 表示吃饭；合并安排时明确包含吃饭并预留用餐时间。")
-    minutes: int = Field(ge=10, le=120)
+    minutes: int = Field(ge=10, le=180)
     location: str
     motivation: str
     goal_id: str = ""
@@ -141,7 +141,8 @@ class ActivityChoice(BaseModel):
         data = value.copy()
         if not data.get("research_query"):
             data.pop("research_freshness", None)
-        if data.get("kind") not in ("meal", "cook"):
+        if data.get("kind") not in ("meal", "cook") and not (
+                data.get("kind") == "leisure" and str(data.get("food", "")).strip() == "带便当"):
             data.pop("food", None)
         for key in ("food", "groceries", "cost"):
             item = data.get(key)
