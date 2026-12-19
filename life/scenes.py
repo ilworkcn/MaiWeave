@@ -154,7 +154,43 @@ def topic_terms(*parts):
 
 def story_age(now, occurred):
     minutes = max(0, int((now - occurred).total_seconds() / 60))
-    return f"{minutes}分钟前" if minutes < 60 else f"约{minutes // 60}小时前，按回忆说，别说刚刚"
+    age = f"{minutes}分钟前" if minutes < 60 else f"约{minutes // 60}小时前，按回忆说，别说刚刚"
+    days = (now.date() - occurred.date()).days
+    day = {0: "今天", 1: "昨天"}.get(days, f"{occurred:%m月%d日}")
+    period = next(name for limit, name in ((5, "凌晨"), (11, "上午"), (14, "中午"), (18, "下午"), (24, "晚上"))
+                  if occurred.hour < limit)
+    return f"{day}{period}，{age}"
+
+
+def story_context(engine, event, now, recent):
+    """讲班内插曲用实际办完的时间。再找同一件事已经发生的后续，旧念头只作当时的想法。"""
+    plan = engine.store.find("plan", event.get("plan_id", "")) or {}
+    occurred = engine.time(event["occurred_at"])
+    scene = plan.get("shift_scene") or {}
+    if scene.get("done") and scene.get("finished_at"):
+        occurred = min(occurred, engine.time(scene["finished_at"]))
+    when = f"{occurred.isoformat(timespec='minutes')}（{story_age(now, occurred)}）"
+    if event["source"] != "simulated" or not plan:
+        return when, ""
+    subject = plan.get("subject")
+    anchors = topic_terms(subject) or (topic_terms(event["summary"]) & topic_terms(event.get("share_point")))
+    updates = []
+    for row in sorted(recent, key=lambda r: engine.time(r["occurred_at"]), reverse=True):
+        if (row["source"] != "simulated" or row["session_id"] != event["session_id"] or not row.get("plan_id")
+                or row.get("details", {}).get("共同经历") or not usable_experience(row)
+                or not engine.time(event["occurred_at"]) < engine.time(row["occurred_at"]) <= now):
+            continue
+        later = engine.store.find("plan", row["plan_id"]) or {}
+        if later.get("status") != "completed" or later.get("participants") or later.get("kind") in {"travel", "sleep", "diary"}:
+            continue
+        if (later.get("continuation_experience_id") == event["id"]
+                or (later.get("shift_scene") or {}).get("previous_experience_id") == event["id"]
+                or anchors & topic_terms(later.get("subject"), row["summary"])):
+            updates.append(f"{engine.time(row['occurred_at']):%m-%d %H:%M} {row['summary'][:70].rstrip('。')}")
+            if len(updates) == 2:
+                break
+    update = "后来已有进展：" + "；".join(reversed(updates)) + "。已办完的事用过去时。" if updates else ""
+    return when, update
 
 
 def story_words(*parts):
@@ -247,7 +283,7 @@ def planning_preferences(preferences, completed, now, parse_time, continuations=
         age = now - parse_time(plan["end"])
         if age >= window:
             break
-        if (age < timedelta() or plan["kind"] not in {"leisure", "study", "social"}
+        if (age < timedelta() or plan["kind"] not in {"leisure", "study", "social", "meal"}
                 or not plan.get("autonomous") or not plan.get("simulation") or not plan.get("elapsed_seconds")
                 or plan.get("experience_id") in unfinished
                 or any(plan.get(k) for k in ("session_id", "routine_id", "participants", "book_id", "goal_id", "continuation_id"))):
@@ -255,19 +291,26 @@ def planning_preferences(preferences, completed, now, parse_time, continuations=
         start = parse_time(plan["start"])
         minutes = abs((start.hour - now.hour) * 60 + start.minute - now.minute)
         near = min(minutes, 1440 - minutes) <= 90
-        label = plan.get("activity_label", "").strip()
+        meal = plan["kind"] == "meal"
+        label = "" if meal else plan.get("activity_label", "").strip()
         loads[label] = loads.get(label, 0) + (1 - age / window) * (2 if near else 1)
         subject = local_detail(plan.get("subject") or plan["title"])
         if not subject:
             continue
-        # 无题名时只比对完整标题，免得“在住处窗边”等地点或动作被误认成同一作品。
-        if label and plan.get("subject") and age < timedelta(days=1):
-            last_day[label] = last_day.get(label, 0) + 1
-        terms = topic_terms(plan.get("subject"))
-        item = next((s for s in subjects if s["name"] == subject or s["terms"] & terms), None)
+        # 没提取到题名时，只认标题里确实出现的活动，避免按相同地点归类。
+        if (label and age < timedelta(days=1)
+                and (plan.get("subject") or story_words(label) & story_words(subject))):
+            last_day.setdefault(label, []).append(local_detail(plan.get("title") or subject))
+        title = re.sub(r"现做现吃|吃留餐|早餐|午餐|晚餐|在家|坐下来|趁热吃", " ", plan["title"]) if meal else ""
+        terms = topic_terms(plan.get("subject"), title)
+        words = story_words(plan.get("subject"), title)
+        item = next((s for s in subjects if s["meal"] == meal and (
+            s["name"] == subject or s["terms"] & terms or len(s["words"] & words) >= 2)), None)
         if item is None:
-            item = {"name": subject, "terms": terms, "count": 0, "near": 0}
+            item = {"name": subject, "terms": terms, "words": words, "meal": meal, "count": 0, "near": 0}
             subjects.append(item)
+        elif label and item["count"] == 1:
+            loads[label] += 1 - age / window
         item["count"] += 1
         item["near"] += int(near)
 
@@ -280,5 +323,6 @@ def planning_preferences(preferences, completed, now, parse_time, continuations=
     repeats = sorted((s for s in subjects if s["count"] > 1),
                      key=lambda s: (s["near"], s["count"]), reverse=True)
     recent = [f"{s['name'][:20]}（{s['count']}次，相近时段{s['near']}次）" for s in repeats[:3]]
-    recent.extend(f"{label[:16]}（近24小时{n}次）" for label, n in last_day.items() if n >= 2)
+    recent.extend(f"{label[:16]}（近24小时{len(titles)}次，上次已完成：{titles[0][:30]}）"
+                  for label, titles in last_day.items() if len(titles) >= 2)
     return sorted(scores, key=lambda r: abs(r["score"]), reverse=True)[:8], "、".join(recent[:6])

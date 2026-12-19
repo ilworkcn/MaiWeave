@@ -6,7 +6,7 @@ from collections import deque
 from copy import deepcopy
 from datetime import timedelta
 from ..core.engine import work_now
-from ..life.scenes import local_detail, story_age, usable_experience
+from ..life.scenes import local_detail, story_context, usable_experience
 from ..core.models import SHARE_ACKNOWLEDGEMENT
 
 
@@ -192,10 +192,12 @@ class ChatContext:
                 event = p.store.find("experience", receipt["experience_id"])
                 if event and p.engine.visible(event, session) and usable_experience(event):
                     point = event.get("share_point")
-                    elapsed = story_age(now, p.engine.time(event["occurred_at"]))
-                    sharing = f"{elapsed}。{event['summary'][:80]}"
+                    when, update = story_context(p.engine, event, now, p.store.recent_life(session))
+                    sharing = f"{when}。当时的事：{event['summary'][:80]}"
                     if point and point != event["summary"]:
                         sharing += "。在意的是：" + point
+                    if update:
+                        sharing += "。" + update
             if greeting or sharing:
                 mode = "精简"
                 text = ""
@@ -309,7 +311,7 @@ class ChatContext:
                 candidates.append((0 if key == "pending_changes" else 1 if key == "bookshelf" and book_id else 2 if relevant else 3, key, value))
         add("问候", greeting, True)
         if sharing:
-            add("本次主动分享", f"先说当时做了什么，再讲在意的细节。只聊这件事，不催回复。{sharing}", True)
+            add("本次主动分享", f"只聊一个细节，一两句短话，合计约40字。后续以最新结果为准。{sharing}", True)
         private = self.kinds.get(session) == "private"
         identity = p.config.life.occupation.strip() or (store.find("runtime", "occupation") or {}).get("name")
         if identity and identity != "未设定":

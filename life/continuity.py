@@ -8,7 +8,7 @@ from datetime import timedelta
 from difflib import SequenceMatcher
 
 from .scenes import (CHAT_BOUNDARY, EVENTS, event_hint, event_tone, imagined_contact, local_detail,
-                     lookup_target, recent_checks, usable_experience)
+                     lookup_target, recent_checks, story_words, usable_experience)
 from ..core.engine import uid
 from ..core.models import ActivityAssessment, ActivityOutcome, GoalOutline, ShiftScene, SCORE_GUIDE, photo_topic
 from ..integrations.usage import generate
@@ -37,6 +37,24 @@ class Continuity:
             persona = select_fields(persona, ("personality", "behavior_style"))
         return f"人设={json.dumps(brief(persona, 350, 3), ensure_ascii=False)}；生活背景={self.config.life.background[:400]}"
 
+    @staticmethod
+    def eaten(action):
+        """meal 已经吃过，只去掉让同一顿饭再吃一次的念头。"""
+        return bool(re.search(r"接着用餐|继续用餐|^(?:接着|继续|准备|趁热|现在|坐下来|马上|开始).{0,6}吃(?:掉|完|饭|刚|这|那|做|午|早|晚)", action)
+                    and not re.search(r"明[天早晚日]|下次|下[一顿餐]|饭后|吃完[后再去]|吃过[后再去]", action))
+
+    def used_preparation(self, previous, title, candidates, now):
+        """做饭明确用上刚备好的菜时，补上省略的接续编号。"""
+        if (previous.get("food") != "备料" or previous.get("session_id") or not previous.get("experience_id")
+                or now - self.engine.time(previous["end"]) > timedelta(hours=1)
+                or not re.search(r"备好|切好|洗好|刚备", title)):
+            return ""
+        common = story_words(previous.get("subject"), previous["title"]) & story_words(title)
+        if not common - {"备好", "切好", "洗好", "刚备", "厨房", "午饭", "晚饭", "早饭"}:
+            return ""
+        return next((r["id"] for r in candidates if r.get("experience_id") == previous["experience_id"]
+                     and r["kind"] == "cook" and not (r.get("session_id") or r.get("goal_id") or r.get("hourly_pay"))), "")
+
     def memories(self, now, session=None):
         """随手留下的打算逐渐淡出，保留原经历、作品进度和明确约定。"""
         for row in self.engine.store.all("activity_memory"):
@@ -49,6 +67,10 @@ class Continuity:
                 if now - self.engine.time(row["updated_at"]) > timedelta(hours=hours):
                     continue
             action = row.get("next_action", "")
+            if (row.get("kind") == "meal" and action and not row.get("hourly_pay")
+                    and (not row.get("next_date") or row["next_date"] == row.get("updated_at", "")[:10])
+                    and self.eaten(action)):
+                continue
             if (action and not row.get("session_id") and not row.get("hourly_pay")
                     and row.get("kind") in {"leisure", "study"} and row.get("updated_at")
                     and (row.get("next_date") or row["updated_at"][:10]) < now.date().isoformat()
@@ -354,7 +376,7 @@ class Continuity:
         goal_context = select_fields(goal or {}, ("title", "target_sessions", "completed_sessions"))
         if goal and plan.get("goal_step_id"):
             goal_context["step"] = next((s for s in goal.get("steps", []) if s["id"] == plan["goal_step_id"]), None)
-        plan_context = select_fields(plan, ("title", "kind", "start", "end", "location", "motivation", "participants"))
+        plan_context = select_fields(plan, ("title", "kind", "food", "start", "end", "location", "motivation", "participants"))
         tone, weather = self.scene_event(plan, now) if enrich and not plan.get("shift_scene") else ("", "")
         impact = EVENTS.get(tone)
         if impact:
@@ -395,16 +417,14 @@ class Continuity:
                 "有反差时可以写她心里冒出的俏皮话。调侃留在感想里，别为凑笑点编事故、台词或网上见闻。"
                 "例行交付、流水账、只记得好笑却讲不出内容的见闻，share_point填空字符串，通常1到4分。"
                 "summary与details写本次日程内完成的活动；标题或细节里提到的打算、下次和之后要做的事放入next_action。"
-                "cook是备菜烹饪，结果写饭菜是否做好、准备何时吃；做好当前这顿饭后，next_action写接着用餐，next_date为null。"
-                "meal是实际用餐，写具体吃了什么、是否吃完。按就餐地点和已有花费选择，饭后收拾可以留到之后。"
-                "为以后备餐、给别人做饭或烹饪尚未完成时，依据本次实际用途填写接续。"
                 "吃完饭、休息、洗漱、听歌等小事顺利结束，completed填true，next_action留空。"
                 "next_action只在这次经历留下具体想法或实际未完事项时填写，顺利收尾时填空字符串。"
                 "接续已有事项时写清这次做成了什么；原来惦记的事办完就收尾，新的想法依据这次经历。"
                 "查证同一个问题仍无新依据时，把没查到的事记在结果里，next_action留空。真正动手做、实际要去的安排和作品进度照常保留。"
-                "如果前次completed为true且本次也已办完，next_action留空。只有这次结果带来了另一件具体事情时才填new_followup，例如买到种子后准备播种。重复确认已经办完的事情就此收尾。"
+                "前次completed为true且这次也已办完，next_action留空。重复确认的事就此收尾。另有新事才用一句话填new_followup，例如买到种子后准备播种，否则省略。"
                 "实际推进同一作品时沿用subject。收纳、拍照、采购按这次做的事单独归类，别算成又创作了一次。"
-                "返回activity、subject、summary（一句）、details（中文键和值的对象，过程、结果、进度各写一句）、"
+                "必填activity、subject、summary（一句）、details（中文键和值的对象，过程、结果、进度各写一句）、"
+                "importance（1到10）、score_reason（一句话）、"
                 "enjoyment（喜爱程度）、mood（心情变化）、stress（压力变化）都填-5到5的数字，没变化填0。"
                 "日常洗漱、收拾和普通休闲已经按时长结算，只有这次具体发生的事带来额外感受时才改变心情和压力。"
                 "next_action（留下一件具体想尝试的事或尚未想明白的问题，顺其自然时可留空）、"
@@ -416,6 +436,13 @@ class Continuity:
                        "关联阶段目标时，依据现有结果返回goal_units（有实质进展为1，没有或未知为0）和next_action（依据现有记录提出下一步）。")
         if plan.get("research_query") and not research:
             prompt += "这次没能查到资料。只写想弄清什么、尝试的过程和感受，别写读过、比较过或掌握了资料。查证留给以后，completed填false。"
+        if enrich and plan["kind"] == "meal":
+            prompt += ("这顿饭已经吃过，现做现吃包括做饭和吃饭。按实际来源、地点和花费写吃了什么、吃起来怎样。"
+                       "completed填true，next_action留空，不再安排吃这顿饭。")
+        if enrich and plan.get("food") == "备料":
+            prompt += "这次只备好食材，饭还没做好。next_action只写打算哪顿用这些食材做什么，没定的部分省略。"
+        elif enrich and plan["kind"] == "cook":
+            prompt += "这次只做饭或备料，按实际用途写好没做好、留给谁和什么时候吃。给自己做的当前这顿饭可在next_action写接着用餐。"
         if enrich and plan.get("food") == "做好留餐":
             shifts = self.engine.upcoming_shifts(self.engine.time(plan["end"]))
             times = [f"{self.engine.time(s['start']):%m-%d %H:%M}–{self.engine.time(s['end']):%H:%M} {s['title']}"
@@ -425,6 +452,8 @@ class Continuity:
         if enrich and plan["kind"] == "cook" and not plan.get("food"):
             prompt += "meal_ready 填这次是否已经做好留给自己吃的一餐。切洗备料、尚未做完或做给别人吃时填 false。"
         if enrich and plan.get("routine_id") and plan.get("shift_scene"):
+            if finished := plan["shift_scene"].get("finished_at"):
+                prompt += f"班内这件事到{finished[:16]}已经办完，班次结束时间只表示下班或下课。"
             prompt += ("本次课或班的收尾以现有经历为准。「下次接着做」已由课表或排班安排。"
                        "另有明确的班外事项才填new_followup；班外带薪零工沿用next_action和hourly_pay。")
         if enrich and scene_hint:
@@ -450,6 +479,11 @@ class Continuity:
                     result = result.model_copy(update={"next_action": "", "next_date": None})
             if enrich:
                 # 只处理模型新拟的生活细节，不修改真实收发和用户确认的经历。
+                if (plan["kind"] == "meal" and not result.hourly_pay and self.eaten(result.next_action)
+                        and (not result.next_date or result.next_date.isoformat() == plan["end"][:10])):
+                    result.next_action = ""
+                    result.next_date = None
+                    result.completed = True
                 result.activity = local_detail(result.activity) or plan["kind"]
                 result.subject = local_detail(result.subject)
                 result.summary = local_detail(result.summary) or local_detail(event["summary"]) or "结束了这段活动"

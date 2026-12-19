@@ -13,7 +13,7 @@ from ..life.scenes import topic_terms
 from .usage import generate, _once
 
 EARLY_REPLY_LIMIT = 8
-SHARE_STYLE = "按平时的口吻写一两句聊天原话。先点明当时做了什么，再讲在意的细节。只聊这件事，不催回复。"
+SHARE_STYLE = "按平时的口吻写一两句聊天原话，合计约40字。只讲一个细节，时间按这件事发生的时段，拿不准就省略。省去工序和总结，不催回复。"
 GREETING_STYLE = "只写此刻发给对方的一两句问候。按平时的口吻，只接一个话题，省去起居流程和状态汇报。"
 
 TASK = re.compile(r'^<plugin_proactive_task id="(proactive:ilworkcn\.maiweave:\d+)" plugin_id="ilworkcn\.maiweave">')

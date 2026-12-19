@@ -598,6 +598,14 @@ class LifeEngine:
                                "title": parent["title"], "reason": reason, "at": at.isoformat()})
             else:
                 plan["status"] = "active"
+                if route and origin == state["location"] and self.wallet.at_home(origin):
+                    shift = by_id.get(plan.get("activity_id"))
+                    if (shift and shift["kind"] in {"work", "study"} and shift.get("routine_id")
+                            and shift["status"] == "scheduled" and shift["simulation"]
+                            and not shift["participants"] and not shift["session_id"]
+                            and not self.wallet.at_home(shift["location"])):
+                        if packed := self.wallet.pack_for_shift(self.time(shift["start"])):
+                            plan["changes"].append({"at": at.isoformat(), "action": "带便当", "reason": packed})
 
         with self.store.db:
             for left, right in zip(times, times[1:]):

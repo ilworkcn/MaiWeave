@@ -95,7 +95,9 @@ def test_neighborhood_shop_upgrade(life):
     x = life
     assert x.spatial.route("住处", "楼下便利店")["minutes"] == 5
     shop = x.spatial.place("楼下便利店")
-    assert "鸡蛋" in shop["description"]
+    assert "日常食材" in shop["description"] and "挂面" not in shop["description"]
+    x.spatial.save_place(shop["name"], False, "住宅街口的小店，卖鸡蛋、挂面、速冻食品、早餐和日用品，也可以取快递。", shop["id"])
+    assert Spatial(x.engine).place(shop["id"])["description"] == shop["description"]
     x.spatial.save_place(shop["name"], False, "住宅街口的小店，可以买早餐、补日用品，也可以顺路取快递。", shop["id"])
     assert Spatial(x.engine).place(shop["id"])["description"] == shop["description"]
     x.spatial.save_place(shop["name"], False, "主要卖文具", shop["id"])

@@ -25,8 +25,9 @@ def meal_provided(line):
 class FoodUnavailable(ValueError):
     """本次没有对应的餐食。重试时给模型选项，暂缓时只展示原因。"""
 
-    def __init__(self, reason, options):
+    def __init__(self, reason, options, *, preparing=False):
         self.reason = reason
+        self.preparing = preparing
         super().__init__(reason + "。" + options)
 
 
@@ -114,6 +115,13 @@ class Wallet:
         pantry = self.pantry()
         location = choice.location or here
         food = choice.food or self.meal_from_title(choice.kind, choice.title, location, pantry)
+        if choice.kind == "cook" and not (pantry["raw"] or choice.groceries):
+            raise FoodUnavailable("家里食材已用完", self.meal_options(pantry), preparing=True)
+        if (choice.kind == "cook" and not food and not choice.cost and not choice.place_query
+                and self.at_home(location) and re.search(r"(?:烤|蒸|煮|炖|做)(?:出|好)?一[炉屉盘锅笼]", choice.title)
+                and not re.search(r"备料|备菜|准备|明天再|下次|给|送|当场吃|现做现吃", choice.title)):
+            # 这次做好整批成品，尚未用餐。单独的揉面、切菜等步骤不推定成品。
+            food = "做好留餐"
         if (choice.kind == "meal" and food in {"", "吃留餐"} and not choice.cost and pantry.get("packed")
                 and ("便当" in choice.title or not self.at_home(location))):
             food = "吃便当"
@@ -142,7 +150,12 @@ class Wallet:
                         food = "吃留餐"
                     elif pantry["raw"]:
                         food = "现做现吃"
-                elif pantry["raw"] and title.startswith(("煮", "做", "炒", "蒸", "煎")):
+                elif (pantry["ready"] and self.at_home(location) and not choice.groceries
+                      and re.search("加热|复热|热一下", title) and re.search("留好的|留下的|预留的", title)):
+                    food = "吃留餐"
+                elif (pantry["raw"] and self.at_home(location)
+                      and re.match(r"(?:在(?:家里?|厨房|住处))?(?:用[^，。；]{1,22})?(?:煮|做|炒|蒸|煎|烤)", title)
+                      and not re.search(r"点(?:一)?份|外卖|购买|打包|请客|热一下|回锅", title)):
                     food = "现做现吃"
         if (choice.kind == "cook" and food not in {"做好留餐", "备料"}
                 or choice.kind == "meal" and food not in {"现做现吃", "吃留餐", "吃便当", "外食", "受招待"}):
@@ -383,15 +396,32 @@ class Wallet:
             return "家里食材已用完"
         return ""
 
-    def _apply_food(self, food, bought=0, title=""):
+    def pack_for_shift(self, at):
+        """只取明确为这天上班或上课做的便当，其他留餐仍按原顺序取用。"""
+        pantry = self.pantry()
+        if pantry.get("packed") or not pantry["ready"]:
+            return ""
+        return self._apply_food("带便当", take_on=at.date().isoformat()).get("packed_name", "")
+
+    def _apply_food(self, food, bought=0, title="", *, take_on=""):
         """同一份库存供独立餐次和班中轮休使用。"""
         pantry = self.pantry()
         pantry["raw"] = max(0, pantry["raw"] + bought - int(food in {"做好留餐", "现做现吃"}))
         if food == "带便当" and pantry["ready"] and not pantry.get("packed"):
             batches = self.store.find("runtime", "food:ready") or {"items": []}
             items = batches["items"]
-            named = items and sum(b["count"] for b in items) == pantry["ready"]
-            pantry.update(packed=1, packed_name=items[0]["name"] if named else "")
+            if take_on:
+                # 指定便当可能排在更早的留餐或没有名称的旧库存之后。
+                batch = next((b for b in items if b.get("take_on") == take_on), None)
+                if not batch:
+                    return pantry
+                name = batch["name"]
+                items.remove(batch)
+                self.store.put("runtime", batches)
+            else:
+                named = items and sum(b["count"] for b in items) == pantry["ready"]
+                name = items[0]["name"] if named else ""
+            pantry.update(packed=1, packed_name=name)
             pantry["ready"] -= 1
         elif food == "吃便当":
             pantry.pop("packed", None)
@@ -404,6 +434,8 @@ class Wallet:
             if added:
                 name = title[:50]
                 items.append({"name": name, "count": added})
+                if key == "ready" and take_on:
+                    items[-1]["take_on"] = take_on
             excess = sum(b["count"] for b in items) - pantry[key]
             while items and excess > 0:
                 take = min(excess, items[0]["count"])
@@ -443,7 +475,17 @@ class Wallet:
         if bought or food in {"做好留餐", "现做现吃", "吃留餐", "带便当", "吃便当"}:
             experience = self.store.get("experience", plan["experience_id"])
             if "家中余粮" not in experience["details"]:
-                pantry = self._apply_food(food, bought, "" if plan.get("session_id") else plan.get("title", ""))
+                title = "" if plan.get("session_id") else plan.get("title", "")
+                take_on = ""
+                if food == "做好留餐" and title and not plan.get("participants"):
+                    purpose = title + " " + (plan.get("motivation") or "")
+                    if (re.search(r"便当|带(?:去|到|着上)[^，。]{0,8}(?:吃|班|课)|轮休.{0,6}吃", purpose)
+                            and not re.search(r"在家里?吃|回家吃|下班后吃|留在家|不带|给(?!自己).{1,6}(?:做|带|的便当)", purpose)):
+                        day = date.fromisoformat(plan["start"][:10])
+                        if re.search("明天|明早|明日|明午", purpose):
+                            day += timedelta(days=1)
+                        take_on = day.isoformat()
+                pantry = self._apply_food(food, bought, title, take_on=take_on)
                 experience["details"]["家中余粮"] = f"食材{pantry['raw']}餐，已做好{pantry['ready']}餐"
                 if food in {"带便当", "吃便当"}:
                     experience["details"]["随身便当"] = "已装好一份" if food == "带便当" else "已经吃完"
