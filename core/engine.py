@@ -637,7 +637,11 @@ class LifeEngine:
                             scene["finished_at"] = right.isoformat()
                             mood, relief = {"有成就感": (3, 1), "有人搭手": (2, 3)}.get(scene.get("payoff"), (0, 0))
                             state["stress"] = bounded(state["stress"] - max(scene["relief"], relief))
-                            state["mood"] = bounded(state["mood"] + max(2 if scene["relief"] else 0, mood), -100, 100)
+                            recovery = scene.get("recovery_mood", 2 if scene["relief"] else 0)
+                            state["mood"] = bounded(state["mood"] + max(recovery, mood), -100, 100)
+                            if mood:
+                                self.store.put("emotion", {"id": uid(), "at": right.isoformat(), "mood": mood,
+                                                           "stress": -relief, "reason": scene["resolution"]})
                     if current["elapsed_seconds"] == 0:
                         current["elapsed_days"] = {}
                     if "elapsed_days" in current:

@@ -19,7 +19,7 @@ from ..core.wallet import FoodUnavailable, meal_provided
 from .anniversaries import Anniversaries
 from .greetings import Greetings, says_goodnight
 from .rhythm import matches
-from .scenes import (CHAT_BOUNDARY, imagined_contact, local_detail, lookup_target, planning_effects,
+from .scenes import (CHAT_BOUNDARY, EVENTS, imagined_contact, local_detail, lookup_target, planning_effects,
                      planning_preferences, recent_checks, same_stories, story_age, story_words, topic_terms, usable_experience)
 from .presence import Presence
 from ..core.models import tool_plan
@@ -1187,9 +1187,18 @@ class Living:
                 break
             candidates.append(event)
             pool.remove(event)
-        if candidates and close and user and self.config.context.people:
+        if candidates and close:
             store = self.engine.store
+            # 只提示当前这件事的感受，不把别处的聊天、安慰或情绪原因交给选题模型。
+            upset = {r["plan_id"] for r in store.all("effect") if r.get("plan_id") and r["status"] == "active"
+                     and r["mood"] <= EVENTS["难过"].mood and not r.get("comforted_at")
+                     and r["session_id"] in {"", session} and self.engine.time(r["started_at"]) <= now < self.engine.time(r["expires_at"])}
             for i, item in enumerate(candidates):
+                if item.get("plan_id") in upset:
+                    candidates[i] = {**item, "_upset": True}
+                    continue
+                if not user or not self.config.context.people:
+                    continue
                 related = matching_moments(store, session, user, item["summary"] + " " + (item.get("share_point") or ""),
                                            now, jokes=True, only_jokes=True)
                 if related:
@@ -1693,10 +1702,15 @@ class Living:
                 if shared_notice and tired:
                     intent += "现在有些累，表达简短自然。"
             else:
-                choices = [story(item) + (f"你们一起玩过的梗：{item['_joke']}。" if item.get("_joke") else "")
+                choices = [("这件事仍让你难过，想倾诉时expectation填想被安慰。" if item.get("_upset") else "")
+                           + story(item) + (f"你们一起玩过的梗：{item['_joke']}。" if item.get("_joke") else "")
                            for item in candidates]
                 decision = await self.receipts.decide(session, choices, now, self.config, recipient)
                 event = candidates[decision.candidate - 1] if decision.send else candidates[0]
+                if decision.send and event.get("_upset"):
+                    decision.playful = False
+                    if "expectation" not in decision.model_fields_set:
+                        decision.expectation = "想被安慰"
                 intent = sharing_intent(event)
                 score = f"《{event['summary'][:48]}》{event['importance']}/10 分，门槛 {threshold} 分。{event['score_reason']}"
                 selection_reason = (f"从{len(candidates)}条候选中选择{self.share_activity(event)}。{decision.reason}"

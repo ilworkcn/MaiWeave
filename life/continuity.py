@@ -7,7 +7,8 @@ import re
 from datetime import timedelta
 from difflib import SequenceMatcher
 
-from .scenes import CHAT_BOUNDARY, imagined_contact, local_detail, lookup_target, recent_checks, usable_experience
+from .scenes import (CHAT_BOUNDARY, EVENTS, event_hint, event_tone, imagined_contact, local_detail,
+                     lookup_target, recent_checks, usable_experience)
 from ..core.engine import uid
 from ..core.models import ActivityAssessment, ActivityOutcome, GoalOutline, ShiftScene, SCORE_GUIDE, photo_topic
 from ..integrations.usage import generate
@@ -15,8 +16,8 @@ from ..integrations.chat_context import brief, select_fields
 
 
 class Continuity:
-    def __init__(self, engine, context, config):
-        self.engine, self.ctx, self.config = engine, context, config
+    def __init__(self, engine, context, config, world=None):
+        self.engine, self.ctx, self.config, self.world = engine, context, config, world
         with engine.store.db:
             for record in engine.store.all("reflection"):
                 if record["status"] == "生成中":
@@ -148,9 +149,40 @@ class Continuity:
         for plan in pending[:3]:
             await self.reflect(plan["id"], now)
 
+    def scene_event(self, plan, now):
+        """班内只在开工时取一次情景。自主活动用实际时长，离线补记不补扣心情。"""
+        kind = plan["kind"]
+        shift = kind == "work" or (kind == "study" and bool(plan.get("routine_id")))
+        if (not self.config.continuity.outcomes_enabled or not plan["simulation"] or plan["participants"]
+                or any(change.get("action") == "record_completion" for change in plan.get("changes", []))
+                or not (plan["autonomous"] or shift and plan.get("routine_id"))):
+            return "", ""
+        end = self.engine.time(plan["end"])
+        minutes = ((end - self.engine.time(plan["start"])).total_seconds() if shift else plan["elapsed_seconds"]) / 60
+        if (kind not in {"leisure", "social", "cook", "meal", "study", "work"}
+                or minutes < (30 if kind == "leisure" else 20)
+                or now - end > timedelta(hours=1) or plan.get("research_query") or plan.get("book_id")
+                or plan.get("decision", {}).get("source") in {"晨起洗漱", "睡前收尾"}
+                or kind == "meal" and self.engine.wallet.at_home(plan["location"])):
+            return "平常", ""
+        store = self.engine.store
+        weather = None
+        if self.world and self.config.world.weather_enabled and any(
+                p["name"] == plan["location"] and p["outdoor"] for p in store.all("place")):
+            weather = self.world.cached_weather(now)
+            if weather and (weather["stale"] or self.engine.time(weather["retrieved_at"]) > now):
+                weather = None
+        tone = event_tone(plan["id"], self.engine.state(), store.all("effect"), now,
+                          outdoors_bad=bool(weather and not weather["outdoor_suitable"]),
+                          long_shift=self.engine.long_shift(plan))
+        return tone, f"室外天气为{weather['label']}。" if weather else ""
+
     async def start_shift(self, plan, now):
         store = self.engine.store
         with store.db:
+            plan = store.get("plan", plan["id"])
+            if plan["status"] != "active" or plan.get("shift_scene"):
+                return
             plan["shift_retry_at"] = (now + timedelta(minutes=5)).isoformat()
             store.put("plan", plan)
         background = await self.work_background()
@@ -187,7 +219,7 @@ class Continuity:
             "模拟麦麦这班手头的一件工作。以本次排班或零工约定为准。人设里已有的职业、经验和做事习惯帮助确定具体任务、熟练程度和所需时间。"
             "固定班次先看日常身份和岗位交付物；在家办公也按职业处理单位或客户的事，所在房间只提供环境。"
             "人设里的旧身份与当前岗位冲突时沿用排班身份。零工看本次约定。职业未知时只描述这一次的差事。"
-            "多数班次写日常。想想今天她会特别留意什么：一次取舍、意外的效果、与人打交道时的小插曲。"
+            "想想今天她会特别留意什么：一次取舍、意外的效果、与人打交道时的小插曲。"
             "先看这份工作或课程和谁有关。需要协作、服务或讨论时，把对方具体的要求、反应和你如何处理写进detail与resolution。"
             "按岗位、学段和场所写人物，用身份或特征称呼，不套用聊天对象。独立任务可以独自完成。"
             f"{CHAT_BOUNDARY}"
@@ -195,7 +227,7 @@ class Continuity:
             "同类工作可以照常做，细节写她实际注意到的事。一次平常的来往就够了，不必总从遇到问题写到得到认可。"
             "输出JSON：task写眼下要做什么，situation选日常、返工、赶工、受委屈；"
             "load按这段任务实际占用的体力和注意力选常规、持续用力、高度专注、密集沟通。普通脑力活动或偶尔交谈选常规。"
-            "detail写手头进度。遇到人为难写对方的身份、原要求和具体举动；熟人沿用已有经历。"
+            "detail只写此刻已经发生的事，之后才知道的结果留在resolution。遇到人为难写对方的身份、原要求和具体举动。熟人沿用已有经历。"
             "task和detail各用一句话，最多80字。minutes是做完所需分钟数。deadline_minutes填距约定交付的正整数分钟，没约定填null。"
             "resolution用80字以内写最值得记住的结果，交代小插曲的来由和结局，常规收尾简记即可。"
             "payoff按实际收尾选：普通完成填平常；解决了难题、看见成果且确实高兴填有成就感；有人分担了具体工作填有人搭手。把缘由写在resolution里。"
@@ -208,6 +240,8 @@ class Continuity:
             + (f"上次已完成={local_detail(last_scene['resolution'])}。" if carry else "")
             + "有遗留时沿用原对象和约定，从那个步骤往下做。next_shift只写确实留给下次同一班或课的未完步骤，多数时候填空字符串。"
         )
+        tone, weather = self.scene_event(plan, now)
+        prompt += weather + event_hint(tone, shift=True) if tone else "多数班次写日常。"
         scene = (await self.ask(prompt, ShiftScene, "班内情景")).model_dump()
         scene["task"] = local_detail(scene["task"]) or plan["title"]
         scene["detail"] = local_detail(scene["detail"])
@@ -220,7 +254,8 @@ class Continuity:
         if carry:
             scene["carried_from"] = carry
         current = store.get("plan", plan["id"])
-        if current["status"] != "active" or any(current[k] != plan[k] for k in ("kind", "title", "location", "start", "end")):
+        if (current["status"] != "active" or current.get("shift_scene")
+                or any(current[k] != plan[k] for k in ("kind", "title", "location", "start", "end"))):
             return
         at = max(now, self.engine.time(self.engine.state()["updated_at"]))
         left = (self.engine.time(current["end"]) - at).total_seconds()
@@ -231,6 +266,18 @@ class Continuity:
         scene.update(started_at=at.isoformat(), finish_elapsed=current["elapsed_seconds"] + seconds,
                      deadline=(at + timedelta(minutes=deadline)).isoformat() if deadline else "", done=False)
         mood, stress = {"返工": (-2, 3), "赶工": (0, 3), "受委屈": (-5, 4)}.get(scene["situation"], (0, 0))
+        hours = 48
+        if tone:
+            # 开工时只结算已经遇到的事。高兴或有人搭手仍等实际收尾。
+            impact = EVENTS.get(tone)
+            if impact and impact.mood < 0 and scene["situation"] != "日常" and scene["detail"]:
+                mood, stress, hours = impact.mood, impact.stress, impact.hours
+            else:
+                scene["situation"] = "日常"
+                mood, stress = 0, 0
+            if tone != "惊喜":
+                scene["payoff"] = "平常"
+            scene["recovery_mood"] = -mood // 2
         if deadline and deadline * 60 <= seconds + 300:
             stress += 2
         scene["relief"] = min(3, stress)
@@ -239,7 +286,8 @@ class Continuity:
             current["shift_scene"] = scene
             store.put("plan", current)
             if stress:
-                self.engine.affect(mood, stress, scene["detail"] or scene["task"], at, session=current["session_id"], plan_id=current["id"])
+                self.engine.affect(mood, stress, scene["detail"] or scene["task"], at, duration_hours=hours,
+                                   session=current["session_id"], plan_id=current["id"])
 
     def encounter_prompt(self, plan):
         """用同一地点留下的具体小事认人。排班有自己的前情，避免给同一班编两遍。"""
@@ -287,7 +335,7 @@ class Continuity:
         continuation = store.get("activity_memory", plan["continuation_id"]) if plan.get("continuation_id") else None
         prior_event = store.find("experience", continuation["experience_id"]) if continuation else None
         old = store.find("reflection", plan_id)
-        if old and old["status"] == "已完成":
+        if old and old["status"] in {"已完成", "生成中"}:
             return old
         simulated = event["source"] == "simulated" and not plan["participants"]
         enrich = simulated and (self.config.continuity.outcomes_enabled or bool(research)) and event["revision"] == 1
@@ -307,6 +355,10 @@ class Continuity:
         if goal and plan.get("goal_step_id"):
             goal_context["step"] = next((s for s in goal.get("steps", []) if s["id"] == plan["goal_step_id"]), None)
         plan_context = select_fields(plan, ("title", "kind", "start", "end", "location", "motivation", "participants"))
+        tone, weather = self.scene_event(plan, now) if enrich and not plan.get("shift_scene") else ("", "")
+        impact = EVENTS.get(tone)
+        if impact:
+            plan_context["本次插曲"] = weather + impact.feeling
         event_fields = ("summary", "source", "details", "occurred_at")
         related = [select_fields(r, ("activity", "subject", "next_action")) for r in sorted(memories, key=lambda r: r.get("updated_at", ""))
                    if r.get("kind") == plan["kind"] and r["id"] != plan.get("continuation_id") and not plan.get("shift_scene")][-4:]
@@ -377,6 +429,8 @@ class Continuity:
                        "另有明确的班外事项才填new_followup；班外带薪零工沿用next_action和hourly_pay。")
         if enrich and scene_hint:
             prompt += scene_hint
+        if tone:
+            prompt += event_hint(tone)
         try:
             result = await self.ask(prompt, ActivityOutcome if enrich else ActivityAssessment, "活动结果" if enrich else "习惯归类")
             if research and result.activity == "上网了解" and not plan["title"].startswith(("上网", "查阅", "检索", "搜索")):
@@ -453,9 +507,18 @@ class Continuity:
                         self.engine.wallet.settle_food(plan)
                         event = store.get("experience", event["id"])
                     if not plan.get("shift_scene"):
-                        hours = 4 if abs(result.mood) < 4 and abs(result.stress) < 3 else 48
-                        self.engine.affect(result.mood, result.stress, result.summary, now, duration_hours=hours,
-                                           session=plan["session_id"], plan_id=plan["id"])
+                        mood, stress, reason = result.mood, result.stress, result.summary
+                        hours = 4 if abs(mood) < 4 and abs(stress) < 3 else 48
+                        if tone:
+                            # 抽到的是创作方向。没有对应的经历或感受时，不凭空改状态。
+                            reason = additions.get("小插曲", "")
+                            if impact and reason and mood * impact.mood > 0:
+                                mood, stress, hours = impact.mood, impact.stress, impact.hours
+                            else:
+                                mood, stress = 0, 0
+                        if mood or stress:
+                            self.engine.affect(mood, stress, reason, now, duration_hours=hours,
+                                               session=plan["session_id"], plan_id=plan["id"])
                     previous = store.find("preference", key) or {"id": key, "session_id": plan["session_id"], "activity": result.activity, "score": 0, "samples": 0, "evidence_ids": []}
                     previous.update(score=round((previous["score"] * previous["samples"] + result.enjoyment) / (previous["samples"] + 1), 2),
                                     samples=previous["samples"] + 1, updated_at=now.isoformat())

@@ -1,7 +1,9 @@
 """模拟场景里的见闻与真实聊天分开保存。"""
 
 import re
-from datetime import timedelta
+from datetime import datetime, timedelta
+from random import Random
+from typing import NamedTuple
 
 
 CHAT_BOUNDARY = (
@@ -75,6 +77,74 @@ def planning_effects(effects, recent):
         if len(selected) == 4:
             break
     return list(reversed(selected))
+
+
+def event_roll(plan_id):
+    """日程编号自带随机性。重试、重启和跨日都沿用同一次取值。"""
+    return Random(plan_id).randrange(100)
+
+
+def event_tone(plan_id, state, effects, now, *, outdoors_bad=False, long_shift=False):
+    """每次有内容的活动，平常、惊喜、小波折、不顺、难过的基础占比为 65/18/12/4/1。"""
+    roll = event_roll(plan_id)
+    if roll < 18:
+        return "惊喜"
+    if roll < 77 or state["mood"] <= -15 or state["stress"] >= 70:
+        return "平常"
+
+    # 只看状态和时间。私聊里发生了什么、牵涉谁，都不带进生活情景。
+    setbacks = 0
+    recovering = tension = supported = False
+    for row in effects:
+        age = now - datetime.fromisoformat(row["started_at"])
+        if age < timedelta():
+            continue
+        if row.get("plan_id") and row["mood"] < 0:
+            if age < timedelta(hours=6):
+                return "平常"
+            setbacks += age < timedelta(days=1)
+            if age < timedelta(days=2) and row["half_life_hours"] >= 12:
+                recovering = True
+        if row["status"] == "active" and now < datetime.fromisoformat(row["expires_at"]):
+            tension |= row["id"].startswith("relationship:")
+            supported |= bool(row.get("comforted_at"))
+    if setbacks >= 2 or recovering and roll >= 95:
+        return "平常"
+    if roll >= 95:
+        return "难过" if roll == 99 else "不顺"
+    # 赶长班、没睡好等只影响小波折，不放大严重事件的概率。
+    strain = sum((long_shift, outdoors_bad, state["sleep_debt"] >= 2, state["stress"] >= 40, tension))
+    threshold = 83 - min(6, 2 * strain) + (4 if supported else 0)
+    return "小波折" if roll >= threshold else "平常"
+
+
+class SceneEvent(NamedTuple):
+    feeling: str
+    work: str
+    mood: int
+    stress: int
+    hours: int
+
+
+EVENTS = {
+    "惊喜": SceneEvent("有件事比预想顺利，带来了小小的惊喜", "日常，payoff填有成就感或有人搭手", 2, -1, 4),
+    "小波折": SceneEvent("有个小麻烦，虽然能解决，还是有点扫兴", "返工或赶工", -1, 1, 4),
+    "不顺": SceneEvent("认真做的一件事没达到预期，结束时仍有些失落", "返工、赶工或受委屈", -3, 2, 24),
+    "难过": SceneEvent("很在意的心血落了空，收尾时还是挺难过的", "受委屈或返工", -5, 4, 48),
+}
+
+
+def event_hint(tone, shift=False):
+    if tone == "平常":
+        return ("这次是寻常的一段，写实际观察和进展就好。"
+                + ("situation填日常，payoff填平常。" if shift else "mood和stress都填0。"))
+    event = EVENTS[tone]
+    form = (f"按岗位或课程写，situation选{event.work}，在detail交代起因，resolution写实际收尾。"
+            if shift else f"details中加「小插曲」用一句话写出具体原因与感受。mood填{event.mood}，stress填{event.stress}。")
+    return (f"这次已经发生的插曲是{event.feeling}。{form}"
+            "具体到一处看得见的变化或听到的一句话，点明哪个东西原本怎样，后来怎么了。"
+            "这处细节也写进summary和想分享的话，别只复述感受。独处时只写自己的体验。"
+            "保留原有进度、收支和约定，别编事故、损失、关系变故或聊天对象的言行。")
 
 
 def topic_terms(*parts):

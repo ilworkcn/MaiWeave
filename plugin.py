@@ -247,7 +247,7 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
         self.diary = Diary(self.engine, self.ctx, self.config)
         self.diary_publisher = DiaryPublisher(self.engine, self.ctx, self.config)
         self.memory = NativeMemory(self.config.memory)
-        self.continuity = Continuity(self.engine, self.ctx, self.config)
+        self.continuity = Continuity(self.engine, self.ctx, self.config, self.world)
         self.life_images = LifeImages(self.engine, self.ctx, self.config)
         self.living = Living(self.engine, self.ctx, self.config, self.spatial, self.rhythm, self.world, self.continuity, self.memory)
         self.living.images = self.life_images
