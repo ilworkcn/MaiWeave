@@ -65,12 +65,23 @@ async def _once(ctx, store, config, feature, prompt, model=None, validate=None):
             return result
         value = _structured_result(text.strip(), model)
         if validate:
+            if feature == "自主活动":
+                record["status"] = "活动条件不符"
             validate(value)
         record["status"] = "成功"
         return value
     except ValidationError as error:
         details = error.errors(include_input=False, include_url=False)
-        record["error"] = "；".join(f"{'.'.join(map(str, item['loc'])) or '结果'}：{item['msg']}" for item in details)
+        hints = {
+            "groceries": "买菜填能做几餐的正整数，食材名写进 title，没买菜就省略",
+            "food": "按本次吃饭和备餐选项填对应的中文类型，菜名写进 title，其他活动省略",
+            "cost": "花费用非负整数表示，没有支出时省略",
+        } if feature == "自主活动" else {}
+        messages = []
+        for item in details:
+            field = ".".join(map(str, item["loc"])) or "结果"
+            messages.append(f"{field}：{hints.get(field, item['msg'])}")
+        record["error"] = "；".join(messages)
         raise ValueError(record["error"]) from error
     except (Exception, asyncio.CancelledError) as error:
         record["error"] = str(error) or ("模型请求已取消" if isinstance(error, asyncio.CancelledError) else "模型请求超时" if isinstance(error, TimeoutError) else type(error).__name__)

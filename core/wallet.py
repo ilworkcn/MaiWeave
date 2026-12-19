@@ -39,23 +39,38 @@ class Wallet:
             notes[key] = list(dict.fromkeys(b["name"] for b in batches.get("items", []) if b["name"]))[:3] if stock[key] else []
         return notes
 
+    @staticmethod
+    def meal_price(balance, *, breakfast=False):
+        """优先按普通简餐估价，手头紧时选小份。"""
+        if balance < 5:
+            return 0
+        if balance < 8:
+            return 5
+        return 8 if breakfast or balance < 15 else 15
+
     def meal_options(self, pantry):
         options = []
         if pantry["ready"] > 0:
-            options.append("回家吃留餐（meal，food=吃留餐）")
+            options.append('吃现成的 {"kind":"meal","food":"吃留餐"}')
         if pantry["raw"] > 0:
-            options.append("现做现吃（meal，food=现做现吃），或做饭（cook，food=备料或做好留餐）")
-        if self.account()["balance"] > 0:
-            options.append("按余额和路程选外食（meal，food=外食，cost填餐费），或买菜（groceries填买够几餐，cost填菜钱）")
-        options.append("已有请客或供餐依据时可选受招待（meal，food=受招待）")
+            options.extend(['做完就吃 {"kind":"meal","food":"现做现吃"}',
+                            '做完留着 {"kind":"cook","food":"做好留餐"}',
+                            '只备菜 {"kind":"cook","food":"备料"}'])
+        balance = self.account()["balance"]
+        if price := self.meal_price(balance):
+            options.append('买成品餐或点外卖 {"kind":"meal","food":"外食","cost":%d}' % price)
+        if balance >= 10:
+            options.append('单独买菜 {"kind":"leisure","groceries":2,"cost":%d}' % min(18, balance))
+        options.append('已有请客或供餐依据时 {"kind":"meal","food":"受招待"}')
         return "；".join(options)
 
     def food_action(self, choice):
         pantry = self.pantry()
         food = choice.food
         if choice.groceries and not choice.cost:
-            raise ValueError("买菜请填写这次实际花费")
-        if choice.kind == "meal" and choice.continuation_id and pantry["ready"] and not choice.cost:
+            raise ValueError("买菜时用 cost 填总价，groceries 填买够几餐的整数。没有买菜就省略 groceries。")
+        if (choice.kind == "meal" and choice.continuation_id and pantry["ready"] and not choice.cost
+                and food in {"", "现做现吃"}):
             memory = self.store.find("activity_memory", choice.continuation_id) or {}
             event = self.store.find("experience", memory.get("experience_id", "")) or {}
             prepared = self.store.find("plan", event.get("plan_id", "")) or {}
@@ -64,19 +79,26 @@ class Wallet:
         if not food and choice.kind == "meal":
             if choice.cost and not choice.groceries:
                 food = "外食"
-            else:
-                food = "吃留餐" if pantry["ready"] else "现做现吃"
-        if not food and choice.kind == "cook":
-            food = "做好留餐"
-        if (food in {"做好留餐", "备料"} and choice.kind != "cook"
-                or food in {"现做现吃", "吃留餐", "外食", "受招待"} and choice.kind != "meal"):
-            raise ValueError("请按实际活动填写做饭或用餐类型")
+            elif not choice.cost and not choice.place_query:
+                # 旧格式没有 food。只在明确使用家中余粮或普通在家吃饭时沿用旧数据。
+                title = choice.title
+                if (re.fullmatch(r"吃(?:[早午晚]?[饭餐]|点东西)", title)
+                        or re.search(r"冰箱.*(?:准备|热|吃)(?:[早午晚]?[饭餐]|留餐)$", title)):
+                    if pantry["ready"]:
+                        food = "吃留餐"
+                    elif pantry["raw"]:
+                        food = "现做现吃"
+                elif pantry["raw"] and title.startswith(("煮", "做", "炒", "蒸", "煎")):
+                    food = "现做现吃"
+        if (choice.kind == "cook" and food not in {"做好留餐", "备料"}
+                or choice.kind == "meal" and food not in {"现做现吃", "吃留餐", "外食", "受招待"}):
+            raise ValueError(f"请补全 {choice.kind} 对应的 food，买成品餐还要填餐费 cost。" + self.meal_options(pantry))
         if food in {"备料", "做好留餐", "现做现吃"} and pantry["raw"] + choice.groceries < 1:
             raise ValueError("家里食材已用完。" + self.meal_options(pantry))
         if food == "吃留餐" and not pantry["ready"]:
             raise ValueError("目前没有已经做好的留餐。" + self.meal_options(pantry))
         if food == "外食" and not choice.cost:
-            raise ValueError("在外购买成品餐请填写餐费")
+            raise ValueError("选择外食时用 cost 填实际餐费。" + self.meal_options(pantry))
         return food
 
     def set_opening(self, amount):

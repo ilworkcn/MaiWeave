@@ -5,7 +5,7 @@ import re
 from typing import Literal
 from zoneinfo import ZoneInfo
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 Kind = Literal["sleep", "cook", "meal", "work", "study", "leisure", "travel", "rest", "social", "diary"]
 Source = Literal["reported", "observed", "simulated"]
@@ -134,10 +134,31 @@ class ActivityChoice(BaseModel):
 
     @model_validator(mode="before")
     @classmethod
-    def skip_unused_freshness(cls, value):
-        """普通生活活动沿用默认时效，只有联网检索才区分资料类型。"""
-        if isinstance(value, dict) and not value.get("research_query") and "research_freshness" in value:
-            return {**value, "research_freshness": "current"}
+    def normalize_activity(cls, value):
+        """无关选项不影响普通活动。买菜可以是单独的购物活动，保留餐数和实际支出。"""
+        if not isinstance(value, dict):
+            return value
+        data = value.copy()
+        if not data.get("research_query"):
+            data.pop("research_freshness", None)
+        if data.get("kind") not in ("meal", "cook"):
+            data.pop("food", None)
+        for key in ("food", "groceries", "cost"):
+            item = data.get(key)
+            if item is None or isinstance(item, str) and item.strip().lower() in {"", "无", "不适用", "none", "null"}:
+                data.pop(key, None)
+            elif isinstance(item, str):
+                data[key] = item.strip()
+        count = data.get("groceries")
+        if isinstance(count, str) and re.fullmatch(r"\d+\s*餐", count):
+            data["groceries"] = count[:-1].strip()
+        return data
+
+    @field_validator("groceries", "cost", mode="before")
+    @classmethod
+    def numeric_amount(cls, value):
+        if isinstance(value, bool):
+            raise ValueError("请填写非负整数")
         return value
 
 

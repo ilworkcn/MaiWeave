@@ -525,6 +525,55 @@ class Living:
             return "拉开窗帘，伸个懒腰再去洗漱", 12
         return "起床洗漱，换好衣服", 10
 
+    def next_commitment(self, now):
+        engine = self.engine
+        return min((p for p in engine.store.plans_in("scheduled", "active")
+                    if not p.get("activity_id") and not tool_plan(p) and engine.time(p["start"]) > now),
+                   key=lambda p: engine.time(p["start"]), default=None)
+
+    def simple_meal(self, now):
+        """连续选不出可行活动时，按现有余粮和下一段出行安排一顿简餐。"""
+        engine = self.engine
+        wallet, state = engine.wallet, engine.state()
+        here = state["location"]
+        home = self.spatial.place("home")["name"]
+        stock = wallet.pantry()
+        upcoming = self.next_commitment(now)
+        bedtime = self.bedtime(now)
+        balance = wallet.account()["balance"]
+
+        def room(place):
+            trip = self.spatial.route(here, place)
+            available = 720
+            reserve = 0
+            for deadline, destination in (
+                (engine.time(upcoming["start"]), upcoming["location"]) if upcoming else (None, ""),
+                (bedtime, home),
+            ):
+                if deadline:
+                    onward = self.spatial.route(place, destination or place)
+                    available = min(available, int((deadline - now).total_seconds() / 60) - onward["minutes"])
+                    reserve = max(reserve, sum(leg.get("fare", 0) for leg in onward["legs"]))
+            return available - trip["minutes"], balance - reserve - sum(leg.get("fare", 0) for leg in trip["legs"])
+
+        if stock["ready"] or stock["raw"]:
+            place = here if self.spatial.place(here)["id"] == "kitchen" else home
+            minutes, money = room(place)
+            if money >= 0 and minutes >= (10 if stock["ready"] else 20):
+                ready = bool(stock["ready"])
+                return ActivityChoice(kind="meal", location=place, minutes=min(minutes, 15 if ready else 25),
+                                      title="热好留餐，坐下来吃" if ready else "用现有食材做一份简餐，趁热吃完",
+                                      food="吃留餐" if ready else "现做现吃",
+                                      motivation="肚子饿了，先吃家里做好的饭" if ready else "肚子饿了，家里还有食材")
+        minutes, money = room(here)
+        if minutes < 10:
+            raise ValueError("预留出行时间后不足十分钟")
+        price = wallet.meal_price(money, breakfast=now.hour < 10)
+        if not price:
+            raise ValueError("眼下吃不上家里的饭，留好车费后不够买简餐")
+        return ActivityChoice(kind="meal", location=here, minutes=min(minutes, 20), food="外食", cost=price,
+                              title="就近买份简餐，坐下来吃", motivation="肚子饿了，先就近吃点现成的")
+
     async def choose_activity(self, now: datetime):
         engine, config = self.engine, self.config.life
         if not config.autonomous:
@@ -560,7 +609,8 @@ class Living:
             "day": now.date().isoformat(), "sleep": config.schedule_enabled and in_hours(now.hour, config.sleep_hour, config.wake_hour),
             "body": [state["hunger"] >= 65, state["energy"] <= 25, state["stress"] >= 70],
             "plans": [(p["id"], p["status"], p["start"], p["end"], len(p["changes"])) for p in engine.store.all("plan")],
-            "goals": engine.store.all("goal"), "interests": config.interests, "balance": wallet.account()["balance"], "spending_note": spending_note,
+            "goals": engine.store.all("goal"), "interests": config.interests, "pantry": pantry,
+            "balance": wallet.account()["balance"], "spending_note": spending_note,
             "continuations": [(r["id"], r["updated_at"]) for r in engine.store.all("activity_memory")],
             "weather": self.world.context(now)["weather"],
             "chat_arrangements": self.continuity.chat_arrangements(now),
@@ -719,9 +769,9 @@ class Living:
                 "参考前两天同一餐吃过什么。连续吃过同一道菜时，可以换做法、搭配或主食；有留餐、偏好或赶时间时照常吃。"
                 "外食按想吃的东西、店里供应什么、路程和下一项安排选地方；赶时间可以买现成的，有空可以坐下点餐。"
                 "临近饭点想想眼下怎么吃；下班或散步回家时，也可以为下一顿打算。冰箱见底时，看看沿路哪家店卖合适的食材、下一餐有没有时间下厨。"
-                "决定顺路买菜时可单独安排，标题写买什么，groceries填能做几餐，cost填总价。"
-                f"本次吃饭和备餐选项：{wallet.meal_options(pantry)}。"
-                "food只填选项里列出的中文类型，菜名写在title。外卖和买早餐属于外食。其他活动省略food，没买食材省略groceries。"
+                f"本次吃饭和备餐选项（只示范相关字段，份数和价格按实际估算）：{wallet.meal_options(pantry)}。"
+                "菜名和食材名写在title。仅做饭或吃饭时填food，照抄对应类型。仅买菜时填groceries，用正整数表示够吃几餐。"
+                "普通活动省略food和groceries。"
                 f"钱包有{wallet.account()['balance']}{wallet.currency_name}。{wallet.rent_note()} 每单位按人民币1元估价，已知标价优先。早餐5～12、简餐15～30、饮料3～15、少量食材10～30、日用品或手工材料10～50，按品类和数量估总价。买东西或外食时cost填实际花费，取快递或使用已有物品填0。房租由钱包按月支付，车费沿用路线。"
                 f"日常身份：{(self.engine.store.find('runtime', 'occupation') or {}).get('name', self.config.life.occupation or '未设定')}。"
                 "日常身份以这里的设定为准，课程和班次沿用日程。按学段、专业、职业和技能安排空闲时间；上课和课题研究用study，远程工作也可以在住处进行。"
@@ -735,7 +785,7 @@ class Living:
                 f"上次用餐结束：{last_meal}。过去两小时已读书 {reading_minutes} 分钟。到饭点可以安排做饭、用餐。"
                 f"人格：{json.dumps(personality, ensure_ascii=False)}；补充背景：{config.background}；"
                 f"兴趣：{config.interests}；状态：{json.dumps(state, ensure_ascii=False)}；"
-                "hunger 是饥饿程度，0表示不饿、100表示非常饿，数值越大越饿；达到65时这轮选择cook或meal，先解决用餐。"
+                "hunger 是饥饿程度，0表示不饿、100表示非常饿，数值越大越饿；达到65时先选meal或cook解决用餐。食材和留餐都用完时，也可以先买菜。"
                 f"聊天中确定的角色安排：{json.dumps(self.continuity.chat_arrangements(now), ensure_ascii=False)}；有效时段内按约定选择活动，blocked_kinds列出的类别留到该时段结束后。"
                 f"目标：{json.dumps(goals, ensure_ascii=False)}；最近经历：{json.dumps(brief(recent, 160, 8), ensure_ascii=False)}"
                 f"；持续影响与偏好：{json.dumps(influences, ensure_ascii=False)}"
@@ -758,12 +808,14 @@ class Living:
                 "按有效天气和路程安排空档，雨雪时可把散步改成室内爱好或等天晴，保留固定安排。"
             )
             def validate_activity(choice):
+                if choice.kind not in {"study", "work", "leisure", "rest", "cook", "meal", "social"}:
+                    raise ValueError("自主规划返回了未允许的活动类型")
                 choice.title = local_detail(choice.title)
                 choice.motivation = local_detail(choice.motivation)
                 if not choice.title:
                     raise ValueError("请换成角色自己能做的事，聊天收发与等回复交给真实聊天处理")
                 choice.food = wallet.food_action(choice)
-                if choice.food in {"吃留餐", "现做现吃", "做好留餐"}:
+                if choice.food in {"吃留餐", "现做现吃", "做好留餐", "备料"}:
                     home_places = {p["name"] for p in engine.store.all("place") if p["id"] in {"home", "bedroom", "kitchen"}}
                     if choice.place_query or (choice.location or state["location"]) not in home_places:
                         raise ValueError("冰箱在家里。用家里的食材或留餐请选择住处或厨房，在外就餐选外食或有依据的受招待。")
@@ -777,9 +829,10 @@ class Living:
                         choice.book_id = books[0]["id"]
                 if choice.book_id and (choice.kind not in {"study", "leisure"} or not any(b["id"] == choice.book_id for b in books)):
                     raise ValueError("阅读书架时选学习或休闲，并填写书架中的书籍 ID；其他活动将 book_id 留空")
-                buying_for_meal = choice.groceries and pantry["raw"] == pantry["ready"] == 0
-                if state["hunger"] >= 65 and choice.kind not in {"cook", "meal"} and not buying_for_meal:
-                    raise ValueError("当前饥饿程度已达到65，先安排下一餐。" + wallet.meal_options(wallet.pantry()))
+                if state["hunger"] >= 65 and choice.kind not in {"cook", "meal"}:
+                    stock = wallet.pantry()
+                    if not (choice.groceries and stock["raw"] == stock["ready"] == 0):
+                        raise ValueError("当前饥饿程度已达到65，先安排下一餐。" + wallet.meal_options(stock))
                 if choice.continuation_id:
                     offer = next((r for r in continuations if r["id"] == choice.continuation_id), {})
                     if offer.get("hourly_pay") and (choice.kind != "work" or choice.location != offer["location"] or choice.place_query):
@@ -799,9 +852,23 @@ class Living:
                     raise ValueError("可检索时在学习或休闲中查资料，书架阅读单独安排，其他活动research_query留空")
                 if choice.continuation_id and not any(r["id"] == choice.continuation_id for r in continuations):
                     raise ValueError("continuation_id 请选择本次可接续念头的 ID，新活动填空字符串")
-            choice = await generate(self.ctx, engine.store, self.config, "自主活动", prompt, ActivityChoice, validate_activity)
-            if choice.kind not in {"study", "work", "leisure", "rest", "cook", "meal", "social"}:
-                raise ValueError("自主规划返回了未允许的活动类型")
+
+            try:
+                choice = await generate(self.ctx, engine.store, self.config, "自主活动", prompt, ActivityChoice, validate_activity)
+            except ValueError as error:
+                if state["hunger"] < 65:
+                    raise
+                self.ctx.logger.warning("自主活动连续校验失败，检查能否先吃简餐：%s", error)
+                state = engine.state()
+                now = max(now, engine.time(state["updated_at"]))
+                if state["hunger"] < 65 or engine.current(now):
+                    return "规划期间生活状态已变化"
+                try:
+                    choice = self.simple_meal(now)
+                    validate_activity(choice)
+                except ValueError as reason:
+                    return f"暂缓用餐，{reason}"
+                source = "身体需要 · 简餐"
             title, kind, location, motivation = choice.title, choice.kind, choice.location, choice.motivation
             minutes = min(choice.minutes, free)
             if self.is_reading(choice.model_dump()):
@@ -827,16 +894,17 @@ class Living:
             if not found:
                 raise ValueError(f"本次活动尚未找到合适地点：{place_query}")
             location = found[0]["name"]
-        engine.advance(now)
+        # 规划和找地点期间，后台可能已推进生活。以实际剩余时间检查活动和通勤。
+        latest = engine.advance(now)
+        if latest["updated_at"] != state["updated_at"]:
+            now = engine.time(latest["updated_at"])
         if engine.current(now):
             return "规划期间已有活动开始"
         if continuation_id and engine.store.find("activity_memory", continuation_id) != continuation:
             return "规划期间接续的事有了变化，稍后重新安排"
-        state = engine.state()
+        state = latest
         # 地点已选定，按新的两段路线预留时间。旧的通勤会重算，不能再按原出发时刻截一次。
-        upcoming = min((p for p in engine.store.plans_in("scheduled", "active")
-                        if not p.get("activity_id") and not tool_plan(p) and engine.time(p["start"]) > now),
-                       key=lambda p: engine.time(p["start"]), default=None)
+        upcoming = self.next_commitment(now)
         free = int((engine.time(upcoming["start"]) - now).total_seconds() / 60) if upcoming else engine.free_minutes(now)
         route = self.spatial.route(state["location"], location) if location else {"minutes": 0, "legs": []}
         travel_minutes = route["minutes"]
@@ -871,7 +939,7 @@ class Living:
         if upcoming and upcoming["location"]:
             onward = self.spatial.route(location or state["location"], upcoming["location"])["minutes"]
             minutes = min(minutes, free - travel_minutes - onward)
-        if minutes < 1:
+        if minutes < 1 or kind in {"meal", "cook"} and minutes < 10:
             return "预留出行时间后，剩余空档不足"
         start = now + timedelta(minutes=travel_minutes)
         if book_id:
