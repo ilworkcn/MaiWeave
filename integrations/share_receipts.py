@@ -13,7 +13,7 @@ from ..life.scenes import topic_terms
 from .usage import generate, _once
 
 EARLY_REPLY_LIMIT = 8
-SHARE_STYLE = "按平时的口吻写一两句聊天原话。先点明在做什么，再讲在意的细节。只聊这件事，不催回复。"
+SHARE_STYLE = "按平时的口吻写一两句聊天原话。先点明当时做了什么，再讲在意的细节。只聊这件事，不催回复。"
 GREETING_STYLE = "只写此刻发给对方的一两句问候。按平时的口吻，只接一个话题，省去起居流程和状态汇报。"
 
 TASK = re.compile(r'^<plugin_proactive_task id="(proactive:ilworkcn\.maiweave:\d+)" plugin_id="ilworkcn\.maiweave">')
@@ -35,6 +35,22 @@ def planner_task(items):
         if text.startswith(("<message ", "<subagent_result", "<internal_")):
             break
     return ""
+
+
+def current_task_items(items, task):
+    """旧的主动指令只代表当时的意图，聊过什么以真实消息为准。"""
+    kept = []
+    for item in items:
+        if item.get("meta", {}).get("item_id") == "maiweave-life-context":
+            continue
+        parts = item.get("parts") or []
+        if item.get("item_type") == "UserMessageItem" and len(parts) == 1 and parts[0].get("type") == "text":
+            text = parts[0].get("text", "")
+            match = TASK.match(text)
+            if match and match[1] != task and text.endswith("</plugin_proactive_task>"):
+                continue
+        kept.append(item)
+    return kept
 
 
 def output_summary(items):
@@ -102,6 +118,20 @@ class ShareReceipts:
                            "内容": item["processed_plain_text"][:500], "时间": item["timestamp"]})
         return recent
 
+    @staticmethod
+    def interest(row):
+        """区分这次真实追问的方向，不把客套话、角色自己的推测写成人物偏好。"""
+        text = row.get("response_text") or ""
+        if re.search(r"不想|不用|别再|不感兴趣|没兴趣|先别|不需要|没听懂|没看懂", text):
+            return ""
+        if re.search(r"我选|我投|我更喜欢|要不试试|不如试试|我觉得.{1,10}(?:更好|更合适)", text):
+            return "参与选择"
+        if re.search(r"怎么(?:做|画|弄|挑|选|搭|想|织|折|拍|种|煮|调|处理)|为什么|具体讲|仔细讲|(?:说说|看看|想看)过程|后来呢", text):
+            return "追问过程"
+        if re.search(r"想看|给我看|发.{0,5}(?:照片|张图|给我看)|什么样|啥样|拍给我|看看成品", text):
+            return "想看样子"
+        return row.get("topic_interest", "")
+
     def share_feedback(self, session, now):
         """只用本聊天已送达的分享和追问，区分想看作品与自动配图。"""
         rows = [r for r in self.recent(session, now) if not r.get("notice")][:4]
@@ -114,9 +144,12 @@ class ShareReceipts:
         for row in rows:
             reply = row.get("response_text") or row.get("response") or row.get("observation") or "暂无"
             at = photos.get(row.get("experience_id"))
-            if at and self.time(row["sent_at"], now.tzinfo) <= self.time(at, now.tzinfo) <= now:
+            asked = at and self.time(row["sent_at"], now.tzinfo) <= self.time(at, now.tzinfo) <= now
+            if asked:
                 reply = "后来要过这件东西的图。" + reply
             item = {"内容": (row.get("sent_text") or row.get("topic", ""))[:110], "回应": reply[:60]}
+            if interest := self.interest(row) or ("想看样子" if asked else ""):
+                item["这次回应"] = interest
             if row.get("playful"):
                 item["打趣后接话"] = row.get("followup") in {"answered", "closed"} or bool(row.get("topic_echo"))
             feedback.append(item)
@@ -128,10 +161,10 @@ class ShareReceipts:
             "判断这次生活经历是否值得现在主动告诉对方，输出JSON。发送时send=true，candidate填候选序号（从1开始）；等待时send=false，省略candidate。reason用一句中文说明，最多300字。"
             "先想这件事哪里值得告诉眼前的人，对方听完能想到什么。优先对方问过的进展、具体趣事、选择或共鸣。"
             "普通、熟悉关系看共同兴趣和新发现；亲近的人也能分享小心思。亲密本身不足以选中一件事。"
-            "刚聊过烦心事，即使隔了一会儿，无关小事也可留到以后；对方说过想看作品，做好了就值得告诉对方。区分近期互动、推测和稳定兴趣。"
+            "刚聊过烦心事，给对方留点空间。想看样子只说明对那件成品有兴趣；问做法再接过程，参与选择再告诉对方结果。"
             "群聊按本群话题判断。有效亲密度沿用插件关系计算，0普通、1熟悉、2亲近、3亲密；本聊天互动描述当前聊天的积累。"
             "关系手动设置作为用户偏好，原生画像提供人物资料。"
-            "例行收工、换个物品重复近况、只有好笑却讲不出笑点时选等待。追问细节是兴趣线索，没听懂要补背景，简单夸奖只算接话。"
+            "例行收工、说过的体会或说不清的笑点选等待。没听懂要补背景，简单夸奖只算接话。"
             "实际分享和标成自己的话都出自你，不能算对方回应过或感兴趣。同一件事换种形式讲也算重复，除非有了值得说的新变化。同类话题多次没接上时换个话题。一次未回可以等，连续多次未回留些空间。reason说明对这个人的发送或等待缘由。"
             f"当前时间={now.isoformat()}。"
         )
@@ -141,7 +174,9 @@ class ShareReceipts:
                      "输出JSON，send表示是否开口，candidate填1，reason简述缘由。"
                      f"当前时间={now.isoformat()}。")
         elif config.diary.chat_images_enabled and config.diary.image_service_enabled:
-            guide += "image 为是否配图。对方曾追问同类作品的样子，且这次有成品时优先考虑配图。问候、提醒和抽象感受为false。"
+            guide += "image表示是否配图。对方想看的那件作品有成品时优先配图，问候、提醒和抽象感受为false。"
+        else:
+            guide += "这次只能发文字。若唯一理由是对方以前想看图，选等待。"
         state = self.engine.state()
         sent = self.share_feedback(session, now)
         missed = len(sent) >= 2 and all(item.get("打趣后接话") is False for item in sent[:2])
@@ -227,7 +262,7 @@ class ShareReceipts:
             if thread and (thread.get("plan_id") or thread.get("care_user")) and can_report and not can_report(thread):
                 row.update(outcome="稍后再聊", delivery="日程或聊天已有更新，重新核对约定")
                 return
-            if row.get("personal") and not can_report():
+            if can_report and (row.get("personal") or not row.get("notice")) and not can_report():
                 row.update(outcome="稍后再聊", delivery="对方的近况或聊天有了变化")
                 return
             if not Wallet(self.store).current_notice(row, now):
@@ -418,9 +453,9 @@ class ShareReceipts:
         at = datetime.fromisoformat(value)
         return at.replace(tzinfo=zone) if at.tzinfo is None else at.astimezone(zone)
 
-    def recent(self, session, now):
+    def recent(self, session, now, window=SHARE_CONTEXT_WINDOW):
         return sorted((r for r in self.store.session_receipts(session) if r.get("mode") != "群聊接话" and r.get("sent_at")
-                       and timedelta() <= now - self.time(r["sent_at"], now.tzinfo) < SHARE_CONTEXT_WINDOW),
+                       and timedelta() <= now - self.time(r["sent_at"], now.tzinfo) < window),
                       key=lambda r: self.time(r["sent_at"], now.tzinfo), reverse=True)
 
     def context(self, session, now):
@@ -465,7 +500,7 @@ class ShareReceipts:
         if timedelta(hours=3) <= now - last < SHARE_CONTEXT_WINDOW:
             return "问近况", last.isoformat(), (
                 f"上次聊天已经过去{(now - last) // timedelta(hours=1)}小时了，你想知道对方过得怎么样。"
-                "可以问问之前惦记的事后来怎么样了。已经做完的事可以问感受，只问一件事。")
+                "只问对方的近况，可以接着对方提过的事问一句。自己的打算留到办完再讲。")
 
     def waiting_mood(self, session, now):
         """累计适合聊天的检查间隔，一次分享至多记一次落空。"""
@@ -524,11 +559,13 @@ class ShareReceipts:
     @staticmethod
     def note_echo(row, text):
         """随手分享里被对方复述的词句只用于话题轮换。"""
-        if row.get("expectation") != "随手分享" or row.get("topic_echo") or SHARE_ACKNOWLEDGEMENT.fullmatch(text):
+        if row.get("expectation") != "随手分享" or SHARE_ACKNOWLEDGEMENT.fullmatch(text):
             return
         original = (row.get("sent_text") or "") + " " + row.get("topic", "")
         if any(part in original for part in topic_terms(text)):
             row["topic_echo"] = True
+            if interest := ShareReceipts.interest({"response_text": text}):
+                row["topic_interest"] = interest
 
     def receive(self, session, user, text, now):
         text = text.strip()

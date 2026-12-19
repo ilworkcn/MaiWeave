@@ -26,7 +26,7 @@ from .core.store import Store
 from .integrations.chat_context import ChatContext, discovered_tools, farewell_intent, without_sleep_tail
 from .integrations.chat_schedule import ChatSchedule
 from .core.retention import Retention
-from .integrations.share_receipts import GREETING_STYLE, SHARE_STYLE, planner_task, output_summary, short_reply
+from .integrations.share_receipts import GREETING_STYLE, SHARE_STYLE, current_task_items, planner_task, output_summary, short_reply
 from .integrations.world import World
 from .life.spatial import Spatial
 from .life.rhythm import Rhythm
@@ -541,6 +541,7 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
                 kwargs["tool_definitions"] = discovered_tools(kwargs["items"], kwargs["tool_definitions"], self.searchable_tools)
             kwargs["tool_definitions"] = self.life_images.tool_definitions(kwargs["tool_definitions"], session, kwargs["items"], turn)
         task = planner_task(kwargs["items"])
+        kwargs["items"] = current_task_items(kwargs["items"], task)
         if task:
             self.chat_context.proactive_turns.add(session)
         else:
@@ -552,7 +553,9 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
                                           if t.get("function", {}).get("name") != "maiweave_show_life"]
         self.living.receipts.turn[session] = task
         receipt = self.store.find("share_receipt", task) if task else None
-        if receipt and (receipt.get("photo_intro") or receipt.get("personal") or receipt.get("greeting_hint")):
+        # 日常分享的任务里已有选定的经历，重复附上其他近况会让 Planner 换题。
+        if receipt and (receipt.get("photo_intro") or receipt.get("personal") or receipt.get("greeting_hint")
+                        or (receipt.get("experience_id") and receipt.get("notice") is False)):
             kwargs["tool_definitions"] = [t for t in kwargs.get("tool_definitions", [])
                                           if t.get("function", {}).get("name") in {"reply", "stop", "wait"}]
             return {"action": "continue", "modified_kwargs": kwargs}
@@ -601,7 +604,6 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
                                           if tool.get("function", {}).get("name") in {"wait", "stop"}]
             kwargs["items"].append({"item_type": "UserMessageItem", "parts": [{"type": "text", "text": "这次主动联系的事情已有更新，本轮请静默结束。"}]})
             return {"action": "continue", "modified_kwargs": kwargs}
-        kwargs["items"] = [i for i in kwargs["items"] if i.get("meta", {}).get("item_id") != "maiweave-life-context"]
         latest = next((i for i in reversed(kwargs["items"]) if i["item_type"] == "UserMessageItem"), {})
         text = "".join(p["text"] for p in latest.get("parts", []) if p.get("type") == "text")
         # MaiBot 会在请求末尾追加提醒，话题采用接收事件中的用户消息。

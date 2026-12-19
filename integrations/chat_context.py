@@ -6,7 +6,7 @@ from collections import deque
 from copy import deepcopy
 from datetime import timedelta
 from ..core.engine import work_now
-from ..life.scenes import local_detail, usable_experience
+from ..life.scenes import local_detail, story_age, usable_experience
 from ..core.models import SHARE_ACKNOWLEDGEMENT
 
 
@@ -179,16 +179,21 @@ class ChatContext:
         mode = {1: "精简", 2: "均衡", 3: "丰富"}[cfg.group_mode if group else cfg.private_mode]
         reply = stage == "回复"
         greeting = sharing = ""
+        checking_in = False
         if reply and chatting and session in self.proactive_turns:
             # Planner 已清除本轮任务号。沿用本聊天正在发送的分享，别让别的近况盖过选题。
             receipt = next((r for r in p.store.pending_receipts() if r["session"] == session
                             and r["outcome"] == "MaiBot 已受理" and "reply" in r.get("calls", {}).values()), {})
             greeting = receipt.get("greeting_hint", "")
+            checking_in = receipt.get("personal") == "问近况"
+            if checking_in:
+                greeting = "这次只问对方的近况。以前提过的打算别说成已经办到了。"
             if not receipt.get("notice") and receipt.get("experience_id"):
                 event = p.store.find("experience", receipt["experience_id"])
                 if event and p.engine.visible(event, session) and usable_experience(event):
                     point = event.get("share_point")
-                    sharing = event["summary"][:80]
+                    elapsed = story_age(now, p.engine.time(event["occurred_at"]))
+                    sharing = f"{elapsed}。{event['summary'][:80]}"
                     if point and point != event["summary"]:
                         sharing += "。在意的是：" + point
             if greeting or sharing:
@@ -256,7 +261,13 @@ class ChatContext:
             if state["stress"] >= 65 or mood < -15:
                 snapshot["感受"] = "心里还压着事，可以自然流露一点。对方也有烦恼时先听对方说。"
             snapshot.pop("sleep_policy")
-            snapshot["current"] = select_fields(snapshot["current"], ("title", "summary", "location", "end"))
+            if sharing or checking_in:
+                # 已经做完的事发生在当时的地点，不能把下一件活动拼进来。
+                snapshot.pop("current")
+                snapshot["state"].pop("location")
+                work = ""
+            else:
+                snapshot["current"] = select_fields(snapshot["current"], ("title", "summary", "location", "end"))
             if farewell and farewell["farewell_session"] == session:
                 snapshot["道别"] = "对方在跟你道晚安，按平时的口吻回应。"
             elif awake:
@@ -298,12 +309,12 @@ class ChatContext:
                 candidates.append((0 if key == "pending_changes" else 1 if key == "bookshelf" and book_id else 2 if relevant else 3, key, value))
         add("问候", greeting, True)
         if sharing:
-            add("本次主动分享", f"先说在做什么，再讲在意的细节。只聊这件事，不催回复。{sharing}", True)
+            add("本次主动分享", f"先说当时做了什么，再讲在意的细节。只聊这件事，不催回复。{sharing}", True)
         private = self.kinds.get(session) == "private"
         identity = p.config.life.occupation.strip() or (store.find("runtime", "occupation") or {}).get("name")
         if identity and identity != "未设定":
             add("日常身份", identity, current.get("kind") in {"study", "work"})
-        recent_life = [] if short_ack or sharing else [e for e in store.recent_life(session) if usable_experience(e)]
+        recent_life = [] if short_ack or sharing or checking_in else [e for e in store.recent_life(session) if usable_experience(e)]
         if not working:
             recent_work = next((e for e in recent_life[:8]
                                 if "手头工作" in e["details"] and

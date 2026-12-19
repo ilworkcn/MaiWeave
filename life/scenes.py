@@ -82,6 +82,85 @@ def topic_terms(*parts):
     return {part for text in parts if text for part in re.findall(r"(?=([一-鿿]{4}))", text[:600])}
 
 
+def story_age(now, occurred):
+    minutes = max(0, int((now - occurred).total_seconds() / 60))
+    return f"{minutes}分钟前" if minutes < 60 else f"约{minutes // 60}小时前，按回忆说，别说刚刚"
+
+
+def story_words(*parts):
+    """用几个分散的细节认回同一话题，忽略常见指代和连接词。"""
+    return {word for part in parts if part for word in re.findall(r"(?=([一-鿿]{2}))", part[:400])
+            if not re.search(r"[你她我的了在着个这是一那给有不]", word)}
+
+
+def same_stories(event, subject, history):
+    """先找作品名或具体细节，再沿已说过的共同题名找前情。只看本聊天已送达的内容。"""
+    parts = subject, event.get("summary"), event.get("share_point")
+    topics = topic_terms(*parts)
+    core = story_words(*parts)
+    words = core | story_words(event.get("next_action"))
+    # 一件事可能同时提到几件旧事。只沿最相近的一条找共同题名，不能把几条无关的分享相加。
+    best = max(history, key=lambda h: (len(topics & h[1]), len(core & h[2]), len(words & h[2])), default=None)
+    if not best:
+        return []
+    row, names, details = best
+    # 经过里可能只是顺带提到旧作，这次想讲的事也得和前情沾边。
+    focus = story_words(subject, event.get("share_point") or event.get("summary"))
+    if not focus & details:
+        return []
+    # 共同口头禅不能把两件作品连起来。短片段还要在作品名或原经历中有依据。
+    anchor = row.get("share_subject") or row.get("topic") or ""
+    if not topics & names:
+        common = core & details
+        if anchor and not common & story_words(anchor):
+            return []
+        if len(common) < 2 or len(words & details) < 3:
+            # 短题名还要有另一个独立细节，两次原话也要能对上这段题名。
+            short = story_words(subject) & details if subject and len(subject) <= 4 else set()
+            if not any(set(key).isdisjoint(word) for key in short for word in common):
+                return []
+            names = {term for term in names if any(key in term for key in short)}
+    return [r for r, terms, _ in history if r is row or any(
+        name in topics or name in anchor or name in (r.get("share_subject") or r.get("topic") or "")
+        for name in terms & names)]
+
+
+def lookup_target(action, subject="", query=""):
+    """辨认行前查证的对象。去参观、做作品和实际办理预约仍是独立的事。"""
+    if not action or re.search(r"去看展|进馆参观|入馆参观|买票|订票|购票|提交预约|办理预约", action):
+        return ""
+    query, subject = query or "", subject or ""
+    if not query and not re.search(r"查|核实|核对|确认|问|咨询|打电话|拨|搜|了解|检索|看[看一]", action):
+        return ""
+    if not re.search(r"开放|开不开|开门|开馆|闭馆|营业|入馆|入园|入场|预约|门票|余票|余位|票价|时刻表", action + subject + query):
+        return ""
+    for text in (query, subject, action):
+        text = re.sub(r"市(?=博物馆|图书馆|美术馆|科技馆|展览馆|体育馆|文化馆)", "", text)
+        for part in re.split(r"查|确认|核对|核实|问|了解|看看|搜索|一下|[，。、“”「」《》\s]", text):
+            name = re.match(r"([\w·]{2,18}?(?:馆|公园|中心|剧院|景区|展厅|广场|店|车站|书城|校区))", part)
+            if name:
+                return name[1]
+    return ""
+
+
+def recent_checks(completed, now, parse_time):
+    """一次查证当天先放下。三天内已查过两次，等有其他进展再考虑。"""
+    seen, postponed = set(), set()
+    for plan in completed:
+        if (not plan.get("autonomous") or plan.get("session_id") or plan.get("goal_id") or plan.get("routine_id")
+                or plan["kind"] not in {"leisure", "study"} or not plan.get("elapsed_seconds")):
+            continue
+        at = parse_time(plan["end"])
+        if not timedelta() <= now - at < timedelta(days=3):
+            continue
+        key = lookup_target(plan["title"], plan.get("subject"), plan.get("research_query"))
+        if key:
+            if key in seen or at.date() == now.date():
+                postponed.add(key)
+            seen.add(key)
+    return postponed
+
+
 def planning_preferences(preferences, completed, now, parse_time, continuations=()):
     """同名偏好按原样本合并。近期重复只影响这次选择，不动长期记录。"""
     totals = {}
@@ -92,7 +171,7 @@ def planning_preferences(preferences, completed, now, parse_time, continuations=
         totals[name] = (score + row["score"] * samples, count + samples)
 
     unfinished = {r["experience_id"] for r in continuations if r.get("experience_id") and not r.get("completed")}
-    loads, subjects = {}, []
+    loads, subjects, last_day = {}, [], {}
     window = timedelta(days=3)
     for plan in completed:  # 已按结束时间倒序
         age = now - parse_time(plan["end"])
@@ -112,6 +191,8 @@ def planning_preferences(preferences, completed, now, parse_time, continuations=
         if not subject:
             continue
         # 无题名时只比对完整标题，免得“在住处窗边”等地点或动作被误认成同一作品。
+        if label and plan.get("subject") and age < timedelta(days=1):
+            last_day[label] = last_day.get(label, 0) + 1
         terms = topic_terms(plan.get("subject"))
         item = next((s for s in subjects if s["name"] == subject or s["terms"] & terms), None)
         if item is None:
@@ -124,9 +205,10 @@ def planning_preferences(preferences, completed, now, parse_time, continuations=
     for name, (total, count) in totals.items():
         score = total / count
         if score > 0:
-            score /= 1 + min(loads.get(name, 0), 4) / 4
+            score /= 1 + loads.get(name, 0) / 2
         scores.append({"activity": name, "score": round(score, 2)})
     repeats = sorted((s for s in subjects if s["count"] > 1),
                      key=lambda s: (s["near"], s["count"]), reverse=True)
-    recent = "、".join(f"{s['name'][:20]}（{s['count']}次，相近时段{s['near']}次）" for s in repeats[:3])
-    return sorted(scores, key=lambda r: abs(r["score"]), reverse=True)[:8], recent
+    recent = [f"{s['name'][:20]}（{s['count']}次，相近时段{s['near']}次）" for s in repeats[:3]]
+    recent.extend(f"{label[:16]}（近24小时{n}次）" for label, n in last_day.items() if n >= 2)
+    return sorted(scores, key=lambda r: abs(r["score"]), reverse=True)[:8], "、".join(recent[:6])

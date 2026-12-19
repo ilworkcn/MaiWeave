@@ -21,13 +21,15 @@ def bounded(value: float, low: float = 0, high: float = 100) -> float:
 
 
 def work_now(plan, now):
+    meal = plan.get("shift_meal")
+    eaten = f"班中{meal['end'][11:16]}已用餐（{meal['title']}）。" if meal else ""
     scene = plan.get("shift_scene")
     if not scene:
-        return ""
+        return eaten
     if scene["done"]:
         note = f"{scene['task'].rstrip('。')}。{scene['resolution']}"
-        return note + (" 下次接着做：" + scene["next_shift"] if scene.get("next_shift") else "")
-    note = f"{scene['task'].rstrip('。')}。{scene['detail']}"
+        return eaten + note + (" 下次接着做：" + scene["next_shift"] if scene.get("next_shift") else "")
+    note = eaten + f"{scene['task'].rstrip('。')}。{scene['detail']}"
     if scene["situation"] == "受委屈":
         note += "心里有点委屈。"
     if scene["deadline"]:
@@ -502,6 +504,31 @@ class LifeEngine:
         if plan["kind"] == "meal":
             state["hunger"] = bounded(state["hunger"] - 55)
 
+    def upcoming_shifts(self, now):
+        """自主安排和留餐回顾都参照已排的班次或课，避免沿用上一次的上班时间。"""
+        horizon = now + timedelta(hours=36)
+        return sorted((p for p in self.store.plans_in("scheduled")
+                       if self.visible(p, "") and (p["kind"] == "work" or p["kind"] == "study" and p.get("routine_id"))
+                       and now < self.time(p["start"]) <= horizon), key=lambda p: self.time(p["start"]))
+
+    def long_shift(self, plan):
+        return (plan["kind"] == "work" and bool(plan.get("routine_id")) and plan["simulation"]
+                and not plan["participants"] and not plan["session_id"]
+                and self.time(plan["end"]) - self.time(plan["start"]) >= timedelta(hours=6))
+
+    def _eat_on_shift(self, plan, state, at, plans):
+        if plan.get("shift_meal") or state["hunger"] < 5 * self.AWAKE_HUNGER:
+            return
+        # 只动可用余额。尚未入账的班费可能要还债，先留足接下来一天已排的车费。
+        reserved = sum(leg.get("fare", 0) for p in plans if p["status"] == "scheduled" and p.get("route")
+                       and at <= self.time(p["start"]) < at + timedelta(days=1) for leg in p["route"]["legs"])
+        meal = self.wallet.shift_meal(plan, at, reserved + self.wallet.committed_cost(plans))
+        if meal:
+            self._completion_effect(state, meal)
+            plan["shift_meal"] = meal
+            reason = meal["title"] + (f" · {meal['cost']}{self.wallet.currency_name}" if meal["cost"] else "")
+            plan["changes"].append({"at": meal["end"], "action": "班中用餐", "reason": reason})
+
     def advance(self, now: datetime, *, sleep_windows=()) -> dict:
         """按已有日程结算活动，并更新空闲时段的身体状态。"""
         state = self.state()
@@ -520,11 +547,22 @@ class LifeEngine:
             sleep_changes[start] = True
             sleep_changes[end] = False
         boundaries.update(sleep_changes)
+        breaks = set()
         for p in plans:
             for key in ("start", "end"):
                 t = self.time(p[key])
                 if cursor < t < now:
                     boundaries.add(t)
+            if not p.get("shift_meal") and self.long_shift(p):
+                start, end = self.time(p["start"]), self.time(p["end"])
+                if start < now and cursor < end:
+                    # 轮休属于原班次，在线和离线推进都在相同的半小时节点看是否饿了。
+                    at = start + timedelta(hours=1)
+                    while at <= min(end - timedelta(hours=1), now):
+                        if at > cursor:
+                            boundaries.add(at)
+                            breaks.add((p["id"], at))
+                        at += timedelta(minutes=30)
             scene = p.get("shift_scene")
             if scene and not scene["done"]:
                 finish = max(cursor, self.time(p["start"])) + timedelta(seconds=scene["finish_elapsed"] - p["elapsed_seconds"])
@@ -593,7 +631,8 @@ class LifeEngine:
                         state["energy"] = bounded(state["energy"] - effort * active_hours)
                         if scene["load"] in {"高度专注", "密集沟通"}:
                             state["stress"] = bounded(state["stress"] + active_hours)
-                        if seconds >= remaining:
+                        # 跨午夜或轮休拆段后，按日程时间精度比较，避免浮点尾差拖到下一轮。
+                        if right - left >= timedelta(seconds=remaining):
                             scene["done"] = True
                             scene["finished_at"] = right.isoformat()
                             mood, relief = {"有成就感": (3, 1), "有人搭手": (2, 3)}.get(scene.get("payoff"), (0, 0))
@@ -610,6 +649,8 @@ class LifeEngine:
                             part = stop
                     current["last_active_at"] = right.isoformat()
                     current["elapsed_seconds"] += seconds
+                    if (current["id"], right) in breaks:
+                        self._eat_on_shift(current, state, right, plans)
                     if current.get("route"):
                         position = travel_position(current)
                         state["location"] = position["location"]
@@ -674,6 +715,8 @@ class LifeEngine:
                   "memory_id": "", "memory_revision": 0}
         if plan.get("book_id"):
             record["summary"] = f"结束{plan['title']}的阅读时段，正文笔记正在整理"
+        if meal := plan.get("shift_meal"):
+            record["details"]["班中用餐"] = f"{meal['end'][11:16]} {meal['title']}"
         scene = plan.get("shift_scene")
         if scene:
             record["details"].update(手头工作=scene["task"], 班内情况=scene["detail"])

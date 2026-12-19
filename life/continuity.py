@@ -7,7 +7,7 @@ import re
 from datetime import timedelta
 from difflib import SequenceMatcher
 
-from .scenes import CHAT_BOUNDARY, imagined_contact, local_detail, usable_experience
+from .scenes import CHAT_BOUNDARY, imagined_contact, local_detail, lookup_target, recent_checks, usable_experience
 from ..core.engine import uid
 from ..core.models import ActivityAssessment, ActivityOutcome, GoalOutline, ShiftScene, SCORE_GUIDE, photo_topic
 from ..integrations.usage import generate
@@ -47,9 +47,16 @@ class Continuity:
                 hours = 12 if row.get("kind") in {"meal", "rest"} else 48
                 if now - self.engine.time(row["updated_at"]) > timedelta(hours=hours):
                     continue
+            action = row.get("next_action", "")
+            if (action and not row.get("session_id") and not row.get("hourly_pay")
+                    and row.get("kind") in {"leisure", "study"} and row.get("updated_at")
+                    and (row.get("next_date") or row["updated_at"][:10]) < now.date().isoformat()
+                    and (row.get("next_date") or re.search(r"今天|今早|当日|今晚", action))
+                    and lookup_target(action, row.get("subject"))):
+                continue
             yield row
 
-    def open_continuations(self, now, session=None):
+    def open_continuations(self, now, session=None, *, postponed=None):
         engine = self.engine
         memories = [r for r in self.memories(now, session) if r.get("next_action")
                     and r.get("kind") in {"study", "work", "leisure", "rest", "cook", "meal", "social"}
@@ -68,7 +75,19 @@ class Continuity:
                 if (memory and memory.get("experience_id") != plan.get("experience_id")
                         and engine.time(memory["updated_at"]) <= engine.time(plan["end"])):
                     used.add((memory["id"], memory.get("experience_id")))
-        remaining = [r for r in memories if r["id"] not in arranged and (r["id"], r.get("experience_id")) not in used]
+        remaining, checks = [], set()
+        for row in sorted(memories, key=lambda r: r["updated_at"], reverse=True):
+            if row["id"] in arranged or (row["id"], row.get("experience_id")) in used:
+                continue
+            if not row.get("session_id") and not row.get("hourly_pay") and row["kind"] in {"leisure", "study"}:
+                target = lookup_target(row["next_action"], row.get("subject"))
+                if target:
+                    if postponed is None:
+                        postponed = recent_checks(engine.store.plans_in("completed"), now, engine.time)
+                    if target in checks or target in postponed:
+                        continue
+                    checks.add(target)
+            remaining.append(row)
         # 有实际进度或日期的事优先占用有限名额，避免被刚做完的零碎小事挤掉。
         return sorted(remaining, key=lambda row: (
             bool(not row.get("completed") or row.get("next_date") or row.get("hourly_pay")),
@@ -292,7 +311,7 @@ class Continuity:
         related = [select_fields(r, ("activity", "subject", "next_action")) for r in sorted(memories, key=lambda r: r.get("updated_at", ""))
                    if r.get("kind") == plan["kind"] and r["id"] != plan.get("continuation_id") and not plan.get("shift_scene")][-4:]
         prompt = (
-            "整理角色这次活动的结果，输出 JSON 对象。activity 按本次主要动作归类，只收拾画具、书本都归整理收纳；"
+            "整理角色这次活动的结果，输出 JSON 对象。activity 按本次主要动作归类，画画归绘画、折纸归手工，只收拾画具、书本都归整理收纳；"
             "subject 填具体作品或对象名称，缺少名称时填空字符串。同义活动沿用已有类别，每部作品保留各自的名称。"
             f"已有类别：{json.dumps(meanings, ensure_ascii=False)}；活动：{json.dumps(plan_context, ensure_ascii=False)}；"
             f"现有经历：{json.dumps(select_fields(event, event_fields), ensure_ascii=False)}；目标：{json.dumps(goal_context, ensure_ascii=False)}；"
@@ -330,9 +349,10 @@ class Continuity:
                 "吃完饭、休息、洗漱、听歌等小事顺利结束，completed填true，next_action留空。"
                 "next_action只在这次经历留下具体想法或实际未完事项时填写，顺利收尾时填空字符串。"
                 "接续已有事项时写清这次做成了什么；原来惦记的事办完就收尾，新的想法依据这次经历。"
+                "查证同一个问题仍无新依据时，把没查到的事记在结果里，next_action留空。真正动手做、实际要去的安排和作品进度照常保留。"
                 "如果前次completed为true且本次也已办完，next_action留空。只有这次结果带来了另一件具体事情时才填new_followup，例如买到种子后准备播种。重复确认已经办完的事情就此收尾。"
                 "实际推进同一作品时沿用subject。收纳、拍照、采购按这次做的事单独归类，别算成又创作了一次。"
-                "返回activity、subject、summary、details（中文键和值的对象，包含过程、结果、进度）、"
+                "返回activity、subject、summary（一句）、details（中文键和值的对象，过程、结果、进度各写一句）、"
                 "enjoyment（喜爱程度）、mood（心情变化）、stress（压力变化）都填-5到5的数字，没变化填0。"
                 "日常洗漱、收拾和普通休闲已经按时长结算，只有这次具体发生的事带来额外感受时才改变心情和压力。"
                 "next_action（留下一件具体想尝试的事或尚未想明白的问题，顺其自然时可留空）、"
@@ -344,6 +364,12 @@ class Continuity:
                        "关联阶段目标时，依据现有结果返回goal_units（有实质进展为1，没有或未知为0）和next_action（依据现有记录提出下一步）。")
         if plan.get("research_query") and not research:
             prompt += "这次没能查到资料。只写想弄清什么、尝试的过程和感受，别写读过、比较过或掌握了资料。查证留给以后，completed填false。"
+        if enrich and plan.get("food") == "做好留餐":
+            shifts = self.engine.upcoming_shifts(self.engine.time(plan["end"]))
+            times = [f"{self.engine.time(s['start']):%m-%d %H:%M}–{self.engine.time(s['end']):%H:%M} {s['title']}"
+                     for s in shifts[:4]]
+            prompt += (f"接下来已排的班次或课：{'、'.join(times) or '暂无'}。按本次备餐的实际用途写留餐，"
+                       "别沿用昨天的班次，也别把上班前吃改成带去上班吃。")
         if enrich and plan["kind"] == "cook" and not plan.get("food"):
             prompt += "meal_ready 填这次是否已经做好留给自己吃的一餐。切洗备料、尚未做完或做给别人吃时填 false。"
         if enrich and plan.get("routine_id") and plan.get("shift_scene"):
@@ -363,6 +389,11 @@ class Continuity:
                 if following.strip() == continuation["next_action"].strip():
                     following = ""
                 result = result.model_copy(update={"next_action": following.strip()})
+            if (enrich and continuation and plan["autonomous"] and not plan["session_id"]
+                    and not plan.get("goal_id") and not result.hourly_pay and plan["kind"] in {"study", "leisure"}):
+                target = lookup_target(continuation["next_action"], continuation["subject"])
+                if target and target == lookup_target(result.next_action, result.subject or continuation["subject"]):
+                    result = result.model_copy(update={"next_action": "", "next_date": None})
             if enrich:
                 # 只处理模型新拟的生活细节，不修改真实收发和用户确认的经历。
                 result.activity = local_detail(result.activity) or plan["kind"]
