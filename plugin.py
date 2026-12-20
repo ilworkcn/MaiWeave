@@ -1014,59 +1014,71 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
     @HookHandler("chat.receive.after_process", name="maiweave_status")
     async def management_message(self, message: dict, **kwargs):
         session = message["session_id"]
-        if not self.life_images.progress_question(session, message.get("processed_plain_text") or ""):
+        info = message.get("message_info", {})
+        user = info.get("user_info", {}).get("user_id", "")
+        text = (message.get("processed_plain_text") or "").strip()
+        private = not info.get("group_info")
+        order = None
+        if private and self.config.life.enabled and not text.startswith("/"):
+            # 图片识别可能晚于下一句文字。按宿主收信时间排序，不让旧表情覆盖眼前的追问。
+            if message.get("received_at"):
+                with suppress(ValueError, OverflowError, OSError, TypeError):
+                    order = datetime.fromisoformat(message["received_at"]).timestamp()
+            if order is None and message.get("timestamp"):
+                with suppress(ValueError, TypeError):
+                    order = float(message["timestamp"])
+            latest = self.living.receipts.incoming.get((session, user), {})
+            if (order is not None and order < latest.get("order", order)
+                    and (message.get("is_emoji") or message.get("is_picture"))):
+                quiet = self.config.life.sleep_skip_private_planner and self.living.quiet_sleep(self.now(), session)
+                return {"action": "abort" if quiet else "continue"}
+        if not self.life_images.progress_question(session, text):
             self.life_images.private_requests.pop(session, None)
         note = self.life_images.turn_notes.get(session)
         if note and note[3] == "发送":
             self.life_images.turn_notes.pop(session)
-        self.chat_context.kinds[message["session_id"]] = "group" if message.get("message_info", {}).get("group_info") else "private"
-        self.chat_context.speakers[message["session_id"]] = message.get("message_info", {}).get("user_info", {}).get("user_id", "")
-        if not re.fullmatch(r"/(?:maiweave|织生活)(?:\s+状态)?", (message.get("processed_plain_text") or "").strip()):
-            incoming = (message.get("processed_plain_text") or "").strip()
-            if incoming and not incoming.startswith("/") and self.chat_context.kinds[message["session_id"]] == "private":
-                self.living.greetings.received(message["session_id"], incoming, self.now())
-            await self.identify_person(message["session_id"], message.get("message_info", {}).get("user_info", {}).get("user_id", ""), message.get("platform", ""))
-            self.chat_context.wake_candidates.pop(message["session_id"], None)
-            handled_wake = self.living.wake_for_message(message.get("processed_plain_text") or "", message["session_id"], self.now(),
-                                         message.get("message_info", {}).get("user_info", {}).get("user_id", ""))
-            text = (message.get("processed_plain_text") or "").strip()
-            session = message["session_id"]
-            skip_private = self.chat_context.kinds[session] == "private" and self.config.life.sleep_skip_private_planner and not text.startswith("/")
+        self.chat_context.kinds[session] = "private" if private else "group"
+        self.chat_context.speakers[session] = user
+        if not re.fullmatch(r"/(?:maiweave|织生活)(?:\s+状态)?", text):
+            if text and not text.startswith("/") and private:
+                self.living.greetings.received(session, text, self.now())
+            await self.identify_person(session, user, message.get("platform", ""))
+            self.chat_context.wake_candidates.pop(session, None)
+            handled_wake = self.living.wake_for_message(text, session, self.now(), user)
+            skip_private = private and self.config.life.sleep_skip_private_planner and not text.startswith("/")
             if skip_private and text and not handled_wake and self.living.quiet_sleep(self.now(), session):
-                self.living.wake_for_private_turn(session, self.now(), self.chat_context.speakers[session])
-            if (self.chat_context.kinds[session] == "group" and self.config.life.sleep_skip_group_planner
+                self.living.wake_for_private_turn(session, self.now(), user)
+            if (not private and self.config.life.sleep_skip_group_planner
                     and not text.startswith("/") and self.living.quiet_sleep(self.now(), session)):
                 return {"action": "abort"}
             if self.config.life.enabled:
-                if not (message.get("processed_plain_text") or "").strip().startswith("/"):
-                    self.chat_schedule.mark(message["session_id"], self.now(), self.chat_context.speakers[message["session_id"]])
+                if not text.startswith("/"):
+                    self.chat_schedule.mark(session, self.now(), user)
                 observed_at = self.now()
-                user = self.chat_context.speakers[session]
-                if (self.chat_context.kinds[session] == "private" and not text.startswith("/")
+                if (private and not text.startswith("/")
                         and (says_goodnight(text) or re.search(r"我(?:先|要|准备|去)?睡了|准备睡觉|困了.{0,6}睡|明天见", text))):
                     self.chat_context.pending_goodnight[session] = observed_at
-                if self.chat_context.kinds[session] == "private" and text and not text.startswith("/"):
+                if private and text and not text.startswith("/"):
                     receipt_id = message.get("message_id") or message.get("timestamp") or message.get("received_at")
                     gift = self.engine.wallet.pocket_money(session, user, text, receipt_id, observed_at)
                     if gift:
                         self.spatial.reconcile(observed_at)
                     received = await self.living.receipts.receive_private(session, user, text, observed_at,
-                        self.config.proactive.enabled and not self.living.quiet_sleep(observed_at, session))
+                        self.config.proactive.enabled and not self.living.quiet_sleep(observed_at, session), order=order)
                     if gift:
                         received["gift"] = gift
                     elif receipt_id:
                         received["transfer_id"] = str(receipt_id)
                 else:
                     received = self.living.receipts.receive(session, user, text, observed_at)
-                self.presence.receive(message["session_id"], message.get("message_info", {}).get("user_info", {}).get("user_id", ""),
-                                      message.get("processed_plain_text") or "", observed_at)
+                self.presence.receive(session, user, text, observed_at)
                 await self.presence.observe_group(message, observed_at)
-            if self.chat_context.kinds[session] == "private" and not text.startswith("/"):
+            if private and not text.startswith("/"):
                 now = self.now()
                 if skip_private and self.living.quiet_sleep(now, session):
                     return {"action": "abort"}
                 if not skip_private and not handled_wake and text and self.config.life.private_wake_probability and self.living.quiet_sleep(now):
-                    self.chat_context.wake_candidates[session] = self.chat_context.speakers[session]
+                    self.chat_context.wake_candidates[session] = user
                 if self.config.life.enabled and self.config.proactive.enabled and not self.living.quiet_sleep(now, session):
                     await self.living.receipts.notice_reaction(session, user, text, now, self.config, received)
             if not self.config.life.enabled or not received or self.living.receipts.incoming.get((session, user)) is received:

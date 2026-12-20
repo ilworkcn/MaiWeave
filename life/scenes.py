@@ -142,8 +142,8 @@ def event_hint(tone, shift=False):
     form = (f"按岗位或课程写，situation选{event.work}，在detail交代起因，resolution写实际收尾。"
             if shift else f"details中加「小插曲」用一句话写出具体原因与感受。mood填{event.mood}，stress填{event.stress}。")
     return (f"这次已经发生的插曲是{event.feeling}。{form}"
-            "具体到一处看得见的变化或听到的一句话，点明哪个东西原本怎样，后来怎么了。"
-            "这处细节也写进summary和想分享的话，别只复述感受。独处时只写自己的体验。"
+            "写清让你有这种感受的一个细节，可以是亲手做的选择、看到的东西或当面听到的一句话。"
+            "把起因留在这次经历里，想说什么由你决定。独处时只写自己的体验。"
             "保留原有进度、收支和约定，别编事故、损失、关系变故或聊天对象的言行。")
 
 

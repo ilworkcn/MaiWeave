@@ -159,12 +159,12 @@ class ShareReceipts:
         recipient = recipient or {"场景": "私聊"}
         guide = (
             "判断这次生活经历是否值得现在主动告诉对方，输出JSON。发送时send=true，candidate填候选序号（从1开始）；等待时send=false，省略candidate。reason用一句中文说明，最多300字。"
-            "先想这件事哪里值得告诉眼前的人，对方听完能想到什么。优先对方问过的进展、具体趣事、选择或共鸣。"
+            "先想为什么想跟这个人说。喜欢、期待、想起对方、请人拿主意或有了新发现都可以。对方问过的进展优先。"
             "普通、熟悉关系看共同兴趣和新发现；亲近的人也能分享小心思。亲密本身不足以选中一件事。"
             "刚聊过烦心事，给对方留点空间。想看样子只说明对那件成品有兴趣；问做法再接过程，参与选择再告诉对方结果。"
             "群聊按本群话题判断。有效亲密度沿用插件关系计算，0普通、1熟悉、2亲近、3亲密；本聊天互动描述当前聊天的积累。"
             "关系手动设置作为用户偏好，原生画像提供人物资料。"
-            "例行收工、说过的体会或说不清的笑点选等待。没听懂要补背景，简单夸奖只算接话。"
+            "看最近发过的话，别反复用同一种反转逗人。例行汇报和旧感想先等。没听懂要补背景，简单夸奖只算接话。"
             "实际分享和标成自己的话都出自你，不能算对方回应过或感兴趣。同一件事换种形式讲也算重复，除非有了值得说的新变化。同类话题多次没接上时换个话题。一次未回可以等，连续多次未回留些空间。reason说明对这个人的发送或等待缘由。"
             f"当前时间={now.isoformat()}。"
         )
@@ -432,12 +432,12 @@ class ShareReceipts:
                             message = current
                         await self.notice_reaction(row["session"], user, message["text"], now, self.config, message, row["id"])
 
-    async def receive_private(self, session, user, text, now, recognize):
+    async def receive_private(self, session, user, text, now, recognize, *, order=None):
         pending = [r["id"] for r in self.store.all("share_receipt") if r["session"] == session
                    and r.get("expectation") in {"随手分享", "想听回应", "想被安慰"} and r["outcome"] == "MaiBot 已受理"]
         if pending:
             await self.refresh(now, session)
-        message = self.receive(session, user, text, now)
+        message = self.receive(session, user, text, now, order=order)
         for key in pending:
             row = self.store.get("share_receipt", key)
             if message and row["outcome"] == "MaiBot 已受理":
@@ -458,13 +458,20 @@ class ShareReceipts:
                        and timedelta() <= now - self.time(r["sent_at"], now.tzinfo) < window),
                       key=lambda r: self.time(r["sent_at"], now.tzinfo), reverse=True)
 
-    def context(self, session, now):
-        rows = self.recent(session, now)[:3]
+    def context(self, session, now, text="", handled=None):
+        rows = self.recent(session, now)
+        # 已登记的原话优先。追问片名时，后发的其他分享不应把那部电影挤出预算。
+        medium = next((pattern for pattern in ("电影|影片|片名|观影", "剧名|追剧|看剧|短剧|电视剧", "歌名|专辑|歌曲|听歌", "书名|看书|读书|散文|小说|阅读")
+                       if re.search(pattern, text)), None)
+        if handled or medium:
+            rows.sort(key=lambda r: (r["id"] != handled, not (medium and re.search(medium,
+                r.get("share_activity", "") + r.get("topic", "") + r.get("sent_text", "")))))
         return [{"id": r["id"], "topic": r.get("topic", r.get("share_activity", "生活分享")), "sent_at": r["sent_at"],
+                 **({"说的是": r["share_subject"]} if r.get("share_subject") else {}),
                  "sent_text": r.get("sent_text", ""), "status": r.get("followup", "waiting"), "response": r.get("response", ""),
                  "observation": r.get("observation", ""), "experience_id": r.get("experience_id", ""),
                  **({"这次的心情": r.get("feeling") or r["expectation"]} if r.get("expectation") else {})}
-                for r in rows]
+                for r in rows[:3]]
 
     def personal_turn(self, session, now, idle):
         """用最近的实际发言确定这次闲聊的由头，同一段等待只判断一次。"""
@@ -532,7 +539,7 @@ class ShareReceipts:
     async def notice_reaction(self, session, user, text, now, config, message=None, receipt_id=None):
         text = text.strip()
         message = message or self.incoming.get((session, user))
-        if not message or not text or text.startswith("/") or SHARE_ACKNOWLEDGEMENT.fullmatch(text):
+        if not message or message.get("recorded_receipt") or not text or text.startswith("/") or SHARE_ACKNOWLEDGEMENT.fullmatch(text):
             return
         topics = []
         for row in self.recent(session, self.time(message["at"], now.tzinfo)):
@@ -567,13 +574,19 @@ class ShareReceipts:
             if interest := ShareReceipts.interest({"response_text": text}):
                 row["topic_interest"] = interest
 
-    def receive(self, session, user, text, now):
+    def receive(self, session, user, text, now, *, order=None):
         text = text.strip()
         if not text.strip() or text.lstrip().startswith("/"):
             return
         self.incoming = {key: value for key, value in self.incoming.items()
                          if now - datetime.fromisoformat(value["at"]) < timedelta(hours=2)}
-        self.incoming[(session, user)] = {"text": text[:600], "at": now.isoformat()}
+        message = {"text": text[:600], "at": now.isoformat()}
+        latest = self.incoming.get((session, user), {})
+        if order is not None:
+            message["order"] = order
+        # 等待自然交流回执期间可能又进来一句。前一句仍能安慰麦麦，但不能挤掉新问题。
+        if order is None or order >= latest.get("order", order):
+            self.incoming[(session, user)] = message
         index = self.store.find("sharing", session)
         if index and index.get("waiting_for_reply"):
             with self.store.db:
@@ -585,10 +598,11 @@ class ShareReceipts:
         ordinary = next((r for r in rows if r.get("expectation")), None)
         for row in {r["id"]: r for r in rows[:1] + ([ordinary] if ordinary else [])}.values():
             self.note_echo(row, text)
-            row.update(observation="分享后收到用户发言", observed_at=now.isoformat())
+            if not row.get("observed_at") or now >= self.time(row["observed_at"], now.tzinfo):
+                row.update(observation="分享后收到用户发言", observed_at=now.isoformat())
             with self.store.db:
                 self.store.put("share_receipt", row)
-        return self.incoming[(session, user)]
+        return message
 
     def respond(self, receipt_id, session, user, summary, status, now, reaction="", message=None):
         row = self.store.get("share_receipt", receipt_id)
@@ -599,6 +613,11 @@ class ShareReceipts:
             raise ValueError("当前用户尚未在这次分享后发言")
         if status not in {"answered", "closed"}:
             raise ValueError("请选择已接话或已聊完")
+        # 一句回应只登记一次。随手分享没有心情变化，也要结束这次登记。
+        if message.get("recorded_receipt"):
+            if message["recorded_receipt"] != receipt_id:
+                return {"下一步": "这句已记在对应的分享里了，直接接着聊。"}
+            return message["followup_result"]
         delta = 0
         relationship_change = None
         if reaction == "安慰" and row.get("expectation") == "想听回应":
@@ -641,8 +660,11 @@ class ShareReceipts:
                 self.engine.relate(session, user, relationship_change, now)
             if delta:
                 self.engine.affect(delta, -1 if reaction == "安慰" else 0, f"{feeling}：{summary[:100]}", now, 0, session)
-        return {"topic": row.get("topic", "生活分享"), "status": status, "response": row["response"],
-                **({"心情": row["feeling"]} if row.get("feeling") else {})}
+        result = {"topic": row.get("topic", "生活分享"), "status": status, "response": row["response"],
+                  "下一步": "这句已记录，直接接着对方的话聊。",
+                  **({"心情": row["feeling"]} if row.get("feeling") else {})}
+        message.update(recorded_receipt=receipt_id, followup_result=result)
+        return result
 
     def history(self, skips, zone, receipts=None):
         if receipts is None:

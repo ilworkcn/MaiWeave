@@ -879,6 +879,7 @@ class Living:
                 f"{'近三天反复做过的事：' + repeated + '。' if repeated else ''}"
                 "同一题材只换个细节或换种形式，留到有新想法再做。近期常做的消遣先放一放，未完成的作品、约定和有新进展的事可以直接接着做。"
                 "兴趣是爱好，空闲时也考虑眼下的生活需要，喜欢的事可留45到90分钟。顺手收拾跟原活动一起做，整理后没再用就不用重复收拾。"
+                "决定看电影、追剧、读书或听专辑时，现在就选定熟悉的具体作品，把《作品名》写进title。优先接着看过的、书架上的或查到的作品。只在挑选时就写挑选。"
                 "外出时可以当面请教或顺手帮忙，也可以独处。"
                 f"{CHAT_BOUNDARY}"
                 f"最近经历：{json.dumps(brief(recent, 160, 8), ensure_ascii=False)}；持续影响与偏好：{json.dumps(influences, ensure_ascii=False)}。"
@@ -1705,11 +1706,11 @@ class Living:
                         f"{summary}细节={details[:600]}")
 
             def sharing_intent(item):
-                text = ("只挑一个瞬间，用一两句话说完，合计约40字。像给熟人发消息，讲清一处有意思的变化就好。"
-                        "有后续以最新结果为准，省去工序、参数和总结。想听意见再问。"
+                text = ("像平时聊天，挑一个细节用一两句话说完，合计约40字。说清你在聊什么、为什么惦记这件事。"
+                        "喜欢什么就直接说，真拿不定主意再问。后续以最新结果为准，省去工序、参数和总结。"
                         + story(item) + f"分享缘由={item['score_reason'][:160]}。")
                 if decision.playful:
-                    text += "按你的性格，把这件事好笑的地方留在句尾。可以自嘲或讲个从这件事想到的短笑话，别编新经历。"
+                    text += "有现成的笑点可以随口打趣，别编新经历。"
                     if item.get("_joke"):
                         text += f"贴切时可以接你们一起玩过的梗「{item['_joke']}」。"
                 if recipient["场景"] == "私聊":
@@ -1783,8 +1784,9 @@ class Living:
                 row["plan_promise"] = True
             if not notices:
                 plan = engine.store.find("plan", event.get("plan_id", "")) or {}
-                if plan.get("subject") and plan["kind"] in {"leisure", "study"}:
-                    row["share_subject"] = plan["subject"][:100]
+                subject = event["details"].get("作品") or plan.get("subject")
+                if subject and plan.get("kind") in {None, "leisure", "study"}:
+                    row["share_subject"] = subject[:100]
                 if decision.send and decision.playful:
                     row["playful"] = True
                 if decision.send and "麦麦的性格" in recipient:

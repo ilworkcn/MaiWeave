@@ -194,6 +194,9 @@ class ChatContext:
                     point = event.get("share_point")
                     when, update = story_context(p.engine, event, now, p.store.recent_life(session))
                     sharing = f"{when}。当时的事：{event['summary'][:80]}"
+                    name = event["details"].get("作品")
+                    if name and name not in sharing:
+                        sharing += f"。作品是《{name}》"
                     if point and point != event["summary"]:
                         sharing += "。在意的是：" + point
                     if update:
@@ -228,8 +231,8 @@ class ChatContext:
         from .life_images import asks_progress
         incoming = self.messages.get(session, text)
         response = p.living.receipts.incoming.get((session, self.speakers.get(session, "")), {})
-        handled = response.get("handled_receipt") if response.get("text") == incoming.strip()[:600] else None
-        if not group and handled and session not in self.proactive_turns:
+        handled = response.get("recorded_receipt") if response.get("text") == incoming.strip()[:600] else None
+        if not group and handled and response.get("handled_receipt") and session not in self.proactive_turns:
             snapshot["本轮分享回应"] = {
                 "在忙": f"聊到「{response['topic'][:48]}」时对方要去忙了，可以简单应一声。",
                 "接上话": f"对方接着聊起「{response.get('topic', '这次分享')[:48]}」，顺着这句话自然回应。",
@@ -416,7 +419,7 @@ class ChatContext:
         if cfg.sharing and p.config.proactive.enabled and not sharing:
             acknowledgement = SHARE_ACKNOWLEDGEMENT.fullmatch(text.strip())
             if not acknowledgement and not short_ack:
-                topics = p.living.receipts.context(session, now)
+                topics = p.living.receipts.context(session, now, utterance, handled)
                 for topic in topics:
                     if topic["id"] == handled:
                         topic["本句接话已记录"] = True
@@ -522,7 +525,8 @@ class ChatContext:
             if key == "pending_changes":
                 options.append([{k: row[k] for k in ("id", "action")} for row in value[:1]])
             if key == "shared_topics":
-                options.append([{"id": value[0]["id"], "topic": value[0]["topic"][:80]}])
+                options.append([{"id": value[0]["id"], "topic": value[0]["topic"][:80],
+                                 **select_fields(value[0], ("说的是", "本句接话已记录"))}])
             for selected in options:
                 candidate = deduplicate({**snapshot, key: selected})
                 if (len(guide) + len(dump(candidate)) <= budget
@@ -534,8 +538,8 @@ class ChatContext:
         sections = [{"category": LABELS.get(key, key), "chars": len(dump({key: snapshot[key]})) - 1}
                     for _, key, _ in candidates if key in snapshot]
         if stage == "Planner":
-            if followup_ids is not None:
-                followup_ids.extend(row["id"] for row in snapshot.get("shared_topics", []) if not row.get("本句接话已记录"))
+            if followup_ids is not None and not handled:
+                followup_ids.extend(row["id"] for row in snapshot.get("shared_topics", []))
             p.presence.offered_context(session, self.speakers.get(session, ""), now, bool(snapshot.get("encounters") and snapshot["encounters"][0].get("stage") == "群里遇见"))
         result = guide + dump(snapshot) + closing
         self.recent.appendleft({"at": now.strftime("%m-%d %H:%M:%S"), "session": session,
