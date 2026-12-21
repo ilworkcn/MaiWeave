@@ -839,6 +839,8 @@ class WebUI:
             rows.append({"at": scene["started_at"], "title": "课上在做什么" if plan["kind"] == "study" else "手头的工作", "text": detail})
             if scene["done"]:
                 rows.append({"at": scene["finished_at"], "title": "这次课的进展" if plan["kind"] == "study" else "工作收尾", "text": scene["resolution"]})
+                if scene.get("later"):
+                    rows.append({"at": scene["later_at"], "title": "班中后续", "text": scene["later"]})
                 if scene.get("next_shift"):
                     rows.append({"at": scene["finished_at"], "title": "下次接着做", "text": scene["next_shift"]})
         now = self.now()

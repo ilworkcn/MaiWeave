@@ -197,10 +197,23 @@ def story_age(now, occurred):
     minutes = max(0, int((now - occurred).total_seconds() / 60))
     age = f"{minutes}分钟前" if minutes < 60 else f"约{minutes // 60}小时前，按回忆说，别说刚刚"
     days = (now.date() - occurred.date()).days
+    if days == 1 and minutes < 60:
+        return age + "，刚过零点，按相隔的分钟数说"
     day = {0: "今天", 1: "昨天"}.get(days, f"{occurred:%m月%d日}")
     period = next(name for limit, name in ((5, "凌晨"), (11, "上午"), (14, "中午"), (18, "下午"), (24, "晚上"))
                   if occurred.hour < limit)
     return f"{day}{period}，{age}"
+
+
+def sharing_voice(expectation, playful):
+    """选题、发言共用同一份心意，不把选题理由当聊天台词。"""
+    if expectation == "想被安慰":
+        return "说说哪里让自己难受，可以示弱，给对方留空间。"
+    if expectation == "想听回应":
+        return "说清自己还在犹豫或好奇的地方，真想听对方意见才问一句。"
+    if playful:
+        return "有现成的笑点可以随口打趣，别编新经历。"
+    return "直说在意的细节或感受，省去反转、俏皮收尾和例行提问。"
 
 
 def story_context(engine, event, now, recent):
@@ -211,6 +224,8 @@ def story_context(engine, event, now, recent):
     if scene.get("done") and scene.get("finished_at"):
         occurred = min(occurred, engine.time(scene["finished_at"]))
     when = f"{occurred.isoformat(timespec='minutes')}（{story_age(now, occurred)}）"
+    if scene.get("later"):
+        when = f"先前的事办完于{when}，班中后续发生在{scene['later_at'][:16]}：{scene['later']}"
     if event["source"] != "simulated" or not plan:
         return when, ""
     subject = plan.get("subject")

@@ -238,7 +238,8 @@ class Continuity:
             past = [p for p in recent if p.get("experience_id") not in continued
                     and not p["shift_scene"].get("previous_experience_id")][:3]
             if past:
-                scenes = [p["shift_scene"]["resolution"][:100] for p in past]
+                scenes = ["；".join(filter(None, (p["shift_scene"]["resolution"][:80],
+                                                p["shift_scene"].get("later", "")[:70]))) for p in past]
                 history = (
                     f"以下是过去已经发生的事（从1编号）：{json.dumps(scenes, ensure_ascii=False)}。"
                     "先排除已经发生过的插曲。同样的难题、处理和结局，即使换了物件或人物也算重复。今天可以只是安静地做完分内事，related_shift填0。只有上次的事带来新结果时，才填对应序号并写清变化。"
@@ -251,12 +252,12 @@ class Continuity:
                         "先做这班该做的事，别把过去的来往再演一遍，也不用特意安排谁出现。")
         offer = store.find("activity_memory", plan.get("continuation_id", ""))
         available = max(1, int((self.engine.time(plan["end"]) - now).total_seconds() / 60))
+        long_shift = self.engine.long_shift(plan) and available >= 120
         prompt = (
-            "模拟麦麦这班手头的一件工作。以本次排班或零工约定为准。人设里已有的职业、经验和做事习惯帮助确定具体任务、熟练程度和所需时间。"
+            "模拟麦麦现在手头的事。以本次排班或零工约定为准。人设里已有的职业、经验和做事习惯帮助确定具体任务、熟练程度和所需时间。"
             "固定班次先看日常身份和岗位交付物；在家办公也按职业处理单位或客户的事，所在房间只提供环境。"
             "人设里的旧身份与当前岗位冲突时沿用排班身份。零工看本次约定。职业未知时只描述这一次的差事。"
-            "想想今天她会特别留意什么：一次取舍、意外的效果、与人打交道时的小插曲。"
-            "先看这份工作或课程和谁有关。需要协作、服务或讨论时，把对方具体的要求、反应和你如何处理写进detail与resolution。"
+            "先看今天谁会用到她做的东西。面对顾客、同事、学生时，从对方具体的需求和动作写起，写出她怎么接、对方又怎么做。"
             "按岗位、学段和场所写人物，用身份或特征称呼，不套用聊天对象。独立任务可以独自完成。"
             f"{CHAT_BOUNDARY}"
             f"{history}"
@@ -276,6 +277,10 @@ class Continuity:
             + (f"上次已完成={local_detail(last_scene['resolution'])}。" if carry else "")
             + "有遗留时沿用原对象和约定，从那个步骤往下做。next_shift只写确实留给下次同一班或课的未完步骤，多数时候填空字符串。"
         )
+        if long_shift:
+            prompt += ("这是一整段长班。minutes和resolution只算眼前这件事。后面还够一小时，另用later写班次后段的一幕，80字内。"
+                       "服务或协作岗位优先写一次具体来往，比如有人实际用到先前的成果，两人据此做了什么。独立岗位写后续进展。"
+                       "只写这个岗位里自然会发生的事，沿用人物称呼。不重复前一幕，不另设班次、报酬、承诺或突发事件。没有新进展留空。")
         tone, weather = self.scene_event(plan, now)
         prompt += weather + event_hint(tone, shift=True) if tone else "多数班次写日常。"
         scene = (await self.ask(prompt, ShiftScene, "班内情景")).model_dump()
@@ -301,6 +306,11 @@ class Continuity:
         seconds = min(left, scene.pop("minutes") * 60)
         scene.update(started_at=at.isoformat(), finish_elapsed=current["elapsed_seconds"] + seconds,
                      deadline=(at + timedelta(minutes=deadline)).isoformat() if deadline else "", done=False)
+        later = local_detail(scene.pop("later") or "").strip()[:120]
+        if (long_shift and left - seconds >= 3600 and later
+                and later not in (scene["task"], scene["detail"], scene["resolution"])):
+            # 一次生成。用首件事完成后剩余工时的中点，暂停时一起顺延。
+            scene["pending_later"] = {"elapsed": scene["finish_elapsed"] + (left - seconds) / 2, "text": later}
         mood, stress = {"返工": (-2, 3), "赶工": (0, 3), "受委屈": (-5, 4)}.get(scene["situation"], (0, 0))
         hours = 48
         if tone:
@@ -364,7 +374,8 @@ class Continuity:
 
     @staticmethod
     def shift_story(scene):
-        return " ".join(scene.get(k, "") for k in ("task", "detail", "resolution") if k != "resolution" or scene.get("done"))
+        keys = ("task", "detail", "resolution", "later") if scene.get("done") else ("task", "detail")
+        return " ".join(scene.get(k, "") for k in keys)
 
     @staticmethod
     def work_title(plan, result):
@@ -451,8 +462,9 @@ class Continuity:
                 "按时长、人设和场合写她的选择、当时的念头和具体缘由。可以有小失误、犹豫或意外发现，也可以平静度过。"
                 "工作和课程沿用班内实际情景，保留人与人之间的细节。聊天对象的言行、花费、收入、物品归属和行程以已有记录为准。"
                 "最近经历只作背景，不能把别的事遗留的任务写进本次后续。日常里刚说过的感想没有新进展就留空。"
-                "share_point写当时最想说的一点和缘由。可以是喜欢的细节、期待的事、刚弄明白的发现、想听意见的选择，或一件让她想起某人的小事。"
-                "接续时说清哪里变了。平淡的喜欢也值得说，别为凑反转编事故、台词或网上见闻。"
+                "share_point只记一个放在心上的细节和原因，保留具体的人、作品或感受，接续时说清哪里变了。"
+                "只写素材，别预写聊天台词、反转或段子。可以只是喜欢、期待、失落或有点犹豫。"
+                "确有两个具体选择留到下一步，自己还没决定也想听意见时，把选项简写在details的「待选」里，next_action写下一步。已选好就省略。"
                 "例行交付、流水账、只记得好笑却讲不出内容的见闻，share_point填空字符串，通常1到4分。"
                 "summary与details只写在本次地点实际完成的事，去程已单独记录，后续行程还未发生。"
                 "后续打算放进next_action，只写值得继续的具体事情。单纯赶路和回家省略，散步、参观等活动保留。"
@@ -492,7 +504,9 @@ class Continuity:
             prompt += "meal_ready 填这次是否已经做好留给自己吃的一餐。切洗备料、尚未做完或做给别人吃时填 false。"
         if enrich and plan.get("routine_id") and plan.get("shift_scene"):
             if finished := plan["shift_scene"].get("finished_at"):
-                prompt += f"班内这件事到{finished[:16]}已经办完，班次结束时间只表示下班或下课。"
+                prompt += f"手头这件事到{finished[:16]}已经办完，班次结束时间只表示下班或下课。"
+            if plan["shift_scene"].get("later"):
+                prompt += "班中后续也已经发生。保留其中具体的来往，别把一整班都写成开头那件事。"
             prompt += ("本次课或班的收尾以现有经历为准。「下次接着做」已由课表或排班安排。"
                        "另有明确的班外事项才填new_followup；班外带薪零工沿用next_action和hourly_pay。")
         if enrich and scene_hint:

@@ -1065,6 +1065,8 @@ class MaiWeavePlugin(WebUI, FeatureTools, MaiBotPlugin):
                         self.spatial.reconcile(observed_at)
                     received = await self.living.receipts.receive_private(session, user, text, observed_at,
                         self.config.proactive.enabled and not self.living.quiet_sleep(observed_at, session), order=order)
+                    if not (message.get("is_emoji") or message.get("is_picture")):
+                        self.presence.remember_private(session, user, text, observed_at)
                     if gift:
                         received["gift"] = gift
                     elif receipt_id:

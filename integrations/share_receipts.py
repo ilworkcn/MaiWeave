@@ -132,6 +132,22 @@ class ShareReceipts:
             return "想看样子"
         return row.get("topic_interest", "")
 
+    def previous_choice(self, session, user, receipt):
+        """只接原私聊里对同一件作品的选择，不把建议当成制作结果。"""
+        if (not user or not receipt or receipt.get("session") != session
+                or str(receipt.get("response_user", "")) != str(user) or receipt.get("followup") != "answered"):
+            return ""
+        event = self.store.find("experience", receipt.get("experience_id", ""))
+        options = event and event.get("details", {}).get("待选")
+        if not isinstance(options, str) or not options or event.get("session_id") not in {"", session}:
+            return ""
+        # 只带回原选项里的字，不带走后半句一起说的私事。
+        for clause in re.split(r"[，。！？,!?；;\n]", receipt.get("response_text") or ""):
+            match = re.fullmatch(r"(?:我选|我投|我更喜欢|我觉得|那就|选)?(.{2,20}?)(?:更好|更合适|一票|吧|呀|啦)?", clause.strip())
+            if match and match[1] in options and not re.search(r"还是|或者|[、/]", match[1]):
+                return f"上次对方选了「{match[1]}」。这次聊实际做成的样子。"
+        return ""
+
     def share_feedback(self, session, now):
         """只用本聊天已送达的分享和追问，区分想看作品与自动配图。"""
         rows = [r for r in self.recent(session, now) if not r.get("notice")][:4]
@@ -159,12 +175,12 @@ class ShareReceipts:
         recipient = recipient or {"场景": "私聊"}
         guide = (
             "判断这次生活经历是否值得现在主动告诉对方，输出JSON。发送时send=true，candidate填候选序号（从1开始）；等待时send=false，省略candidate。reason用一句中文说明，最多300字。"
-            "先想为什么想跟这个人说。喜欢、期待、想起对方、请人拿主意或有了新发现都可以。对方问过的进展优先。"
+            "先想对方听了能接住什么。优先选对方关心过的进展、两人都记得的事、值得一起选的事，也可以分享单纯的喜欢。"
             "普通、熟悉关系看共同兴趣和新发现；亲近的人也能分享小心思。亲密本身不足以选中一件事。"
             "刚聊过烦心事，给对方留点空间。想看样子只说明对那件成品有兴趣；问做法再接过程，参与选择再告诉对方结果。"
             "群聊按本群话题判断。有效亲密度沿用插件关系计算，0普通、1熟悉、2亲近、3亲密；本聊天互动描述当前聊天的积累。"
             "关系手动设置作为用户偏好，原生画像提供人物资料。"
-            "看最近发过的话，别反复用同一种反转逗人。例行汇报和旧感想先等。没听懂要补背景，简单夸奖只算接话。"
+            "看实际发过的话。换个物件又讲一遍同样的反转也算重复，只有一句包袱、例行汇报或旧感想就等。没听懂要补背景，简单夸奖只算接话。"
             "实际分享和标成自己的话都出自你，不能算对方回应过或感兴趣。同一件事换种形式讲也算重复，除非有了值得说的新变化。同类话题多次没接上时换个话题。一次未回可以等，连续多次未回留些空间。reason说明对这个人的发送或等待缘由。"
             f"当前时间={now.isoformat()}。"
         )
@@ -179,15 +195,15 @@ class ShareReceipts:
             guide += "这次只能发文字。若唯一理由是对方以前想看图，选等待。"
         state = self.engine.state()
         sent = self.share_feedback(session, now)
-        missed = len(sent) >= 2 and all(item.get("打趣后接话") is False for item in sent[:2])
+        missed = sent and sent[0].get("打趣后接话") is False
         playful = (not recipient.get("闲聊") and not missed and state["energy"] > 30
                    and state["stress"] < 60 and state["mood"] >= -15)
         if playful:
             guide += ("你心情不错。" if state["mood"] > 15 else "你心情平静。")
-            guide += ("符合人设和气氛，且经历里有具体反差或能讲清的笑话时，偶尔选playful=true，其余省略。"
-                      "只拿自己的事打趣，亲近私聊可接双方玩过的梗。对方也接梗才延续，没接就收，倾诉或求助时别逗。")
+            guide += ("playful默认false。对方也在接梗或这件事本身就好笑时，偶尔选playful=true。"
+                      "只拿自己的事打趣，亲近私聊可接双方玩过的梗。没接就收，倾诉或求助时别逗。")
         if recipient["场景"] == "私聊" and not recipient.get("闲聊"):
-            guide += "私聊expectation通常填随手分享；真想听意见选想听回应；受委屈想倾诉选想被安慰。"
+            guide += "私聊expectation按此刻的心思填。还在做选择、真想听对方看法选想听回应，受委屈想倾诉选想被安慰，其余随手分享。已办完的事别再让人选。"
         budget = config.context.group_chars if recipient["场景"] == "群聊" else config.context.private_chars
         labels = ("\n本次分享：", "\n接收对象：", "\n相关记忆：", "\n最近聊天：")
         available = budget - len(guide) - sum(map(len, labels))
@@ -209,7 +225,7 @@ class ShareReceipts:
             if decision.send and decision.candidate > len(intents):
                 raise ValueError(f"请选择1至{len(intents)}之间的候选序号")
         decision = await generate(self.ctx, self.store, config, "分享判断", prompt, ShareDecision, validate=validate, max_chars=budget)
-        if not playful or decision.expectation == "想被安慰":
+        if not playful or decision.expectation != "随手分享":
             decision.playful = False
         return decision
 

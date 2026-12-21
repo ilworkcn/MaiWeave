@@ -6,7 +6,8 @@ from collections import deque
 from copy import deepcopy
 from datetime import timedelta
 from ..core.engine import work_now
-from ..life.scenes import local_detail, story_context, usable_experience
+from ..life.greetings import says_goodnight
+from ..life.scenes import local_detail, sharing_voice, story_context, usable_experience
 from ..core.models import SHARE_ACKNOWLEDGEMENT
 
 
@@ -100,7 +101,7 @@ def select_fields(row, names):
     return {key: row[key] for key in names if key in row and row[key] not in ("", None, [], {})}
 
 
-def matching_moments(store, session, user, text, now, *, group=False, continuing=False, jokes=False, only_jokes=False):
+def matching_moments(store, session, user, text, now, *, group=False, continuing=False, jokes=False, proactive=False):
     """点名可查旧事，泛指只接近期经历。只读取胜出的两条原文。"""
     terms = set(re.findall(r"(?=(\w{2}))", text[:300]))
     terms.difference_update("继续 上次 昨天 目标 进度 后来 今天 这次 那个 这个 记得 还记 怎么 么样 我们 你说 说的 之前 时候 一下 那次 以前 了吗".split())
@@ -108,10 +109,12 @@ def matching_moments(store, session, user, text, now, *, group=False, continuing
         return []
     matches = []
     for i, (key, title, aliases, joke, owner, importance, replayed) in enumerate(store.moment_titles(session, user, group)):
-        if (joke and not jokes) or (only_jokes and not joke):
+        if joke and not jokes:
             continue
         named = title in text or any(w in text for w in (aliases or "").split("、") if len(w) >= 2)
         score = sum(w in title for w in terms)
+        if proactive and not joke and not named and score < 2:
+            continue
         if not (named or score or (continuing and not joke and i < store.moment_window)):
             continue
         if (joke and replayed and not named and score < 2
@@ -172,6 +175,45 @@ class ChatContext:
             streams = await self.plugin.ctx.chat.get_all_streams(platform="all_platforms")
             self.kinds.update({s["stream_id"]: "group" if s.get("group_id") or s.get("is_group_session") else "private" for s in streams})
 
+    def share_story(self, receipt, session, now):
+        """发言前重新核对选题，接续进展、共同经历都以这次私聊为准。"""
+        p = self.plugin
+        if receipt.get("notice") or not receipt.get("experience_id"):
+            return ""
+        event = p.store.find("experience", receipt["experience_id"])
+        if not event or not p.engine.visible(event, session) or not usable_experience(event):
+            return ""
+        peer = receipt.get("share_peer")
+        personal = (peer and self.kinds.get(session) == "private" and p.config.context.people
+                    and self.speakers.get(session, peer) == peer and p.living.intimacy(session, peer) >= 2)
+        point = event.get("share_point")
+        when, update = story_context(p.engine, event, now, p.store.recent_life(session))
+        expectation = receipt.get("expectation")
+        choice = p.living.open_choice(event, session, now) if personal and not update else ""
+        if expectation == "想听回应" and event["details"].get("待选") and not choice:
+            expectation = "随手分享"
+        sharing = sharing_voice(expectation, receipt.get("playful"))
+        if choice:
+            sharing += f"还没定：{choice}。"
+        if personal and receipt.get("advice_id"):
+            prior = p.store.find("share_receipt", receipt["advice_id"])
+            sharing += p.living.receipts.previous_choice(session, peer, prior)
+        if personal and receipt.get("moment_id"):
+            moment = p.store.find("experience", receipt["moment_id"])
+            if (moment and moment.get("session_id") == session and not moment["details"].get("群聊")
+                    and moment["details"].get("共同经历") == peer):
+                label = "一起玩过的梗" if moment["details"].get("共同笑点") else "一起做过的事"
+                sharing += f"想起{label}：{moment['summary'][:60]}。"
+        sharing += f"{when}。当时的事：{event['summary'][:80]}"
+        name = event["details"].get("作品")
+        if name and name not in sharing:
+            sharing += f"。作品是《{name}》"
+        if point and point != event["summary"]:
+            sharing += "。在意的是：" + point
+        if update:
+            sharing += "。" + update
+        return sharing[:480]
+
     def build(self, session, book_id="", text="", stage="Planner", *, followup_ids=None, closing="", chatting=True):
         p = self.plugin
         cfg, now = p.config.context, p.now()
@@ -188,19 +230,12 @@ class ChatContext:
             checking_in = receipt.get("personal") == "问近况"
             if checking_in:
                 greeting = "这次只问对方的近况。以前提过的打算别说成已经办到了。"
-            if not receipt.get("notice") and receipt.get("experience_id"):
-                event = p.store.find("experience", receipt["experience_id"])
-                if event and p.engine.visible(event, session) and usable_experience(event):
-                    point = event.get("share_point")
-                    when, update = story_context(p.engine, event, now, p.store.recent_life(session))
-                    sharing = f"{when}。当时的事：{event['summary'][:80]}"
-                    name = event["details"].get("作品")
-                    if name and name not in sharing:
-                        sharing += f"。作品是《{name}》"
-                    if point and point != event["summary"]:
-                        sharing += "。在意的是：" + point
-                    if update:
-                        sharing += "。" + update
+            if (receipt.get("checkin_user") and self.kinds.get(session) == "private" and cfg.people
+                    and self.speakers.get(session, receipt["checkin_user"]) == receipt["checkin_user"]):
+                hint = p.presence.private_hint(session, receipt["checkin_user"], now, before=p.engine.time(receipt["created"]))
+                if hint:
+                    greeting = hint if checking_in else greeting + hint
+            sharing = self.share_story(receipt, session, now)
             if greeting or sharing:
                 mode = "精简"
                 text = ""
@@ -325,7 +360,8 @@ class ChatContext:
                                 if "手头工作" in e["details"] and
                                 0 <= (now - engine.time(e["occurred_at"])).total_seconds() < 3 * 3600), None)
             if recent_work:
-                work = "刚才的进展：" + (recent_work["details"].get("事情的收尾") or recent_work["summary"])
+                work = "刚才的进展：" + (recent_work["details"].get("班中后续")
+                                      or recent_work["details"].get("事情的收尾") or recent_work["summary"])
                 if recent_work["details"].get("下次接着做"):
                     work += "；下次接着做：" + recent_work["details"]["下次接着做"]
         if any(word in text for word in ("后来", "上次", "昨天", "完了", "做完", "进展", "进度")):
@@ -336,12 +372,14 @@ class ChatContext:
             if not related:
                 terms = re.findall(r"[\w]{2,}", re.sub(r"怎么样|做到哪里|后来|上次|昨天|做完|完了|进展|进度", " ", text))
                 related = next((r for r in finished if any(term in r["title"] or term in r["shift_scene"]["task"]
+                                                           or term in r["shift_scene"].get("later", "")
                                                            for term in terms)), None)
             if not related and finished and any(word in text for word in ("那件事", "那个后来", "上次课", "上个班")):
                 related = finished[0]
             if related:
                 scene = related["shift_scene"]
                 add("上次进展", {"日期": related["end"][:10], "日程": related["title"],
+                               **({"班中后续": scene["later"]} if scene.get("later") else {}),
                                "做到哪里": scene["resolution"], "下次接着做": scene.get("next_shift", "")}, True)
         tone = []
         if state["energy"] <= 30:
@@ -355,7 +393,9 @@ class ChatContext:
         close = private and familiar
         if group and reply and familiar and chatting:
             add("群聊语气", "和当前发言人熟悉，语气可以亲切些，只聊群里公开说过的事。", True)
-        relaxed = (chatting and session not in self.proactive_turns and not tone and not working
+        leaving = says_goodnight(utterance) or re.search(
+            r"明天见|下次聊|再见|回头聊|晚点聊|不聊了|先这样|我先(?:走|撤|忙)|我去忙|先去忙|我(?:准备|要|先)(?:去)?睡|别问|不想聊", utterance)
+        relaxed = (chatting and session not in self.proactive_turns and not tone and not working and not leaving
                    and not re.search(r"别开玩笑|别闹|认真点|难过|伤心|崩溃|委屈|求助|去世|生病", utterance)
                    and not closing and not awake and "道别" not in snapshot and "睡意" not in snapshot)
         if work:
@@ -430,9 +470,22 @@ class ChatContext:
             if shared:
                 add("一起经历过", [moment_context(r, utterance, group) for r in shared], True)
         if reply and relaxed and not short_ack:
-            add("闲聊口吻", "对方倾诉或求助先认真听。轻松时按性格偶尔自嘲、接梗，对方没接就收。"
-                + ("熟人间可以顺着玩笑逗一句。" if close else "")
-                + "接梗时沿用刚说过的事实，旧梗只借说法，别另编经历或梦。", True)
+            answered = ""
+            if (close and cfg.sharing and p.config.proactive.enabled and p.presence.private_notes
+                    and response.get("text") == utterance.strip()[:600]
+                    and not re.search(r"[?？]|怎么|为什么|你呢|帮我", utterance)):
+                recent = p.living.receipts.recent(session, now, timedelta(hours=2))
+                last = recent[0] if recent else {}
+                if (speaker and last.get("checkin_user") == str(speaker)
+                        and (not last.get("responded_at") or last["responded_at"] == response.get("at"))):
+                    answered = p.presence.private_hint(session, speaker, now,
+                        before=engine.time(last["created"]), answer=utterance)
+            if answered:
+                add("刚才问起的近况", answered, True)
+            else:
+                add("闲聊口吻", ("对方说自己的事，先接住刚说的细节。聊得来就顺着聊，真好奇再问一句，别为了交代自己的日程找理由离场。"
+                                 if close else "对方倾诉或求助先认真听。")
+                    + "轻松时可以接梗，沿用刚说过的事实，旧梗只借说法。对方没接就收。", True)
         if p.config.diary.chat_images_enabled:
             add("已展示图片", [{"描述": r["description"], "发送时间": r["at"]} for r in p.life_images.context(session)], True)
         if cfg.reading and (reading_topic or mode != "精简"):
@@ -519,7 +572,7 @@ class ChatContext:
         for priority, key, value in sorted(candidates, key=lambda item: item[0]):
             before = len(dump(snapshot))
             # 缩短文本、减少条目时保持完整 JSON，详情仍由查询工具提供。
-            options = [brief(value, chars, count), brief(value, min(chars, 120), 1)]
+            options = [brief(value, 480 if key == "本次主动分享" else chars, count), brief(value, min(chars, 120), 1)]
             if key == "已入账收支":
                 options.insert(0, brief(value, 80, 4))
             if key == "pending_changes":

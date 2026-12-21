@@ -20,7 +20,7 @@ from .anniversaries import Anniversaries
 from .greetings import Greetings, says_goodnight
 from .rhythm import matches
 from .scenes import (CHAT_BOUNDARY, EVENTS, HOME_NAMES, imagined_contact, local_detail, lookup_target, meal_here,
-                     planning_effects, planning_preferences, recent_checks, same_stories, split_trip, story_context,
+                     planning_effects, planning_preferences, recent_checks, same_stories, sharing_voice, split_trip, story_context,
                      story_words, topic_terms, usable_experience)
 from .presence import Presence
 from ..core.models import tool_plan
@@ -1217,6 +1217,8 @@ class Living:
                         or (plan.get("shift_scene") or {}).get("previous_experience_id"))
             if previous in sent:
                 item = {**item, "_previous": sent[previous]["sent_text"][:120]}
+                if close and self.config.context.people and (advice := self.receipts.previous_choice(session, user, sent[previous])):
+                    item.update(_advice=advice, _advice_id=sent[previous]["id"])
             related = same_stories(item, plan.get("subject"), history)
             if related:
                 last = related[0]
@@ -1248,11 +1250,24 @@ class Living:
                     continue
                 if not user or not self.config.context.people:
                     continue
+                if choice := self.open_choice(item, session, now):
+                    item = candidates[i] = {**item, "_choice": choice}
                 related = matching_moments(store, session, user, item["summary"] + " " + (item.get("share_point") or ""),
-                                           now, jokes=True, only_jokes=True)
+                                           now, jokes=True, proactive=True)
                 if related:
-                    candidates[i] = {**item, "_joke": related[0]["summary"][:60]}
+                    moment = related[0]
+                    key = "_joke" if moment["details"].get("共同笑点") else "_together"
+                    candidates[i] = {**item, key: moment["summary"][:60], "_moment_id": moment["id"]}
         return candidates
+
+    def open_choice(self, event, session, now):
+        """过去犹豫过的事，只有仍在可接续的念头里才拿来商量。"""
+        choice = event["details"].get("待选")
+        if isinstance(choice, str) and choice.strip() and event.get("next_action") and any(
+                r.get("experience_id") == event["id"] and not r.get("completed")
+                for r in self.continuity.open_continuations(now, session)):
+            return choice.strip()[:80]
+        return ""
 
     @staticmethod
     def intro_finished(row):
@@ -1698,6 +1713,13 @@ class Living:
                     self.ctx.logger.exception("主动分享对象资料读取失败：%s", session)
                     return
                 event = candidates[0] if candidates else None
+            peer = (user if personal and personal[0] == "问近况" else
+                    greeting.get("peer") if greeting and greeting["kind"] == "早安" else "")
+            hint = ""
+            if peer:
+                latest = max((engine.time(r["sent_at"]) for r in receipts if r.get("sent_at")
+                              and r.get("checkin_user") == peer), default=None)
+                hint = self.presence.private_hint(session, peer, now, after=latest)
             if personal:
                 label, anchor, prompt = personal
                 key = f"personal:{label}:{anchor}"
@@ -1705,7 +1727,7 @@ class Living:
                     record("稍后再聊", "这次已经考虑过了，给对方留点时间", session)
                     return
                 if config.mode == "主动表达":
-                    choice = await self.receipts.decide(session, [prompt], now, self.config, {**recipient, "闲聊": label})
+                    choice = await self.receipts.decide(session, [prompt + hint], now, self.config, {**recipient, "闲聊": label})
                     if not choice.send:
                         record("稍后再聊", choice.reason, session)
                         with engine.store.db:
@@ -1729,18 +1751,22 @@ class Living:
                 prior = item.get("_previous")
                 link = item.get("_topic_note", "") + (f"本聊天上次说过：{prior}。" if prior else "")
                 summary = f"经过={item['summary'][:240]}；" if point != item["summary"] else ""
-                details = json.dumps(brief(item["details"], 120, 8), ensure_ascii=False)
-                return (f"来源={item['source']}；这次={point[:160]}；本次经历发生时间={when}；{update}{link}"
+                details = json.dumps(brief({k: v for k, v in item["details"].items() if k != "待选"}, 120, 8), ensure_ascii=False)
+                tie = item.get("_advice", "")
+                if not tie and item.get("_together"):
+                    tie = f"想起你们一起做过的事：{item['_together']}。"
+                if item.get("_choice") and not update:
+                    tie += f"还没定，想听对方的意见：{item['_choice']}。"
+                return (f"来源={item['source']}；{tie}这次={point[:160]}；本次经历发生时间={when}；{update}{link}"
                         f"{summary}细节={details[:600]}")
 
             def sharing_intent(item):
                 text = ("像平时聊天，挑一个细节用一两句话说完，合计约40字。说清你在聊什么、为什么惦记这件事。"
-                        "喜欢什么就直接说，真拿不定主意再问。后续以最新结果为准，省去工序、参数和总结。"
+                        "后续以最新结果为准，省去工序、参数和总结。"
+                        + sharing_voice(decision.expectation, decision.playful)
                         + story(item) + f"分享缘由={item['score_reason'][:160]}。")
-                if decision.playful:
-                    text += "有现成的笑点可以随口打趣，别编新经历。"
-                    if item.get("_joke"):
-                        text += f"贴切时可以接你们一起玩过的梗「{item['_joke']}」。"
+                if decision.playful and item.get("_joke"):
+                    text += f"贴切时可以接你们一起玩过的梗「{item['_joke']}」。"
                 if recipient["场景"] == "私聊":
                     text += "只顺着对方实际说过的话聊，不追问对方为什么还没回消息。"
                     if not (decision.image and self.config.diary.chat_images_enabled and self.config.diary.image_service_enabled):
@@ -1769,6 +1795,16 @@ class Living:
                     decision.playful = False
                     if "expectation" not in decision.model_fields_set:
                         decision.expectation = "想被安慰"
+                if decision.send and event["details"].get("待选"):
+                    if (event.get("_choice") and self.open_choice(event, session, now)
+                            and not story_context(engine, event, now, in_window)[1]):
+                        if "expectation" not in decision.model_fields_set:
+                            decision.expectation = "想听回应"
+                        decision.playful = False
+                    else:
+                        event.pop("_choice", None)
+                        if decision.expectation == "想听回应":
+                            decision.expectation = "随手分享"
                 intent = sharing_intent(event)
                 score = f"《{event['summary'][:48]}》{event['importance']}/10 分，门槛 {threshold} 分。{event['score_reason']}"
                 selection_reason = (f"从{len(candidates)}条候选中选择{self.share_activity(event)}。{decision.reason}"
@@ -1793,6 +1829,9 @@ class Living:
                 row.update(personal=personal[0], topic=personal[0])
                 bond = "亲密" if recipient["有效亲密度"] >= 3 else "亲近"
                 intent = f"你和对方很{bond}。{personal[2]}"
+            if hint:
+                row["checkin_user"] = peer
+                intent += hint
 
             def still_waiting():
                 if personal:
@@ -1817,6 +1856,12 @@ class Living:
                     row["share_subject"] = subject[:100]
                 if decision.send and decision.playful:
                     row["playful"] = True
+                if decision.send and event.get("_advice_id"):
+                    row["advice_id"] = event["_advice_id"]
+                elif decision.send and (event.get("_together") or decision.playful and event.get("_joke")):
+                    row["moment_id"] = event["_moment_id"]
+                if decision.send and (event.get("_choice") or row.get("moment_id") or row.get("advice_id")):
+                    row["share_peer"] = user
                 if decision.send and "麦麦的性格" in recipient:
                     row["expectation"] = decision.expectation
                     if decision.expectation != "随手分享":

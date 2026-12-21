@@ -28,6 +28,8 @@ def work_now(plan, now):
         return eaten
     if scene["done"]:
         note = f"{scene['task'].rstrip('。')}。{scene['resolution']}"
+        if scene.get("later"):
+            note = f"班中{scene['later_at'][11:16]}的进展：{scene['later']}。先前已做完：{note}"
         return eaten + note + (" 下次接着做：" + scene["next_shift"] if scene.get("next_shift") else "")
     note = eaten + f"{scene['task'].rstrip('。')}。{scene['detail']}"
     if scene["situation"] == "受委屈":
@@ -46,8 +48,9 @@ def work_now(plan, now):
 
 def public_plan(plan):
     scene = plan.get("shift_scene")
-    if scene and not scene["done"]:
-        return {**plan, "shift_scene": {k: v for k, v in scene.items() if k not in {"resolution", "next_shift", "payoff"}}}
+    if scene and (not scene["done"] or "pending_later" in scene):
+        hidden = {"pending_later"} if scene["done"] else {"pending_later", "resolution", "next_shift", "payoff"}
+        return {**plan, "shift_scene": {k: v for k, v in scene.items() if k not in hidden}}
     return plan
 
 
@@ -661,6 +664,11 @@ class LifeEngine:
                             part = stop
                     current["last_active_at"] = right.isoformat()
                     current["elapsed_seconds"] += seconds
+                    if scene and scene["done"] and (later := scene.get("pending_later")):
+                        passed = current["elapsed_seconds"] - later["elapsed"]
+                        if passed >= 0:
+                            scene.pop("pending_later")
+                            scene.update(later=later["text"], later_at=(right - timedelta(seconds=passed)).isoformat())
                     if (current["id"], right) in breaks:
                         self._eat_on_shift(current, state, right, plans)
                     if current.get("route"):
@@ -734,6 +742,8 @@ class LifeEngine:
             record["details"].update(手头工作=scene["task"], 班内情况=scene["detail"])
             if scene["done"]:
                 record["details"]["事情的收尾"] = scene["resolution"]
+                if scene.get("later"):
+                    record["details"]["班中后续"] = f"{scene['later_at'][11:16]} {scene['later']}"
                 if scene.get("next_shift"):
                     record["details"]["下次接着做"] = scene["next_shift"]
         plan.update(status="completed", experience_id=record["id"])
