@@ -14,6 +14,24 @@ class FareShortfall(ValueError):
         self.route = route
 
 
+def trip_input(route, departure, arrival, title="", previous=None):
+    """路上的描述跟随实际路线。仅调整时长或票价时仍走原路。"""
+    def path(r):
+        return [(leg["origin"], leg["destination"], leg["mode"]) for leg in r["legs"]]
+
+    if previous and previous["status"] == "scheduled" and previous.get("route") and path(previous["route"]) == path(route):
+        title = previous["title"]
+    destination = route["destination"]
+    modes = "、".join(dict.fromkeys(leg["mode"] for leg in route["legs"]))
+    # 预算不足时，实际采用的路线可能与规划时看到的最快路线不同。
+    if (any(mode in title and mode not in modes for mode in ("公交", "地铁", "步行", "骑车"))
+            or "步行" not in modes and any(word in title for word in ("走去", "走回", "走到"))):
+        title = ""
+    return PlanInput(title=title.strip() or f"前往{destination}", kind="travel", location=destination,
+                     start=departure.isoformat(), end=arrival.isoformat(),
+                     motivation=f"从{route['origin']}出发，{modes}共 {route['minutes']} 分钟")
+
+
 class Spatial:
     def __init__(self, engine):
         self.engine = engine
@@ -258,6 +276,13 @@ class Spatial:
                 minutes = route["minutes"] if plan["kind"] != "travel" else 0
                 earliest = available + timedelta(minutes=minutes)
                 proposed = max(start, earliest)
+                if plan["kind"] == "travel" and plan["autonomous"]:
+                    # 只有路程的自主出行没有后续活动代它重排。出发后沿用在途路线。
+                    if not route["minutes"]:
+                        engine.transition(plan["id"], "cancel", plan["session_id"], now)
+                        continue
+                    duration = timedelta(minutes=route["minutes"])
+                    end = start + duration
                 deadline = engine.time(plan["sleep_deadline"]) if plan.get("sleep_deadline") else None
                 if deadline:
                     duration = min(duration, deadline - proposed)
@@ -286,6 +311,9 @@ class Spatial:
                 if plan["kind"] == "travel":
                     if duration.total_seconds() < route["minutes"] * 60:
                         raise ValueError(f"路线改变后需要 {route['minutes']} 分钟，请调整出行结束时间")
+                    if plan["autonomous"]:
+                        trip = trip_input(route, start, end, previous=plan)
+                        plan.update(title=trip.title, motivation=trip.motivation)
                     plan["route"] = route
                 if deadline:
                     end = start + duration
@@ -297,8 +325,7 @@ class Spatial:
                     if old_trip and old_trip["status"] == "active":
                         used.add(old_trip["id"])
                     else:
-                        trip = {**PlanInput(title=f"前往{route['destination']}", start=departure.isoformat(), end=start.isoformat(),
-                                           kind="travel", location=route["destination"], motivation=f"为{plan['title']}出行").model_dump(),
+                        trip = {**trip_input(route, departure, start, previous=old_trip).model_dump(),
                                 "id": old_trip["id"] if old_trip and old_trip["status"] == "scheduled" else uid(),
                                 "session_id": plan["session_id"], "status": "scheduled", "autonomous": plan["autonomous"],
                                 "elapsed_seconds": 0, "created_at": now.isoformat(), "changes": [], "route": route, "activity_id": plan["id"]}
@@ -380,19 +407,18 @@ class Spatial:
                         trip["status"] = "cancelled"
                         self.engine.store.put("plan", trip)
 
-    def move(self, destination: str, session: str, now) -> dict:
+    def move(self, destination: str, session: str, now, *, autonomous=False, travel_title="") -> dict:
         self.engine.advance(now)
         route = self.travel_route(self.engine.state()["location"], destination)
         if route["minutes"] == 0:
             raise ValueError("已经在这个地点")
-        plan = self.engine.create_plan(PlanInput(title=f"前往{route['destination']}", kind="travel", start=now.isoformat(),
-                                               end=(now + timedelta(minutes=route["minutes"])).isoformat(), location=route["destination"],
-                                               motivation="按路线移动"), session, now)
+        arrival = now + timedelta(minutes=route["minutes"])
+        plan = self.engine.create_plan(trip_input(route, now, arrival, travel_title), session, now, autonomous)
         plan["route"] = route
         with self.engine.store.db:
             self.engine.store.put("plan", plan)
         self.reconcile(now)
-        return plan
+        return self.engine.store.get("plan", plan["id"])
 
     def change(self, plan_id, patch, session, now):
         old = self.engine.owned("plan", plan_id, session)
@@ -425,14 +451,14 @@ class Spatial:
         if route["minutes"]:
             self.engine._check_interval(departure, start, excluded)
         updated = self.engine.change_plan(plan_id, patch, session, now)
+        previous = None
         if old.get("travel_id"):
-            travel = self.engine.store.get("plan", old["travel_id"])
-            if travel["status"] in ACTIVE:
-                self.engine.transition(travel["id"], "cancel", session, now)
+            previous = self.engine.store.get("plan", old["travel_id"])
+            if previous["status"] in ACTIVE:
+                self.engine.transition(previous["id"], "cancel", session, now)
         updated.pop("travel_id", None)
         if route["minutes"]:
-            travel = self.engine.create_plan(PlanInput(title=f"前往{route['destination']}", kind="travel", start=departure.isoformat(),
-                                                      end=start.isoformat(), location=route["destination"], motivation=f"为{updated['title']}出行"), session, now)
+            travel = self.engine.create_plan(trip_input(route, departure, start, previous=previous), session, now)
             travel.update(route=route, activity_id=plan_id)
             updated["travel_id"] = travel["id"]
             with self.engine.store.db:
@@ -442,7 +468,8 @@ class Spatial:
         self.reconcile(now)
         return self.engine.store.get("plan", plan_id)
 
-    def schedule(self, value: PlanInput, session: str, now, autonomous: bool = False, user_id=None, sleep_deadline: str = "", cost: int = 0) -> dict:
+    def schedule(self, value: PlanInput, session: str, now, autonomous: bool = False, user_id=None,
+                 sleep_deadline: str = "", cost: int = 0, travel_title: str = "") -> dict:
         """地点变化时，在活动前显式安排出行时间。"""
         self.engine.validate_plan(value, session, now)
         if tool_plan({**value.model_dump(), "session_id": session}):
@@ -499,8 +526,7 @@ class Spatial:
             with self.engine.store.db:
                 self.engine.store.put("plan", plan)
         if route["minutes"]:
-            travel = self.engine.create_plan(PlanInput(title=f"前往{target['name']}", kind="travel", start=travel_start.isoformat(),
-                                                      end=start.isoformat(), location=target["name"], motivation=f"为{value.title}出行"), session, now, autonomous)
+            travel = self.engine.create_plan(trip_input(route, travel_start, start, travel_title), session, now, autonomous)
             travel.update(route=route, activity_id=plan["id"])
             plan["travel_id"] = travel["id"]
             with self.engine.store.db:

@@ -19,8 +19,9 @@ from ..core.wallet import FoodUnavailable, meal_provided
 from .anniversaries import Anniversaries
 from .greetings import Greetings, says_goodnight
 from .rhythm import matches
-from .scenes import (CHAT_BOUNDARY, EVENTS, imagined_contact, local_detail, lookup_target, planning_effects,
-                     planning_preferences, recent_checks, same_stories, story_context, story_words, topic_terms, usable_experience)
+from .scenes import (CHAT_BOUNDARY, EVENTS, HOME_NAMES, imagined_contact, local_detail, lookup_target, meal_here,
+                     planning_effects, planning_preferences, recent_checks, same_stories, split_trip, story_context,
+                     story_words, topic_terms, usable_experience)
 from .presence import Presence
 from ..core.models import tool_plan
 from ..integrations.usage import generate
@@ -684,6 +685,7 @@ class Living:
         session = ""
         cost = hourly_pay = 0
         food, groceries = "", 0
+        travel_title = ""
         exploration = await self.world.exploration_status(now) if self.config.world.explore_enabled else {"ready": False}
         research_query, research_freshness = "", "current"
         search_ready = self.config.world.places_enabled and (await self.world.search_status())["ready"]
@@ -745,7 +747,7 @@ class Living:
             if wallet.at_home(state["location"]):
                 return f"已经在家，准备 {bedtime:%H:%M} 休息"
             source = "睡前收尾"
-            title, kind, location, motivation, minutes = "回家准备休息", "rest", self.spatial.place("home")["name"], "收好手边的事，准备睡觉", free
+            title, kind, location, motivation, minutes = "收拾好准备休息", "rest", home, "收好手边的事，准备睡觉", free
         elif routine := self.morning_routine(now, completed, state, free):
             title, minutes = routine
             source, kind, location, motivation = "晨起洗漱", "leisure", state["location"], "刚睡醒，收拾好自己再开始今天的安排"
@@ -830,6 +832,8 @@ class Living:
                 if place:
                     entry = select_fields(place, ("name", "category"))
                     entry["路程分钟"] = route["minutes"]
+                    if any(leg["mode"] != "步行" for leg in route["legs"]):
+                        entry["方式"] = "、".join(dict.fromkeys(leg["mode"] for leg in route["legs"]))
                     if route["destination"] in to_shift:
                         entry["到下一班前可停留分钟"] = max(0, until_shift - route["minutes"] - to_shift[route["destination"]])
                     fare = sum(leg.get("fare", 0) for leg in route["legs"])
@@ -856,7 +860,10 @@ class Living:
             prompt = (
                 "为角色选眼下最顺手的一件事。先结合时段和生活背景决定做什么，选定就输出一个简短JSON，无需比较所有方案。"
                 f"必填title、kind（{kinds}）、minutes（至少10分钟，本次最多{min(free, 180)}分钟）、location、motivation（一句话）。"
-                f"{'cook和meal' if pantry['raw'] else 'meal'}必填food，其余字段只填用到的。路程由系统安排。\n"
+                f"{'cook和meal' if pantry['raw'] else 'meal'}必填food，其余字段只填用到的。"
+                "换地点会自动在活动前安排出行。title只写到达后做的事，minutes不含路程，别把赶路另排成活动。"
+                "换地点可用travel_title简短写途中见闻，按所列方式出行（默认步行），同地省略。"
+                "散步、游览本身可以是活动。\n"
                 f"当前时间：{now.isoformat(timespec='minutes')}；"
                 f"预计入睡时间：{self.bedtime(now).isoformat(timespec='minutes') if self.bedtime(now) else '当前没有待进入的作息睡眠'}。"
                 "睡前最后30分钟再洗漱收尾，日记按已有安排。"
@@ -872,7 +879,7 @@ class Living:
                 f"{'没记品种的食材只知道餐数，不按上一顿推断菜品。' if pantry['raw'] and not stock['raw'] else ''}"
                 f"{'现做现吃的meal算上做饭时间。' if pantry['raw'] else '生食材已用完，买菜用leisure，买回来再做饭。'}"
                 "留餐优先。采购或点餐时，按天气和胃口想想最近少吃的主食或做法。爱吃的或需要用完的可以接着吃。冰箱见底时可顺路买菜。"
-                f"本次吃饭和备餐选项：{wallet.meal_options(pantry)}。菜名和食材名写在title，仅买菜时groceries填正整数餐数。"
+                f"本次吃饭和备餐选项：{wallet.meal_options(pantry)}。food照选项原样填，到店付费吃饭填外食。菜名和食材名写在title，仅买菜时groceries填正整数餐数。"
                 f"钱包有{wallet.account()['balance']}{wallet.currency_name}。{wallet.rent_note()} 最近打算花的钱：{spending_note}。本周的钱：{spending_room}。"
                 "量力而行，宽裕时可吃好些、添点需要的东西。cost只填实际购买金额（不含房租、车费）。按标价或人民币估算，早餐5～12、简餐15～30、饮料3～15、少量食材10～30、用品10～50。\n"
                 f"今日实际活动与最近节奏：{json.dumps(balance, ensure_ascii=False)}；"
@@ -981,6 +988,7 @@ class Living:
                     and lookup_target(choice.title, query=choice.research_query) in postponed):
                 return "刚查过这处地点的行前信息，暂缓重复查证"
             title, kind, location, motivation = choice.title, choice.kind, choice.location, choice.motivation
+            travel_title = local_detail(choice.travel_title).strip()
             minutes = min(choice.minutes, free)
             if self.is_reading(choice.model_dump()):
                 minutes = min(minutes, reading["available_minutes"])
@@ -1047,7 +1055,7 @@ class Living:
             if before_sleep < 1 and location != home:
                 if wallet.at_home(state["location"]):
                     return f"已经在家，准备 {bedtime:%H:%M} 休息"
-                title, kind, location, motivation = "回家准备休息", "rest", home, "收好手边的事，准备睡觉"
+                title, kind, location, motivation = "收拾好准备休息", "rest", home, "收好手边的事，准备睡觉"
                 research_query = ""
                 source, book_id, goal_id, goal_step_id, continuation_id = "睡前收尾", "", "", "", ""
                 route = self.spatial.travel_route(state["location"], home, quote=True)
@@ -1056,15 +1064,34 @@ class Living:
         if upcoming and upcoming["location"]:
             onward = self.spatial.route(location or state["location"], upcoming["location"])["minutes"]
             minutes = min(minutes, free - travel_minutes - onward)
+        if source == "睡前收尾":
+            travel_title = ""
+            cost = hourly_pay = 0
+            food, groceries = "", 0
+        if travel_minutes and kind != "sleep":
+            target = route["destination"]
+            way, activity = split_trip(title, (target, *HOME_NAMES) if target == home else (target,))
+            if travel_title in (title, activity):
+                travel_title = ""
+            if way:
+                travel_title = travel_title or way
+                if activity:
+                    title = activity
+                elif kind in {"leisure", "rest"} and not (food or cost or goal_id or book_id or research_query):
+                    # 旧规划有时只有赶路。仍要给下一班和返程留时间、车费。
+                    room, money = self.activity_room(now, location)
+                    if minutes < 0 or room < 0 or money < 0:
+                        return "需要预留下一程的时间和车费"
+                    trip = self.spatial.move(location, session, now, autonomous=True, travel_title=travel_title)
+                    return f"已安排：{trip['title']}"
+        if kind == "meal" and not wallet.at_home(location or state["location"]):
+            title = meal_here(title)
         if minutes < 1 or kind in {"meal", "cook"} and minutes < 10:
             return "预留出行时间后，剩余空档不足"
         start = now + timedelta(minutes=travel_minutes)
         if book_id:
             book = engine.store.get("book", book_id)
             title = f"阅读《{book['title']}》"
-        if source == "睡前收尾":
-            cost = hourly_pay = 0
-            food, groceries = "", 0
         price = cost + sum(leg.get("fare", 0) for leg in route["legs"])
         if price and kind != "sleep":
             if source == "睡前收尾":
@@ -1081,7 +1108,8 @@ class Living:
         value = PlanInput(title=title, book_id=book_id, start=start.isoformat(), end=(start + timedelta(minutes=minutes)).isoformat(),
                           kind=kind, location=location, motivation=motivation, goal_id=goal_id, goal_step_id=goal_step_id,
                           continuation_id=continuation_id, research_query=research_query, research_freshness=research_freshness)
-        plan = self.spatial.schedule(value, session, now, autonomous=True, sleep_deadline=sleep_deadline, cost=cost)
+        plan = self.spatial.schedule(value, session, now, autonomous=True, sleep_deadline=sleep_deadline,
+                                     cost=cost, travel_title=travel_title)
         with engine.store.db:
             plan.update(cost=cost, hourly_pay=hourly_pay, pay=round(hourly_pay * minutes / 60))
             if food or groceries:

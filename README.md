@@ -172,6 +172,8 @@
 
 打开「日程与作息」里的**一周安排**，可以按周翻看日程，点开一项就能看到具体时间、地点和安排缘由。
 
+路上花的时间和到了以后做的事分开记。麦麦走到公园用了 15 分钟，再沿湖散步 25 分钟，日程里就能看到这两段。要是只想走回家，到家就算走完了。
+
 <p align="center">
   <sub>「一周安排」实机演示 · 示例日程</sub><br>
   <a href="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/life-week.webp"><img src="https://raw.githubusercontent.com/ilworkcn/MaiWeave/main/assets/life-week.webp" width="800" alt="12 月 14 日至 20 日的一周安排，工作日筹备换书会，周末和朋友见面、去图书馆找书"></a>

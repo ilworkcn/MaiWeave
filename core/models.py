@@ -2,7 +2,7 @@
 
 from datetime import date, datetime, timedelta
 import re
-from typing import Literal
+from typing import Literal, get_args
 from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -116,6 +116,7 @@ class ExperienceInput(BaseModel):
 
 
 class ActivityChoice(BaseModel):
+    travel_title: str = Field(default="", max_length=160, description="换地点时路上的一句话，留空按实际目的地显示")
     cost: int = Field(default=0, ge=0, description="本次实际购买商品或用餐的预计支出，按钱包单位填写")
     groceries: int = Field(default=0, ge=0, description="实际买回的食材够自己吃几餐")
     food: Literal["", "做好留餐", "现做现吃", "吃留餐", "外食", "受招待", "备料", "带便当", "吃便当"] = ""
@@ -139,12 +140,16 @@ class ActivityChoice(BaseModel):
         if not isinstance(value, dict):
             return value
         data = value.copy()
+        # 路上的点缀不影响活动本身，缺省时由路线生成标题。
+        trip = data.get("travel_title")
+        if not isinstance(trip, str) or len(trip) > 160:
+            data.pop("travel_title", None)
         if not data.get("research_query"):
             data.pop("research_freshness", None)
         if data.get("kind") not in ("meal", "cook") and not (
                 data.get("kind") == "leisure" and str(data.get("food", "")).strip() == "带便当"):
             data.pop("food", None)
-        for key in ("food", "groceries", "cost"):
+        for key in ("food", "groceries", "cost", "travel_title"):
             item = data.get(key)
             if item is None or isinstance(item, str) and item.strip().lower() in {"", "无", "不适用", "none", "null"}:
                 data.pop(key, None)
@@ -153,6 +158,12 @@ class ActivityChoice(BaseModel):
         count = data.get("groceries")
         if isinstance(count, str) and re.fullmatch(r"\d+\s*餐", count):
             data["groceries"] = count[:-1].strip()
+        # 菜名有时会填进 food。仅明确支付餐费、没买菜时沿用钱包的缺省用餐判断。
+        food = data.get("food")
+        if (data.get("kind") == "meal" and re.fullmatch(r"[1-9]\d*", str(data.get("cost", "")))
+                and data.get("groceries", 0) in (0, "0") and isinstance(food, str)
+                and food not in get_args(cls.model_fields["food"].annotation)):
+            data.pop("food")
         return data
 
     @field_validator("groceries", "cost", mode="before")

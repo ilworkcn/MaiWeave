@@ -7,8 +7,8 @@ import re
 from datetime import timedelta
 from difflib import SequenceMatcher
 
-from .scenes import (CHAT_BOUNDARY, EVENTS, event_hint, event_tone, imagined_contact, local_detail,
-                     lookup_target, recent_checks, story_words, usable_experience)
+from .scenes import (CHAT_BOUNDARY, EVENTS, HOME_NAMES, event_hint, event_tone, imagined_contact, local_detail,
+                     lookup_target, meal_here, recent_checks, story_words, trip_only, usable_experience)
 from ..core.engine import uid
 from ..core.models import ActivityAssessment, ActivityOutcome, GoalOutline, ShiftScene, SCORE_GUIDE, photo_topic
 from ..integrations.usage import generate
@@ -57,6 +57,7 @@ class Continuity:
 
     def memories(self, now, session=None):
         """随手留下的打算逐渐淡出，保留原经历、作品进度和明确约定。"""
+        places = None
         for row in self.engine.store.all("activity_memory"):
             if session is not None and not self.engine.visible(row, session):
                 continue
@@ -67,6 +68,13 @@ class Continuity:
                 if now - self.engine.time(row["updated_at"]) > timedelta(hours=hours):
                     continue
             action = row.get("next_action", "")
+            if action and not (row.get("session_id") or row.get("goal_id") or row.get("hourly_pay")):
+                # 旧版留下的纯赶路念头不再进入候选，保留作品、经历和原记录。
+                if places is None:
+                    places = [p["name"] for p in self.engine.store.all("place")] + list(HOME_NAMES)
+                if trip_only(action, places):
+                    action = ""
+                    row = {**row, "next_action": "", "next_date": None}
             if (row.get("kind") == "meal" and action and not row.get("hourly_pay")
                     and (not row.get("next_date") or row["next_date"] == row.get("updated_at", "")[:10])
                     and self.eaten(action)):
@@ -446,7 +454,8 @@ class Continuity:
                 "share_point写当时最想说的一点和缘由。可以是喜欢的细节、期待的事、刚弄明白的发现、想听意见的选择，或一件让她想起某人的小事。"
                 "接续时说清哪里变了。平淡的喜欢也值得说，别为凑反转编事故、台词或网上见闻。"
                 "例行交付、流水账、只记得好笑却讲不出内容的见闻，share_point填空字符串，通常1到4分。"
-                "summary与details写本次日程内完成的活动；标题或细节里提到的打算、下次和之后要做的事放入next_action。"
+                "summary与details只写在本次地点实际完成的事，去程已单独记录，后续行程还未发生。"
+                "后续打算放进next_action，只写值得继续的具体事情。单纯赶路和回家省略，散步、参观等活动保留。"
                 "吃完饭、休息、洗漱、听歌等小事顺利结束，completed填true，next_action留空。"
                 "next_action只在这次经历留下具体想法或实际未完事项时填写，顺利收尾时填空字符串。"
                 "接续已有事项时写清这次做成了什么；原来惦记的事办完就收尾，新的想法依据这次经历。"
@@ -521,6 +530,14 @@ class Continuity:
                     result.score_reason = local_detail(result.score_reason) or event["score_reason"]
                     result.importance = min(result.importance, event["importance"])
                 result.details = {k: clean for k, v in result.details.items() if not imagined_contact(k) and (clean := local_detail(v))}
+                if plan["autonomous"] and plan["kind"] == "meal" and not self.engine.wallet.at_home(plan["location"]):
+                    result.summary = meal_here(result.summary)
+                    result.details = {k: meal_here(v) for k, v in result.details.items()}
+                if result.next_action and not result.hourly_pay and not plan["session_id"] and not plan["goal_id"]:
+                    destinations = [p["name"] for p in store.all("place")] + list(HOME_NAMES)
+                    if trip_only(result.next_action, destinations):
+                        result.next_action = ""
+                        result.next_date = None
                 if imagined_contact(result.share_point):
                     result.share_point = ""
                 if imagined_contact(result.next_action):

@@ -55,7 +55,7 @@ class Greetings:
                         and plan["kind"] == "sleep" and self.active(self.engine.time(plan["start"]))):
                     plan.pop("sleep_deadline")
                     end = min(self.engine.time(plan["end"]), self.engine.time(plan["start"]) + timedelta(minutes=1))
-                    plan.update(kind="rest", title="回家准备休息", motivation="放下东西，准备休息", end=end.isoformat())
+                    plan.update(kind="rest", title="放下东西准备休息", motivation="准备睡觉", end=end.isoformat())
                     if plan.get("decision"):
                         plan["decision"].update(title=plan["title"], minutes=1, reason=plan["motivation"])
                     self.store.put("plan", plan)

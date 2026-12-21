@@ -56,6 +56,47 @@ def local_detail(text):
     return "，".join(kept)
 
 
+# 只拆明确指向目的地的赶路动作。“沿河散步”“骑车看风景”本身是活动。
+_DEPARTURE = re.compile(
+    r"(?:^|[，,。；;])\s*(?:干脆|于是|先)?((?:(?:从|穿|披|裹|戴|撑|沿|冒|搭|乘|坐|骑|一路|顺路|慢慢|步行|小跑)[^，,。；;]{0,24}?)?"
+    r"(?:前往|返回|赶往|动身去|出发去|走到|走去|走回|回到?|去|到))"
+)
+HOME_NAMES = ("住处", "宿舍", "家里", "家")
+
+
+def split_trip(text, destinations):
+    """兼容把赶路和活动写在一起的旧规划。没找到明确分界时保留原文。"""
+    for match in _DEPARTURE.finditer(text):
+        end = match.end()
+        name = next((n for n in destinations if n and text.startswith(n, end)), "")
+        if not name:
+            continue
+        end += len(name)
+        suffix = text[end:]
+        if suffix.startswith(("的", "旁", "路上", "途中", "附近", "门口")):
+            continue
+        rest = suffix.lstrip("，,。；;！! ")
+        if rest.startswith(("然后", "之后")):
+            rest = rest[2:].lstrip("，, ")
+        # 单独的沿途见闻仍属于出行，抵达后的散步等活动保留。
+        if rest.startswith(("路上", "一路上", "途中", "沿途")) and "，" not in rest:
+            return text[match.start(1):], ""
+        if re.fullmatch(r"(?:外头|外面|路边)[^，。；]*(?:透透气|吹吹风|散散步)[。！]?", rest):
+            return text[match.start(1):], ""
+        return text[match.start(1):end], rest
+    return "", text
+
+
+def trip_only(text, destinations):
+    """接续里只过滤整条都在赶路的念头，保留「沿河散步，走回宿舍」等有内容的打算。"""
+    return bool(_DEPARTURE.match(text)) and not split_trip(text, destinations)[1]
+
+
+def meal_here(text):
+    """把明确另起一句的饭后返程留给下一段实际出行。"""
+    return re.split(r"[，,。；;]\s*(?:吃完(?:饭|后)?|饭后)(?:再|就)?(?:走|坐车|步行)?回(?:到)?(?:家|住处|宿舍)", text, 1)[0] or text
+
+
 def usable_experience(row):
     if row.get("source") != "simulated":
         return True
