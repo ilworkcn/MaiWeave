@@ -56,6 +56,47 @@ def local_detail(text):
     return "，".join(kept)
 
 
+# 只拆明确指向目的地的赶路动作。“沿河散步”“骑车看风景”本身是活动。
+_DEPARTURE = re.compile(
+    r"(?:^|[，,。；;])\s*(?:干脆|于是|先)?((?:(?:从|穿|披|裹|戴|撑|沿|冒|搭|乘|坐|骑|一路|顺路|慢慢|步行|小跑)[^，,。；;]{0,24}?)?"
+    r"(?:前往|返回|赶往|动身去|出发去|走到|走去|走回|回到?|去|到))"
+)
+HOME_NAMES = ("住处", "宿舍", "家里", "家")
+
+
+def split_trip(text, destinations):
+    """兼容把赶路和活动写在一起的旧规划。没找到明确分界时保留原文。"""
+    for match in _DEPARTURE.finditer(text):
+        end = match.end()
+        name = next((n for n in destinations if n and text.startswith(n, end)), "")
+        if not name:
+            continue
+        end += len(name)
+        suffix = text[end:]
+        if suffix.startswith(("的", "旁", "路上", "途中", "附近", "门口")):
+            continue
+        rest = suffix.lstrip("，,。；;！! ")
+        if rest.startswith(("然后", "之后")):
+            rest = rest[2:].lstrip("，, ")
+        # 单独的沿途见闻仍属于出行，抵达后的散步等活动保留。
+        if rest.startswith(("路上", "一路上", "途中", "沿途")) and "，" not in rest:
+            return text[match.start(1):], ""
+        if re.fullmatch(r"(?:外头|外面|路边)[^，。；]*(?:透透气|吹吹风|散散步)[。！]?", rest):
+            return text[match.start(1):], ""
+        return text[match.start(1):end], rest
+    return "", text
+
+
+def trip_only(text, destinations):
+    """接续里只过滤整条都在赶路的念头，保留「沿河散步，走回宿舍」等有内容的打算。"""
+    return bool(_DEPARTURE.match(text)) and not split_trip(text, destinations)[1]
+
+
+def meal_here(text):
+    """把明确另起一句的饭后返程留给下一段实际出行。"""
+    return re.split(r"[，,。；;]\s*(?:吃完(?:饭|后)?|饭后)(?:再|就)?(?:走|坐车|步行)?回(?:到)?(?:家|住处|宿舍)", text, 1)[0] or text
+
+
 def usable_experience(row):
     if row.get("source") != "simulated":
         return True
@@ -142,8 +183,8 @@ def event_hint(tone, shift=False):
     form = (f"按岗位或课程写，situation选{event.work}，在detail交代起因，resolution写实际收尾。"
             if shift else f"details中加「小插曲」用一句话写出具体原因与感受。mood填{event.mood}，stress填{event.stress}。")
     return (f"这次已经发生的插曲是{event.feeling}。{form}"
-            "具体到一处看得见的变化或听到的一句话，点明哪个东西原本怎样，后来怎么了。"
-            "这处细节也写进summary和想分享的话，别只复述感受。独处时只写自己的体验。"
+            "写清让你有这种感受的一个细节，可以是亲手做的选择、看到的东西或当面听到的一句话。"
+            "把起因留在这次经历里，想说什么由你决定。独处时只写自己的体验。"
             "保留原有进度、收支和约定，别编事故、损失、关系变故或聊天对象的言行。")
 
 
@@ -156,10 +197,23 @@ def story_age(now, occurred):
     minutes = max(0, int((now - occurred).total_seconds() / 60))
     age = f"{minutes}分钟前" if minutes < 60 else f"约{minutes // 60}小时前，按回忆说，别说刚刚"
     days = (now.date() - occurred.date()).days
+    if days == 1 and minutes < 60:
+        return age + "，刚过零点，按相隔的分钟数说"
     day = {0: "今天", 1: "昨天"}.get(days, f"{occurred:%m月%d日}")
     period = next(name for limit, name in ((5, "凌晨"), (11, "上午"), (14, "中午"), (18, "下午"), (24, "晚上"))
                   if occurred.hour < limit)
     return f"{day}{period}，{age}"
+
+
+def sharing_voice(expectation, playful):
+    """选题、发言共用同一份心意，不把选题理由当聊天台词。"""
+    if expectation == "想被安慰":
+        return "说说哪里让自己难受，可以示弱，给对方留空间。"
+    if expectation == "想听回应":
+        return "说清自己还在犹豫或好奇的地方，真想听对方意见才问一句。"
+    if playful:
+        return "有现成的笑点可以随口打趣，别编新经历。"
+    return "直说在意的细节或感受，省去反转、俏皮收尾和例行提问。"
 
 
 def story_context(engine, event, now, recent):
@@ -170,6 +224,8 @@ def story_context(engine, event, now, recent):
     if scene.get("done") and scene.get("finished_at"):
         occurred = min(occurred, engine.time(scene["finished_at"]))
     when = f"{occurred.isoformat(timespec='minutes')}（{story_age(now, occurred)}）"
+    if scene.get("later"):
+        when = f"先前的事办完于{when}，班中后续发生在{scene['later_at'][:16]}：{scene['later']}"
     if event["source"] != "simulated" or not plan:
         return when, ""
     subject = plan.get("subject")

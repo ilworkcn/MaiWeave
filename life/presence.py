@@ -1,8 +1,13 @@
 """按 MaiBot 人物身份保存近期陈述与后续活动。"""
 
 import re
+from collections import deque
 from uuid import uuid4
 from datetime import timedelta
+
+
+CHECKIN_TOPICS = (r"睡|醒|失眠|熬夜|困|累", r"上班|下班|加班|开会|忙|赶工|工作|出差|回家",
+                  r"考试|上课|复习", r"吃|饭|胃口|饿")
 
 
 class Presence:
@@ -11,6 +16,40 @@ class Presence:
         self.engine = living.engine
         self.store = self.engine.store
         self.offered = {}
+        self.private_notes = deque(maxlen=64)
+
+    def remember_private(self, session, user, text, now):
+        """只暂存本人说过的一句近况，供同一私聊自然接话。与有到期时间的提醒分开。"""
+        peer = (session, str(user))
+        notes = self.private_notes
+        while notes and now - notes[0][1] >= timedelta(hours=36):
+            notes.popleft()
+        if self.quiet_request(text) or re.search(r"不想(?:说|聊|提|谈)|别(?:再)?(?:问|提|记)|保密|忘了这", text):
+            self.private_notes = deque((r for r in notes if r[0] != peer), maxlen=notes.maxlen)
+            return
+        if (not user or not self.living.config.context.people or not 4 <= len(text) <= 80
+                or re.search(r"[?？]|https?://|\d{6}|(?:你|他|她|朋友|同事|有人|如果|假如|提醒|记得|晚安|明天见|吗|么|怎么)", text)
+                or not re.search(r"(?:我|刚|才|最近|今天|昨晚|昨夜|中午|晚上|早上|这两天)", text)
+                or not any(re.search(topic, text) for topic in CHECKIN_TOPICS)
+                or self.living.intimacy(*peer) < 2):
+            return
+        notes.append((peer, now, text))
+
+    def private_hint(self, session, user, now, *, after=None, before=None, answer=""):
+        """只在已有问候或问近况的机会使用，按原话时间区分昨天和今天。"""
+        if not user or not self.living.config.context.people or self.living.intimacy(session, str(user)) < 2:
+            return ""
+        for peer, at, text in reversed(self.private_notes):
+            if (peer == (session, str(user)) and timedelta() <= now - at < timedelta(hours=36)
+                    and (not after or at > after) and (not before or at < before)):
+                fact = f"对方在{at:%m-%d %H:%M}说过「{text}」。"
+                if answer:
+                    if (not re.fullmatch(r"(?:今天|现在|感觉)?(?:一般|还好|还行|不太好|好多了)[啦呀吧啊呢。！! ]*", answer.strip())
+                            and not any(re.search(t, text) and re.search(t, answer) for t in CHECKIN_TOPICS)):
+                        return ""
+                    return fact + "这只是你听过的背景。对方正在讲刚才发生的事。顺着那个场面说一句自己的反应，先陪对方聊这件事，省去复述、盘问和作息建议。"
+                return fact + "这是当时的情况。只围绕这一件事问一个具体问题，省去泛泛的寒暄。"
+        return ""
 
     @staticmethod
     def quiet_request(text):

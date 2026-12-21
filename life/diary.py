@@ -6,6 +6,7 @@ from datetime import date, datetime, time, timedelta
 
 from pydantic import BaseModel, Field
 from ..integrations.chat_context import brief, dump, select_fields
+from ..core.engine import public_plan
 from ..core.models import PlanInput
 from ..integrations.usage import generate
 from .living import in_hours, next_bedtime
@@ -41,6 +42,8 @@ def writing_material(material):
                 if scene.get("task"):
                     item["手头的事"] = local_detail(scene["task"])
                     item["进展"] = local_detail(scene.get("resolution") if scene.get("done") else scene.get("detail"))
+                    if scene.get("later"):
+                        item["班中后续"] = local_detail(scene["later"])
             elif key == "经历":
                 item = select_fields(row, ("occurred_at", "summary", "source", "details"))
             else:
@@ -70,7 +73,15 @@ class Diary:
         start = datetime.combine(day, time.min, tzinfo=now.tzinfo)
         end = start + timedelta(days=1)
         store = self.engine.store
-        plans = [p for p in store.all("plan") if self.engine.time(p["start"]) < min(end, now) and self.engine.time(p["end"]) > start]
+        plans = []
+        for p in store.all("plan"):
+            if self.engine.time(p["start"]) >= min(end, now) or self.engine.time(p["end"]) <= start:
+                continue
+            plan = public_plan(p)
+            scene = plan.get("shift_scene") or {}
+            if scene.get("later_at") and not start <= self.engine.time(scene["later_at"]) < end:
+                plan = {**plan, "shift_scene": {k: v for k, v in scene.items() if k not in {"later", "later_at"}}}
+            plans.append(plan)
         experiences = [e for e in store.all("experience") if start <= self.engine.time(e["occurred_at"]) < min(end, now) and usable_experience(e)]
         states = [s for s in store.all("state_history") if start <= self.engine.time(s["at"]) < min(end, now)]
         dreams = [d for d in store.all("dream") if d["status"] == "已生成" and start <= self.engine.time(d["sleep_end"]) < min(end, now)]

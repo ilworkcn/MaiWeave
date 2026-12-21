@@ -55,7 +55,7 @@ class Greetings:
                         and plan["kind"] == "sleep" and self.active(self.engine.time(plan["start"]))):
                     plan.pop("sleep_deadline")
                     end = min(self.engine.time(plan["end"]), self.engine.time(plan["start"]) + timedelta(minutes=1))
-                    plan.update(kind="rest", title="回家准备休息", motivation="放下东西，准备休息", end=end.isoformat())
+                    plan.update(kind="rest", title="放下东西准备休息", motivation="准备睡觉", end=end.isoformat())
                     if plan.get("decision"):
                         plan["decision"].update(title=plan["title"], minutes=1, reason=plan["motivation"])
                     self.store.put("plan", plan)
@@ -285,4 +285,5 @@ class Greetings:
         intent += hint + "历史约定交给单独的到点提醒。"
         if window["kind"] == "晚安":
             intent = "自己困了可以说先去睡，对方也困了就互道晚安。对方还在忙时顺着话题道别，熟人之间偶尔关心一句就好。" + intent
-        return {"key": key, "kind": window["kind"], "until": window["until"].isoformat(), "intent": intent, "hint": hint}
+        return {"key": key, "kind": window["kind"], "until": window["until"].isoformat(), "intent": intent, "hint": hint,
+                "peer": "" if group else str(profile["user_id"])}
