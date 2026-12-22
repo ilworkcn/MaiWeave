@@ -315,6 +315,10 @@ class LifeEngine:
         record["history"].append({"revision": record["revision"], "summary": record["summary"],
                                   "details": dict(record["details"]), "evidence": record["evidence"],
                                   "revised_at": now.isoformat()})
+        if any(key in details and details[key] != record["details"].get(key) for key in ("遇见的人", "地点")):
+            for key in ("circle_id", "previous_encounter_id", "circle_role", "place_id", "work_role"):
+                record.pop(key, None)
+            record["details"].pop("相处变化", None)
         record["details"].update(details)
         record.pop("share_point", None)
         if summary:

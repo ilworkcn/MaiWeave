@@ -474,8 +474,11 @@ class ShareReceipts:
                        and timedelta() <= now - self.time(r["sent_at"], now.tzinfo) < window),
                       key=lambda r: self.time(r["sent_at"], now.tzinfo), reverse=True)
 
-    def context(self, session, now, text="", handled=None):
+    def context(self, session, now, text="", handled=None, *, visits=None, speaker=None):
         rows = self.recent(session, now)
+        if visits is not None or speaker is not None:
+            rows = [r for r in rows if (visits is None or r.get("experience_id") in visits)
+                    and (not r.get("circle_peer") or str(r["circle_peer"]) == str(speaker))]
         # 已登记的原话优先。追问片名时，后发的其他分享不应把那部电影挤出预算。
         medium = next((pattern for pattern in ("电影|影片|片名|观影", "剧名|追剧|看剧|短剧|电视剧", "歌名|专辑|歌曲|听歌", "书名|看书|读书|散文|小说|阅读")
                        if re.search(pattern, text)), None)

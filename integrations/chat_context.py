@@ -7,6 +7,7 @@ from copy import deepcopy
 from datetime import timedelta
 from ..core.engine import work_now
 from ..life.greetings import says_goodnight
+from ..life import circle
 from ..life.scenes import local_detail, sharing_voice, story_context, usable_experience
 from ..core.models import SHARE_ACKNOWLEDGEMENT
 
@@ -193,6 +194,9 @@ class ChatContext:
         if expectation == "想听回应" and event["details"].get("待选") and not choice:
             expectation = "随手分享"
         sharing = sharing_voice(expectation, receipt.get("playful"))
+        if circle.person(event):
+            audience = self.speakers.get(session, receipt.get("circle_peer", ""))
+            sharing += circle.introduction(p.store, event, p.living.receipts.recent(session, now, timedelta(days=7)), audience)
         if choice:
             sharing += f"还没定：{choice}。"
         if personal and receipt.get("advice_id"):
@@ -351,11 +355,18 @@ class ChatContext:
         if sharing:
             add("本次主动分享", f"只聊一个细节，一两句短话，合计约40字。后续以最新结果为准。{sharing}", True)
         private = self.kinds.get(session) == "private"
+        face, visits = "", None
+        if (cfg.experiences and chatting and not short_ack and not greeting and not sharing
+                and session not in self.proactive_turns and (private or group)):
+            face, visits = circle.recall(store, session, self.speakers.get(session, ""), group, now, utterance,
+                                         p.living.receipts if cfg.sharing and p.config.proactive.enabled else None)
+            add("身边的人", face, True)
         identity = p.config.life.occupation.strip() or (store.find("runtime", "occupation") or {}).get("name")
         if identity and identity != "未设定":
             add("日常身份", identity, current.get("kind") in {"study", "work"})
-        recent_life = [] if short_ack or sharing or checking_in else [e for e in store.recent_life(session) if usable_experience(e)]
-        if not working:
+        recent_life = [] if short_ack or sharing or checking_in or visits is not None else [
+            e for e in store.recent_life(session) if usable_experience(e)]
+        if not working and visits is None:
             recent_work = next((e for e in recent_life[:8]
                                 if "手头工作" in e["details"] and
                                 0 <= (now - engine.time(e["occurred_at"])).total_seconds() < 3 * 3600), None)
@@ -364,7 +375,7 @@ class ChatContext:
                                       or recent_work["details"].get("事情的收尾") or recent_work["summary"])
                 if recent_work["details"].get("下次接着做"):
                     work += "；下次接着做：" + recent_work["details"]["下次接着做"]
-        if any(word in text for word in ("后来", "上次", "昨天", "完了", "做完", "进展", "进度")):
+        if visits is None and any(word in text for word in ("后来", "上次", "昨天", "完了", "做完", "进展", "进度")):
             finished = [r for r in reversed(engine.plans(session)) if r["status"] == "completed"
                         and (r.get("shift_scene") or {}).get("done")
                         and ("昨天" not in text or (now.date() - engine.time(r["end"]).date()).days == 1)]
@@ -459,7 +470,7 @@ class ChatContext:
         if cfg.sharing and p.config.proactive.enabled and not sharing:
             acknowledgement = SHARE_ACKNOWLEDGEMENT.fullmatch(text.strip())
             if not acknowledgement and not short_ack:
-                topics = p.living.receipts.context(session, now, utterance, handled)
+                topics = p.living.receipts.context(session, now, utterance, handled, visits=visits, speaker=speaker)
                 for topic in topics:
                     if topic["id"] == handled:
                         topic["本句接话已记录"] = True
@@ -505,7 +516,7 @@ class ChatContext:
             add("profiles", people([r for r in rows("profile") if r["session_id"] == session]), people_topic)
             add("relationships", people([r for r in rows("relationship") if r["session_id"] == session]), people_topic)
             add("anniversaries", [r for r in p.anniversaries.upcoming(now.date(), session) if r["days_left"] <= 30], people_topic)
-        if cfg.continuity and (continuation_topic or mode != "精简"):
+        if cfg.continuity and visits is None and (continuation_topic or mode != "精简"):
             continuity = p.continuity.context(session, now)
             if not p.config.continuity.semantic_learning:
                 continuity.pop("preferences", None)
@@ -531,25 +542,10 @@ class ChatContext:
             add("continuity", {k: v[-count:] for k, v in continuity.items() if v}, continuation_topic)
             if p.config.continuity.goal_planning:
                 add("goals", [g for g in rows("goal") if g["status"] == "active"], continuation_topic)
-        if cfg.experiences and chatting and not short_ack and not greeting and re.search(
-                r"你.{0,12}(?:遇见|碰见|碰到|店员|同事|同学|顾客|客人|老板|师傅)|那(?:位|个|家)|上次|后来|还记得", utterance):
-            # 只取问到的人的相遇片段。不要让相同职业、不同地点的近事挤掉前情。
-            terms = set(re.findall(r"(?=(\w{2}))", utterance[:200])) - {"那个", "那位", "那家", "后来", "上次", "今天", "记得"}
-            matches = []
-            for e in store.encounters("" if group else session, now):
-                details = e["details"]
-                score = sum(w in details["遇见的人"] or w in details.get("地点", "") for w in terms)
-                if score and usable_experience(e):
-                    matches.append((score, e))
-            if matches:
-                experience_topic = True
-                best = max(score for score, _ in matches)
-                recent_life = [{**e, "details": select_fields(e["details"], ("地点", "遇见的人", "互动"))}
-                               for score, e in matches if score == best][:3]
-        if cfg.experiences and (experience_topic or mode != "精简"):
+        if cfg.experiences and visits is None and (experience_topic or mode != "精简"):
             add("experiences", [select_fields(e, ("id", "summary", "occurred_at", "source", "evidence", "details"))
                                 for e in recent_life if "书名" not in e["details"]][:count], experience_topic)
-        elif cfg.experiences and group and chatting and relaxed:
+        elif cfg.experiences and visits is None and group and chatting and relaxed:
             terms = set(re.findall(r"(?=(\w{3}))", utterance[:300])) - {"怎么样", "有没有", "我觉得", "不知道", "是不是"}
             related = next((e for e in recent_life if not e["session_id"] and e["source"] == "simulated"
                             and "书名" not in e["details"] and any(w in e["summary"] for w in terms)), None)

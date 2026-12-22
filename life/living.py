@@ -16,6 +16,7 @@ from ..config import MaiWeaveConfig
 from ..core.engine import LifeEngine
 from ..core.models import SHARE_REPLY_PAUSE, ActivityChoice, PlanInput
 from ..core.wallet import FoodUnavailable, meal_provided
+from . import circle
 from .anniversaries import Anniversaries
 from .greetings import Greetings, says_goodnight
 from .rhythm import matches
@@ -851,6 +852,7 @@ class Living:
             candidates = [select_fields(r, ("id", "activity", "subject", "next_action", "next_date", "location", "completed", "hourly_pay")) for r in continuations]
             step = {"goal_id": next_step[0]["id"], **select_fields(next_step[1], ("id", "title", "criterion", "minutes", "kind"))} if next_step else None
             habit = select_fields(habit or {}, ("title", "location", "kind", "minute"))
+            nearby = circle.planning_hint(engine.store, now, state, habit, available_places, self.continuity.occupation())
             learned = exploration.pop("learned", [])
             research = ("学习或休闲查证作品、菜谱、展览、知识，填一个具体research_query。单独上网10至30分钟。"
                         "近期信息注明日期或城市，research_freshness填current，背景知识填knowledge。"
@@ -887,7 +889,7 @@ class Living:
                 "同一题材只换个细节或换种形式，留到有新想法再做。近期常做的消遣先放一放，未完成的作品、约定和有新进展的事可以直接接着做。"
                 "兴趣是爱好，空闲时也考虑眼下的生活需要，喜欢的事可留45到90分钟。顺手收拾跟原活动一起做，整理后没再用就不用重复收拾。"
                 "决定看电影、追剧、读书或听专辑时，现在就选定熟悉的具体作品，把《作品名》写进title。优先接着看过的、书架上的或查到的作品。只在挑选时就写挑选。"
-                "外出时可以当面请教或顺手帮忙，也可以独处。"
+                f"外出时可以当面请教或顺手帮忙，也可以独处。{nearby}"
                 f"{CHAT_BOUNDARY}"
                 f"最近经历：{json.dumps(brief(recent, 160, 8), ensure_ascii=False)}；持续影响与偏好：{json.dumps(influences, ensure_ascii=False)}。"
                 f"此刻的习惯候选：{json.dumps(habit, ensure_ascii=False)}。"
@@ -1206,7 +1208,8 @@ class Living:
         pool, candidates = [], []
         # 同一经历对不同聊天可能是续集，也可能是第一次听说。
         sent = {r["experience_id"]: r for r in self.receipts.recent(session, now, timedelta(days=7))
-                if r.get("experience_id") and r.get("sent_text") and not r.get("notice")}
+                if r.get("experience_id") and r.get("sent_text") and not r.get("notice")
+                and (not r.get("circle_peer") or str(r["circle_peer"]) == str(user))}
         history = [(r, topic_terms(r.get("share_subject"), r["sent_text"]), story_words(r["sent_text"]))
                    for r in sent.values()]
         for item in available:
@@ -1238,6 +1241,9 @@ class Living:
                 break
             candidates.append(event)
             pool.remove(event)
+        for i, item in enumerate(candidates):
+            if hint := circle.introduction(self.engine.store, item, sent.values(), user):
+                candidates[i] = {**item, "_introduction": hint}
         if candidates and close:
             store = self.engine.store
             # 只提示当前这件事的感受，不把别处的聊天、安慰或情绪原因交给选题模型。
@@ -1757,7 +1763,7 @@ class Living:
                     tie = f"想起你们一起做过的事：{item['_together']}。"
                 if item.get("_choice") and not update:
                     tie += f"还没定，想听对方的意见：{item['_choice']}。"
-                return (f"来源={item['source']}；{tie}这次={point[:160]}；本次经历发生时间={when}；{update}{link}"
+                return (f"来源={item['source']}；{item.get('_introduction', '')}{tie}这次={point[:160]}；本次经历发生时间={when}；{update}{link}"
                         f"{summary}细节={details[:600]}")
 
             def sharing_intent(item):
@@ -1851,6 +1857,10 @@ class Living:
                 row["plan_promise"] = True
             if not notices:
                 plan = engine.store.find("plan", event.get("plan_id", "")) or {}
+                if decision.send and event.get("_introduction"):
+                    row["circle_id"] = circle.identity(event)
+                    if recipient["场景"] == "私聊":
+                        row["circle_peer"] = user
                 subject = event["details"].get("作品") or plan.get("subject")
                 if subject and plan.get("kind") in {None, "leisure", "study"}:
                     row["share_subject"] = subject[:100]

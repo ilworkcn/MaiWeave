@@ -7,6 +7,7 @@ import re
 from datetime import timedelta
 from difflib import SequenceMatcher
 
+from . import circle
 from .scenes import (CHAT_BOUNDARY, EVENTS, HOME_NAMES, event_hint, event_tone, imagined_contact, local_detail,
                      lookup_target, meal_here, recent_checks, story_words, trip_only, usable_experience)
 from ..core.engine import uid
@@ -31,11 +32,15 @@ class Continuity:
     async def ask(self, prompt, model, feature):
         return await generate(self.ctx, self.engine.store, self.config, feature, prompt, model)
 
+    def occupation(self):
+        return self.config.life.occupation or (self.engine.store.find("runtime", "occupation") or {}).get("name", "")
+
     async def work_background(self):
         persona = await self.ctx.config.get("personality")
         if isinstance(persona, dict):
             persona = select_fields(persona, ("personality", "behavior_style"))
-        return f"人设={json.dumps(brief(persona, 350, 3), ensure_ascii=False)}；生活背景={self.config.life.background[:400]}"
+        return (f"人设={json.dumps(brief(persona, 350, 3), ensure_ascii=False)}；生活背景={self.config.life.background[:400]}；"
+                f"当前身份={self.occupation()[:80]}；兴趣={'、'.join(self.config.life.interests)[:80]}")
 
     @staticmethod
     def eaten(action):
@@ -246,9 +251,9 @@ class Continuity:
                 )
         people = self.people_here(plan)
         if people:
-            faces = [(r["details"]["遇见的人"], r["details"]["互动"][:60]) for r in people]
+            faces = [circle.clue(r) for r in people]
             history += (f"这里最近见过的人和当时的来往：{json.dumps(faces, ensure_ascii=False)}。"
-                        "如果今天的事正好和某人有关，可以让彼此认出来，沿用原称呼，从上次知道的细节接着聊。"
+                        "若今天的任务点名了其中一位，在detail中沿用完整称呼，在resolution中写这次两人互动的具体结果。"
                         "先做这班该做的事，别把过去的来往再演一遍，也不用特意安排谁出现。")
         offer = store.find("activity_memory", plan.get("continuation_id", ""))
         available = max(1, int((self.engine.time(plan["end"]) - now).total_seconds() / 60))
@@ -258,7 +263,8 @@ class Continuity:
             "固定班次先看日常身份和岗位交付物；在家办公也按职业处理单位或客户的事，所在房间只提供环境。"
             "人设里的旧身份与当前岗位冲突时沿用排班身份。零工看本次约定。职业未知时只描述这一次的差事。"
             "先看今天谁会用到她做的东西。面对顾客、同事、学生时，从对方具体的需求和动作写起，写出她怎么接、对方又怎么做。"
-            "按岗位、学段和场所写人物，用身份或特征称呼，不套用聊天对象。独立任务可以独自完成。"
+            "按岗位、学段和场所写人物，称呼里保留能认人的特征或称呼。照人设把握熟络程度，慢热的人也可以只打招呼。"
+            "独立任务可以独自完成，在家办公按实际协作方式来往。生活人物和聊天对象分开。"
             f"{CHAT_BOUNDARY}"
             f"{history}"
             "同类工作可以照常做，细节写她实际注意到的事。一次平常的来往就够了，不必总从遇到问题写到得到认可。"
@@ -268,7 +274,6 @@ class Continuity:
             "task和detail各用一句话，最多80字。minutes是做完所需分钟数。deadline_minutes填距约定交付的正整数分钟，没约定填null。"
             "resolution用80字以内写最值得记住的结果，交代小插曲的来由和结局，常规收尾简记即可。"
             "payoff按实际收尾选：普通完成填平常；解决了难题、看见成果且确实高兴填有成就感；有人分担了具体工作填有人搭手。把缘由写在resolution里。"
-            f"日常身份={(store.find('runtime', 'occupation') or {}).get('name', self.config.life.occupation or '未设定')}；"
             f"班次={plan['title']}，地点={plan['location']}，缘由={plan['motivation']}，"
             f"地点说明={place.get('description', '')[:120]}；现在={now:%Y-%m-%d %H:%M}，剩余{available}分钟；{background}；"
             f"零工约定={(offer or {}).get('next_action', '')[:160]}；"
@@ -336,14 +341,7 @@ class Continuity:
                                    session=current["session_id"], plan_id=current["id"])
 
     def people_here(self, plan):
-        """只认同一地点、同一生活范围里真正有过来往的人，保留最近一次互动。"""
-        if not plan.get("location"):
-            return []
-        recent = {}
-        for row in self.engine.store.encounters(plan["session_id"], self.engine.time(plan["start"]), plan["location"]):
-            if usable_experience(row) and not row["details"].get("共同经历"):
-                recent.setdefault(row["details"]["遇见的人"], row)
-        return list(recent.values())[:3]
+        return circle.people_here(self.engine.store, plan, self.engine.time(plan["start"]), self.occupation())
 
     def encounter_prompt(self, plan):
         """先在班内决定谁出现，收尾时只认回已经登场的人。"""
@@ -353,22 +351,27 @@ class Continuity:
         if not plan.get("shift_scene") and any(r["id"] in {"home", "kitchen", "bedroom"} and r["name"] == place
                for r in self.engine.store.all("place")):
             return "", []
-        prompt = ("有来往时，在details中写「遇见的人」（简短身份和能认出此人的特征）和「互动」（对方做了什么、你怎么接的）。"
-                  "人物属于生活场景，用身份称呼，和真实聊天对象分开。")
+        prompt = ("有来往时，在details中写「遇见的人」（只填简短称呼和辨认特征，别加说明）和「互动」（对方做了什么、你怎么接的）。"
+                  "按人设、兴趣和地点把握亲疏，保留原本就认识的人的称呼，和真实聊天对象分开。"
+                  "双方确实约好要做的事才带入后续，出行、付款、被招待均以已有安排为准。")
         past = self.people_here(plan)
         if scene := plan.get("shift_scene"):
             prompt += "只提取班内已有的来往，沿用班内的称呼。"
             actual = self.shift_story(scene)
-            past = [r for r in past if r["details"]["遇见的人"] in actual]
+            past = [r for r in past if circle.appears(r, actual)]
         else:
             prompt += ("日程只记了要做什么，请补出现场。在有人接待、点餐、挑东西、请教或协作的场合，"
                        "从在场另一个人的角度想一件眼前的小事，让对方先有一个具体动作或偏好，写出两人怎样相互影响。"
                        "把这一来一回写进结果，略过例行的付款流程。路过、自助或独自做事时可以没有互动。")
         if past:
-            previous = [(r["details"]["遇见的人"], r["details"]["互动"][:90]) for r in past]
-            prompt += (f"这里近七天遇到过（从1编号）：{json.dumps(previous, ensure_ascii=False)}。"
-                       "重访时优先想想上回那个人今天在忙什么。上次知道的事不用再问，接着具体物件或选择说今天的变化。"
-                       "确实认出同一人且事情有新进展时才沿用原称呼并在顶层填related_encounter序号，别放进details。"
+            previous = [circle.clue(r) for r in past]
+            week = self.engine.time(plan["start"]) - timedelta(days=7)
+            familiar = any(r.get("circle_id") or self.engine.time(r["occurred_at"]) < week for r in past)
+            label = "这里认识的人" if familiar else "这里近七天遇到过"
+            prompt += (f"{label}（从1编号）：{json.dumps(previous, ensure_ascii=False)}。"
+                       "上次知道的事不用再问，接着具体物件或选择说今天的变化。"
+                       '确实认出同一人且事情有新进展时，按这个格式填：{"related_encounter":1,"details":{"遇见的人":"沿用原称呼","互动":"本次的来往"}}。'
+                       "彼此开始直呼名字、相约或互相帮忙等确实变熟时，把「互动」里体现变化的一小段原文摘到「相处变化」。"
                        "仅职业相同、重复上回的问答或没有新进展都填0。")
         return prompt, past
 
@@ -420,7 +423,7 @@ class Continuity:
         memories = list(self.memories(now, plan["session_id"]))
         meanings = list(dict.fromkeys(r["activity"] for r in memories))
         history = [select_fields(r, ("summary", "source", "occurred_at")) for r in store.recent_life(plan["session_id"])
-                   if usable_experience(r) and r["id"] not in {event["id"], (prior_event or {}).get("id")}][:4]
+                   if not circle.person(r) and usable_experience(r) and r["id"] not in {event["id"], (prior_event or {}).get("id")}][:4]
         goal = store.get("goal", plan["goal_id"]) if plan["goal_id"] else None
         goal_context = select_fields(goal or {}, ("title", "target_sessions", "completed_sessions"))
         if goal and plan.get("goal_step_id"):
@@ -455,7 +458,8 @@ class Continuity:
         if enrich:
             scene_hint, encounters = self.encounter_prompt(plan)
             prompt += SCORE_GUIDE + CHAT_BOUNDARY
-            prompt += (f"{await self.work_background()}。结合角色会做的事和本次经历，遇到带薪帮工机会时，"
+            background = await self.work_background()
+            prompt += (f"{background}。结合角色会做的事和本次经历，遇到带薪帮工机会时，"
                        "在next_action写明约定的地点和具体工作，hourly_pay按人民币购买力填约定的整数时薪；普通临时帮工参考20～30元/小时，有明确约定照约定。普通见闻填0。")
             prompt += (
                 "为这次已完成的角色活动补充过程和结果，接续已有作品进度与细节，"
@@ -575,13 +579,9 @@ class Continuity:
                 if enrich and event["revision"] == 1:
                     additions = {k: v for k, v in result.details.items()
                                  if k not in event["details"] and k not in {"共同经历", "共同笑点", "关联词"}}
-                    person = additions.get("遇见的人", "").strip()
-                    interaction = additions.get("互动", "").strip()
-                    if (not scene_hint or not person or not interaction or person in {"你", "对方", "用户", "聊天对象"}
-                            or plan.get("shift_scene") and person not in self.shift_story(plan["shift_scene"])
-                            or any(interaction == r["details"]["互动"] for r in encounters)):
-                        additions.pop("遇见的人", None)
-                        additions.pop("互动", None)
+                    scene = self.shift_story(plan["shift_scene"]) if plan.get("shift_scene") else None
+                    encounter = circle.record_encounter(store, plan, additions, encounters, result.related_encounter,
+                                                        scene if scene_hint else "", background, self.occupation(), result.summary)
                     if continuation:
                         additions["接续缘由"] = continuation["next_action"]
                         if prior_event:
@@ -589,14 +589,7 @@ class Continuity:
                     event = self.engine.revise_experience(event["id"], additions, result.summary,
                                                          "依据已完成计划、已有进度和活动时长生成的角色模拟细节", plan["session_id"], now)
                     event.update(enjoyment=result.enjoyment, next_action=result.next_action)
-                    index = result.related_encounter or 0
-                    if 1 <= index <= len(encounters):
-                        prior = encounters[index - 1]
-                        before = prior["details"]["遇见的人"]
-                        # 同一店员的称呼有时会多出店名。仍需模型明确指认，职业相同不足以关联。
-                        if "遇见的人" in additions and (person == before or
-                                min(len(before), len(person)) >= 4 and (before in person or person in before)):
-                            event["previous_encounter_id"] = prior["id"]
+                    event.update(encounter)
                     if "share_point" in result.model_fields_set:
                         event["share_point"] = (result.share_point or "").strip()[:160]
                     self.engine.score_result(event, result.importance, result.score_reason)

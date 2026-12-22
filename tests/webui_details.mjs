@@ -134,3 +134,41 @@ console.log('键盘查看当前试画与提示词通过');
  assert(!nodes(box).some(n=>n.textContent.includes('复核')||n.textContent==='重新判断关系'));
 }
 console.log('主动交流引导、人物复核入口与手动档案隔离通过');
+
+{
+ const html=readFileSync(new URL('../webui/overview.html',import.meta.url),'utf8').replace(/\r\n/g,'\n');
+ const source=html.slice(html.indexOf('function paintCircle('),html.indexOf('function paintWallet('));
+ assert.match(html,/<section id="circlePanel" aria-labelledby="circleTitle">/);
+ assert.match(html,/<p id="circleEmpty"[^>]*>生活圈里还没有熟面孔/);
+ const ui={circlePanel:{},circleEmpty:{hidden:true},circleList:{children:[],toggleAttribute(key,value){this[key]=value}},
+  circleMore:{setAttribute(key,value){this[key]=value},getAttribute(key){return this[key]}}};
+ const paint=new Function('document',html.match(/^const \$=id=>.*$/m)[0]+'\n'+source+';return paintCircle')({
+  getElementById:id=>ui[id]});
+ const rows=Array.from({length:4},(_,i)=>({id:String(i),place:'书屋',name:'读者<小禾>',role:'熟面孔',visits:[
+  {at:'2026-05-04T12:38',text:'上次的书还了回来',first:false},
+  {at:'2026-05-01T11:10',text:'借走了《旅程》',first:true}]}));
+ const list=ui.circleList, more=ui.circleMore;
+ function render(data){
+  list.children=data.map(()=>({}));
+  paint(data,key=>key==='相遇1'?'open':'');
+ }
+ render([]);
+ assert(!ui.circlePanel.hidden&&!ui.circleEmpty.hidden&&more.hidden&&!list.innerHTML);
+ render(rows.slice(0,1));
+ assert(ui.circleEmpty.hidden&&more.hidden&&list.innerHTML.includes('读者'));
+ render(rows);
+ assert(ui.circleEmpty.hidden&&!more.hidden&&list.children[3].hidden);
+ assert(list.innerHTML.includes('读者&lt;小禾&gt;')&&!list.innerHTML.includes('<小禾>'));
+ assert.match(list.innerHTML,/初识 · 05-01 11:10.*最近一次 · 05-04 12:38/);
+ assert.equal(list.innerHTML.match(/class="circle-person" open>/g).length,1);
+ more.onclick();
+ render(rows);
+ assert(!list.children[3].hidden&&list['data-all']);
+ more.onclick();
+ assert(list.children[3].hidden);
+ render(rows.slice(0,2));
+ assert(more.hidden&&!list['data-all']);
+ render([]);
+ assert(!ui.circlePanel.hidden&&!ui.circleEmpty.hidden&&more.hidden&&!list.innerHTML);
+}
+console.log('生活圈空态、来往顺序、文字转义和刷新后保留展开状态通过');

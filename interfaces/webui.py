@@ -17,6 +17,7 @@ from . import relationships
 from maibot_sdk import API
 
 from ..core.engine import travel_position
+from ..life.circle import circle_cards
 from ..life.rhythm import matches
 from ..core.models import GoalInput, PlanInput, PlanPatch, RoutineInput
 from ..integrations.usage import summary as usage_summary
@@ -1194,7 +1195,8 @@ class WebUI:
                         stop["route"] = self.spatial.route(location, upcoming["location"])
                     except ValueError as error:
                         stop["route_message"] = str(error)
-        return {"location": location, "places": [{**p, "outdoor_label": "室外" if p["outdoor"] else "室内"} for p in places],
+        return {"location": location, "circle": circle_cards(self.store, now, places),
+                "places": [{**p, "outdoor_label": "室外" if p["outdoor"] else "室内"} for p in places],
                 "routes": [{**r, "origin_name": names[r["origin"]], "destination_name": names[r["destination"]]} for r in self.store.all("route")],
                 "journey": journey, "legs": route["legs"] if route else [], "next_stop": stop,
                 "visits": [{"location": p["location"], "title": p["title"], "at": p["end"]} for p in

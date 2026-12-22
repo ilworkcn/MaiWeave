@@ -103,6 +103,9 @@ class Retention:
             if plan["id"] not in delete["plan"]:
                 protected_events.add(plan.get("experience_id", ""))
         protected_events.update(e["id"] for e in events if e.get("keep") or e["importance"] >= 7 or self.time(e["occurred_at"]) >= now - timedelta(days=1))
+        # 生活圈只保留活跃人物的初识、上次和最近一次。待续事项仍由原来的计划和念头保护。
+        for event in store.encounters("", now, familiar=True):
+            protected_events.update((event["circle_id"], event.get("previous_encounter_id"), event["id"]))
         # 每个会话共用一个保护窗口，双方真正重提才刷新顺序。
         moments = [e for e in reversed(events) if e.get("details", {}).get("共同经历")]
         retained = set()

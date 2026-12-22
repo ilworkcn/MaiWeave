@@ -13,6 +13,8 @@ class Store:
         self.db.execute("CREATE TABLE IF NOT EXISTS records (category TEXT, id TEXT, data TEXT NOT NULL, PRIMARY KEY(category, id))")
         self.db.execute("CREATE INDEX IF NOT EXISTS plan_status ON records(json_extract(data,'$.status')) WHERE category='plan'")
         self.db.execute("CREATE INDEX IF NOT EXISTS receipt_session ON records(json_extract(data,'$.session')) WHERE category='share_receipt'")
+        self.db.execute("CREATE INDEX IF NOT EXISTS encounter_time ON records(json_extract(data,'$.occurred_at')) "
+                        "WHERE category='experience' AND json_extract(data,'$.details.互动') IS NOT NULL")
         self.db.commit()
 
     def get(self, category: str, record_id: str) -> dict:
@@ -91,19 +93,31 @@ class Store:
         """, (session,))
         return [json.loads(row[0]) for row in rows]
 
-    def encounters(self, session, before, place=""):
-        """同地回顾只接同一来源。聊天追问还可看到公开生活里的相遇。"""
-        start = before - timedelta(days=7)
+    circle_window = timedelta(days=90)
+    circle_limit = 24
+
+    def encounters(self, session, before, place="", place_id="", *, familiar=False):
+        """按相遇的源经历分人。同地只接原会话，追问时也可取公开生活。"""
         rows = self.db.execute("""
-            SELECT data FROM records WHERE category='experience'
+            WITH recent AS (
+            SELECT data, rowid AS seq, json_extract(data,'$.occurred_at') AS at,
+                   row_number() OVER (PARTITION BY json_extract(data,'$.session_id'),
+                       coalesce(json_extract(data,'$.circle_id'), id)
+                       ORDER BY json_extract(data,'$.occurred_at') DESC, rowid DESC) AS rank
+            FROM records INDEXED BY encounter_time WHERE category='experience'
               AND json_extract(data,'$.source')='simulated'
               AND json_extract(data,'$.session_id') IN (?,?)
-              AND (?='' OR json_extract(data,'$.details.地点')=?)
+              AND json_extract(data,'$.details.共同经历') IS NULL
+              AND (?='' OR CASE WHEN json_extract(data,'$.place_id') IS NOT NULL
+                            THEN json_extract(data,'$.place_id')=? ELSE json_extract(data,'$.details.地点')=? END)
               AND json_extract(data,'$.occurred_at') BETWEEN ? AND ?
+              AND (json_extract(data,'$.circle_id') IS NOT NULL OR (?=0 AND json_extract(data,'$.occurred_at')>=?))
               AND json_extract(data,'$.details.遇见的人') IS NOT NULL
               AND json_extract(data,'$.details.互动') IS NOT NULL
-            ORDER BY json_extract(data,'$.occurred_at') DESC, rowid DESC LIMIT 12
-        """, (session, session if place else "", place, place, start.isoformat(), before.isoformat()))
+            )
+            SELECT json_remove(data,'$.history') FROM recent WHERE rank=1 ORDER BY at DESC, seq DESC LIMIT ?
+        """, (session, session if place else "", place, place_id, place, (before - self.circle_window).isoformat(),
+              before.isoformat(), familiar, (before - timedelta(days=7)).isoformat(), self.circle_limit))
         return [json.loads(data) for data, in rows]
 
     def moment_titles(self, session, user, group):

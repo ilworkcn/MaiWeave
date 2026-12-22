@@ -239,7 +239,11 @@ def story_context(engine, event, now, recent):
         later = engine.store.find("plan", row["plan_id"]) or {}
         if later.get("status") != "completed" or later.get("participants") or later.get("kind") in {"travel", "sleep", "diary"}:
             continue
-        if (later.get("continuation_experience_id") == event["id"]
+        if row.get("details", {}).get("遇见的人") and event.get("details", {}).get("遇见的人") and (
+                row.get("circle_id", row["id"]) != event.get("circle_id", event["id"])):
+            continue
+        if (row.get("previous_encounter_id") == event["id"]
+                or later.get("continuation_experience_id") == event["id"]
                 or (later.get("shift_scene") or {}).get("previous_experience_id") == event["id"]
                 or anchors & topic_terms(later.get("subject"), row["summary"])):
             updates.append(f"{engine.time(row['occurred_at']):%m-%d %H:%M} {row['summary'][:70].rstrip('。')}")
@@ -257,6 +261,9 @@ def story_words(*parts):
 
 def same_stories(event, subject, history):
     """先找作品名或具体细节，再沿已说过的共同题名找前情。只看本聊天已送达的内容。"""
+    if event.get("details", {}).get("遇见的人"):
+        history = [item for item in history if not item[0].get("circle_id")
+                   or item[0]["circle_id"] == event.get("circle_id", event["id"])]
     parts = subject, event.get("summary"), event.get("share_point")
     topics = topic_terms(*parts)
     core = story_words(*parts)
